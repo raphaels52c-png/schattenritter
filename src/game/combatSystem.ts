@@ -474,7 +474,7 @@ export class CombatAndVFXSystem {
       switch (enemy.state) {
         case 'patrol': {
           telegraphMat.opacity = 0;
-          if (distToPlayer < aggroRadius && playerPos.z > 37) {
+          if (distToPlayer < aggroRadius && playerPos.z > 53) {
             enemy.state = 'chase';
             break;
           }
@@ -500,7 +500,7 @@ export class CombatAndVFXSystem {
 
         case 'chase': {
           telegraphMat.opacity = 0;
-          if (distToPlayer > leashRadius || distFromHome > leashRadius || playerPos.z < 35.5) {
+          if (distToPlayer > leashRadius || distFromHome > leashRadius || playerPos.z < 51.5) {
             enemy.state = 'patrol';
             enemy.patrolTarget.copy(enemy.homePosition);
             break;
@@ -527,7 +527,7 @@ export class CombatAndVFXSystem {
           facePlayerDirectly = true;
           enemy.stateTimer -= worldDt;
 
-          if (distToPlayer > aggroRadius * 1.15 || playerPos.z < 35.5) {
+          if (distToPlayer > aggroRadius * 1.15 || playerPos.z < 51.5) {
             enemy.state = 'patrol';
             break;
           }
@@ -625,8 +625,8 @@ export class CombatAndVFXSystem {
       }
 
       enemy.velocity.multiplyScalar(Math.max(0, 1 - worldDt * 7.5));
-      const nextX = THREE.MathUtils.clamp(enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt, -74, 74);
-      const nextZ = THREE.MathUtils.clamp(enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt, 39.2, 76);
+      const nextX = THREE.MathUtils.clamp(enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt, -104, 104);
+      const nextZ = THREE.MathUtils.clamp(enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt, 55.5, 104);
 
       const resolved = this.resolveCircleColliders(nextX, nextZ, 0.55, colliders);
       enemy.position.x = resolved.x;
@@ -655,6 +655,7 @@ export class CombatAndVFXSystem {
         hasSwordInHand: true,
         enemyPose,
         enemyPoseProgress,
+        skipSpringUpdate: distToPlayer > 44,
       });
 
       enemy.group.position.copy(enemy.position);

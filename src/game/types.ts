@@ -37,8 +37,31 @@ export interface NPCDialogueLine {
   text: string;
 }
 
+export type NPCPoseStyle =
+  | 'idle_relaxed'
+  | 'guard_ready'
+  | 'merchant_gesture'
+  | 'blacksmith_work'
+  | 'arms_crossed'
+  | 'royal_poise'
+  | 'priestess_serene'
+  | 'stroll';
+
 export interface NPCAnimatorHook {
-  update: (dt: number, elapsed: number, moveSpeedNormalized: number, headLookYaw?: number) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    moveSpeedNormalized: number,
+    headLookYaw?: number,
+    poseStyle?: NPCPoseStyle,
+    skipSpringUpdate?: boolean
+  ) => void;
+}
+
+export interface BannerRef {
+  mesh: THREE.Object3D;
+  normalZ: 1 | -1;
+  phase: number;
 }
 
 export interface NPCData {
@@ -49,6 +72,7 @@ export interface NPCData {
   group: THREE.Group;
   position: THREE.Vector3;
   baseYaw: number;
+  poseStyle: NPCPoseStyle;
   isQuestGiver?: boolean;
   questDiamond?: THREE.Mesh;
   patrolPoints?: THREE.Vector3[];
@@ -78,7 +102,7 @@ export interface WorldData {
   npcs: NPCData[];
   enemySpawns: EnemySpawnPoint[];
   animatedObjects: {
-    banners: THREE.Mesh[];
+    banners: BannerRef[];
     lanternGlows: THREE.Mesh[];
     treeCanopies: { group: THREE.Object3D; phase: number; baseRotZ: number }[];
     questDiamond?: THREE.Mesh;

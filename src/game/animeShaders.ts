@@ -340,7 +340,7 @@ export function handleViewportResize(
  * dezenten Tiefennebel und einen weichen Himmel mit hoch liegenden Wolken ein.
  */
 export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
-  scene.fog = new THREE.FogExp2(0xc7dff2, 0.0034);
+  scene.fog = new THREE.FogExp2(0xc7dff2, 0.0025);
 
   const sunDirection = new THREE.Vector3(58, 76, 36);
   const sunLight = new THREE.DirectionalLight(0xfff0cf, 2.35);
@@ -373,7 +373,7 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
     uTime: { value: 0 },
   };
 
-  const skyGeo = new THREE.SphereGeometry(270, 44, 30);
+  const skyGeo = new THREE.SphereGeometry(340, 44, 30);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,

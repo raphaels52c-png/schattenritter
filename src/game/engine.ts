@@ -157,7 +157,7 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.12, 340);
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.12, 430);
     this.renderer = createConfiguredRenderer(this.canvas, width, height);
     const pp = createPostProcessing(this.renderer, this.scene, this.camera, width, height);
     this.composer = pp.composer;
@@ -447,8 +447,8 @@ export class SchattenritterEngine {
       candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
     }
 
-    candidate.x = THREE.MathUtils.clamp(candidate.x, -74, 74);
-    candidate.z = THREE.MathUtils.clamp(candidate.z, -35.2, 75);
+    candidate.x = THREE.MathUtils.clamp(candidate.x, -104, 104);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, -35.2, 104);
     candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
 
     const valid = !this.isPointInsideSolidCollider(candidate.x, candidate.y + 0.5, candidate.z, 0.52);
@@ -836,8 +836,8 @@ export class SchattenritterEngine {
 
     this.playerVel.y -= 24.5 * dt;
 
-    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -75, 75);
-    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -35.2, 75.5);
+    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -105, 105);
+    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -35.2, 105);
 
     const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
     nextX = resolved.x;
@@ -890,7 +890,7 @@ export class SchattenritterEngine {
     let rx = x;
     let rz = z;
     for (const c of this.world.colliders) {
-      if (y >= c.maxY - 0.18 || y + 1.75 <= c.minY) continue;
+      if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
       const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
       const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
       const dx = rx - closestX;
@@ -928,10 +928,16 @@ export class SchattenritterEngine {
     this.skyRig.updateSky(this.worldElapsed);
     this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt);
 
-    this.world.animatedObjects.banners.forEach((banner, idx) => {
-      banner.rotation.x = 0.06 + Math.sin(this.worldElapsed * 2.2 + idx * 1.4) * 0.07;
-      banner.rotation.z = Math.cos(this.worldElapsed * 1.7 + idx) * 0.03;
-    });
+    // Banner wehen AUSSCHLIESSLICH nach außen weg von den Burgmauern/Türmen (niemals nach innen!)
+    for (const banner of this.world.animatedObjects.banners) {
+      const gust =
+        0.5 +
+        0.4 * Math.sin(this.worldElapsed * 2.1 + banner.phase) +
+        0.18 * Math.sin(this.worldElapsed * 4.3 + banner.phase * 1.7);
+      const outwardAngle = 0.055 + Math.max(0, gust) * 0.095;
+      banner.mesh.rotation.x = -banner.normalZ * outwardAngle;
+      banner.mesh.rotation.z = Math.cos(this.worldElapsed * 1.65 + banner.phase) * 0.022;
+    }
 
     const qd = this.world.animatedObjects.questDiamond;
     if (qd) {
@@ -941,7 +947,7 @@ export class SchattenritterEngine {
     }
 
     let closestNPC: NPCData | null = null;
-    let closestDistSq = 3.2 * 3.2;
+    let closestDistSq = 3.4 * 3.4;
 
     for (const npc of this.world.npcs) {
       const distSq = this.playerPos.distanceToSquared(npc.position);
@@ -950,9 +956,11 @@ export class SchattenritterEngine {
         closestNPC = npc;
       }
 
+      const isTalkingToThisNPC = this.activeDialogue?.npcId === npc.id;
       let npcMoveNorm = 0;
+      let headLookYaw = 0;
 
-      if (npc.patrolPoints && npc.patrolPoints.length > 0 && (!this.activeDialogue || this.activeDialogue.npcId !== npc.id)) {
+      if (npc.patrolPoints && npc.patrolPoints.length > 0 && !isTalkingToThisNPC) {
         const target = npc.patrolPoints[npc.patrolIndex];
         const dx = target.x - npc.position.x;
         const dz = target.z - npc.position.z;
@@ -970,21 +978,33 @@ export class SchattenritterEngine {
           npcMoveNorm = 0.55;
         } else {
           npc.patrolWait += worldDt;
-          if (npc.patrolWait > 2.0) {
+          if (npc.patrolWait > 2.4) {
             npc.patrolWait = 0;
             npc.patrolIndex = (npc.patrolIndex + 1) % npc.patrolPoints.length;
           }
         }
       } else {
-        const desiredYaw =
-          distSq < 16
-            ? Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z)
-            : npc.baseYaw;
+        // Schmied bleibt am Amboss ausgerichtet, außer man spricht direkt mit ihm
+        const turnTowardPlayer =
+          isTalkingToThisNPC || (npc.poseStyle !== 'blacksmith_work' && distSq < 18);
+        const desiredYaw = turnTowardPlayer
+          ? Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z)
+          : npc.baseYaw;
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      // Echte VRM-Humanoid-Animation (Blinzeln, Atmen, Gehen, SpringBones)
-      npc.animator?.update(worldDt, this.worldElapsed, npcMoveNorm, 0);
+      // Sanfter Blickkontakt mit dem Spieler, wenn man vorbeigeht
+      if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
+        const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
+        let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (rel < -Math.PI) rel += Math.PI * 2;
+        if (Math.abs(rel) < 1.25) {
+          headLookYaw = THREE.MathUtils.clamp(rel, -0.52, 0.52);
+        }
+      }
+
+      const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
+      npc.animator?.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 44 * 44);
     }
 
     this.nearbyNPC = closestNPC;
@@ -1007,7 +1027,7 @@ export class SchattenritterEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    this.tmpCamPivot.set(this.playerPos.x, this.playerPos.y + 1.48, this.playerPos.z);
+    this.tmpCamPivot.set(this.playerPos.x, this.playerPos.y + 1.56, this.playerPos.z);
 
     const horizDist = Math.cos(this.camPitch) * this.camDist;
     const vertDist = Math.sin(this.camPitch) * this.camDist;
