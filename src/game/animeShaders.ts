@@ -1,0 +1,1458 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
+export interface AnimeToonOptions {
+  color?: THREE.ColorRepresentation;
+  map?: THREE.Texture | null;
+  normalMap?: THREE.Texture | null;
+  normalScale?: number;
+  bumpMap?: THREE.Texture | null;
+  bumpScale?: number;
+  roughnessMap?: THREE.Texture | null;
+  roughness?: number; // 0.1 (glänzend) bis 1.0 (matt)
+  emissive?: THREE.ColorRepresentation;
+  emissiveIntensity?: number;
+  rimColor?: THREE.ColorRepresentation;
+  rimStrength?: number;
+  rimPower?: number;
+  rimThreshold?: number;
+  side?: THREE.Side;
+  transparent?: boolean;
+  opacity?: number;
+  alphaTest?: number;
+  depthWrite?: boolean;
+}
+
+export interface SkyAndLightingRig {
+  sunLight: THREE.DirectionalLight;
+  hemiLight: THREE.HemisphereLight;
+  skyMesh: THREE.Mesh;
+  updateSky: (time: number) => void;
+}
+
+export interface PBRTextureBundle {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+export interface WorldTextureSet {
+  stonePlaza: PBRTextureBundle;
+  cobbleRoad: PBRTextureBundle;
+  castleWall: PBRTextureBundle;
+  castleWallMossy: PBRTextureBundle;
+  plasterCream: PBRTextureBundle;
+  plasterOchre: PBRTextureBundle;
+  roofTile: PBRTextureBundle;
+  grass: PBRTextureBundle;
+  earthPath: PBRTextureBundle;
+  wood: PBRTextureBundle;
+  darkTimber: PBRTextureBundle;
+  cloth: PBRTextureBundle;
+}
+
+export interface AnimeFaceOptions {
+  skinHex: string;
+  eyeMainHex: string;
+  eyeDarkHex: string;
+  eyeHighlightHex?: string;
+  browHex: string;
+  blushStrength?: number;
+  expression?: 'determined' | 'gentle' | 'stern' | 'cheerful';
+  scar?: boolean;
+}
+
+export interface ClothingTextureOptions {
+  baseHex: string;
+  vestHex?: string;
+  trimHex?: string;
+  beltHex?: string;
+  accentHex?: string;
+  pattern?: 'adventurer_vest' | 'royal' | 'priestess' | 'guild_tunic' | 'guard' | 'villager' | 'raider';
+  seed?: number;
+}
+
+let cachedGradientTexture: THREE.DataTexture | null = null;
+let cachedWhiteTexture: THREE.DataTexture | null = null;
+
+function getWhiteTexture(): THREE.DataTexture {
+  if (cachedWhiteTexture) return cachedWhiteTexture;
+  const data = new Uint8Array([255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  cachedWhiteTexture = tex;
+  return tex;
+}
+
+/**
+ * 5-stufige Genshin / ZZZ Cel-Shading Gradient-Textur (NearestFilter):
+ * Kühler blaugrauer Schatten -> weicher Übergang -> Mittelton -> Hauptlicht -> warmes Highlight
+ */
+export function getAnimeToonGradientMap(): THREE.DataTexture {
+  if (cachedGradientTexture) return cachedGradientTexture;
+
+  const data = new Uint8Array([
+    // Stufe 1: Kühler blaugrauer Schatten
+    88, 102, 136, 255,
+    // Stufe 2: Kühler Halbschatten
+    126, 138, 166, 255,
+    // Stufe 3: Natürlicher Mittelton
+    176, 182, 194, 255,
+    // Stufe 4: Klares Sonnenlicht
+    230, 228, 224, 255,
+    // Stufe 5: Helles Highlight
+    255, 254, 248, 255,
+  ]);
+
+  const texture = new THREE.DataTexture(data, 5, 1, THREE.RGBAFormat);
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+
+  cachedGradientTexture = texture;
+  return texture;
+}
+
+/**
+ * Wiederverwendbare Anime-Cel-Shading Material-Factory mit:
+ * - 5-stufigem kühlen Cel-Ramp
+ * - Tangent-Space Normal-Map & prozeduraler Roughness-Glanz-Modulation
+ * - NaN-sicherem warmen Rim-Light an den Silhouettenkanten
+ */
+export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.MeshToonMaterial {
+  const {
+    color = 0xffffff,
+    map = null,
+    normalMap = null,
+    normalScale = 0.85,
+    bumpMap = null,
+    bumpScale = 0.05,
+    roughnessMap = null,
+    roughness = 0.72,
+    emissive = 0x000000,
+    emissiveIntensity = 1.0,
+    rimColor = 0xffe4b8,
+    rimStrength = 0.34,
+    rimPower = 3.2,
+    rimThreshold = 0.36,
+    side = THREE.FrontSide,
+    transparent = false,
+    opacity = 1.0,
+    alphaTest = 0,
+    depthWrite = true,
+  } = options;
+
+  const mat = new THREE.MeshToonMaterial({
+    color,
+    map: map ?? undefined,
+    normalMap: normalMap ?? undefined,
+    normalScale: new THREE.Vector2(normalScale, normalScale),
+    bumpMap: normalMap ? undefined : bumpMap ?? undefined,
+    bumpScale,
+    emissive,
+    emissiveIntensity,
+    gradientMap: getAnimeToonGradientMap(),
+    side,
+    transparent,
+    opacity,
+    alphaTest,
+    depthWrite,
+  });
+
+  const rimColorVec = new THREE.Color(rimColor);
+
+  mat.userData.animeUniforms = {
+    uRimColor: { value: rimColorVec },
+    uRimStrength: { value: rimStrength },
+    uRimPower: { value: rimPower },
+    uRimThreshold: { value: rimThreshold },
+    uRoughness: { value: roughness },
+    uRoughnessMap: { value: roughnessMap ?? getWhiteTexture() },
+  };
+
+  mat.customProgramCacheKey = () => 'anime-cel-rim-rough-v3';
+
+  mat.onBeforeCompile = (shader) => {
+    const u = mat.userData.animeUniforms;
+    shader.uniforms.uRimColor = u.uRimColor;
+    shader.uniforms.uRimStrength = u.uRimStrength;
+    shader.uniforms.uRimPower = u.uRimPower;
+    shader.uniforms.uRimThreshold = u.uRimThreshold;
+    shader.uniforms.uRoughness = u.uRoughness;
+    shader.uniforms.uRoughnessMap = u.uRoughnessMap;
+
+    // 1. Volle RGB-Farbe der GradientMap (kühler blaugrauer Schatten) + Uniforms
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <gradientmap_pars_fragment>',
+      `
+      #ifdef USE_GRADIENTMAP
+        uniform sampler2D gradientMap;
+      #endif
+      uniform vec3 uRimColor;
+      uniform float uRimStrength;
+      uniform float uRimPower;
+      uniform float uRimThreshold;
+      uniform float uRoughness;
+      uniform sampler2D uRoughnessMap;
+
+      vec3 getGradientIrradiance( vec3 normal, vec3 lightDirection ) {
+        float dotNL = dot( normal, lightDirection );
+        vec2 coord = vec2( clamp( dotNL * 0.5 + 0.5, 0.01, 0.99 ), 0.5 );
+        #ifdef USE_GRADIENTMAP
+          return texture2D( gradientMap, coord ).rgb;
+        #else
+          vec2 fw = fwidth( coord ) * 0.5;
+          return mix( vec3( 0.7 ), vec3( 1.0 ), smoothstep( 0.7 - fw.x, 0.7 + fw.x, coord.x ) );
+        #endif
+      }
+      `
+    );
+
+    // 2. NaN-sicheres Rim-Light + Roughness-abhängiger Sonnen-Glanzakzent
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+      `
+      vec3 rimViewDir = normalize( vViewPosition + vec3( 0.0, 0.0, 1e-5 ) );
+      vec3 rimNormal = normalize( normal + vec3( 0.0, 0.0, 1e-5 ) );
+      float rimNdotV = clamp( 1.0 - max( dot( rimNormal, rimViewDir ), 0.0 ), 0.0001, 1.0 );
+      float roughSample = 1.0;
+      #ifdef USE_MAP
+        roughSample = texture2D( uRoughnessMap, vMapUv ).r;
+      #endif
+      float effRough = clamp( uRoughness * roughSample, 0.12, 1.0 );
+      float smoothness = 1.0 - effRough;
+
+      float rimBand = smoothstep( uRimThreshold, uRimThreshold + 0.30, pow( rimNdotV, uRimPower ) );
+      vec3 rimLight = uRimColor * rimBand * uRimStrength * (0.65 + 0.65 * smoothness);
+
+      // Dezenter stilisierter Glanzreflex auf glatteren Flächen (Eisen, Leder, polierter Stein)
+      vec3 pseudoLightDir = normalize( vec3( 0.48, 0.76, 0.44 ) );
+      vec3 halfDir = normalize( pseudoLightDir + rimViewDir );
+      float specDot = clamp( dot( rimNormal, halfDir ), 0.0001, 1.0 );
+      float specBand = smoothstep( 0.86, 0.94, pow( specDot, mix( 6.0, 28.0, smoothness ) ) );
+      vec3 specHighlight = vec3( 1.0, 0.96, 0.86 ) * specBand * smoothness * 0.24;
+
+      vec3 outgoingLight = max(
+        reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance + rimLight + specHighlight,
+        vec3( 0.0 )
+      );
+      `
+    );
+  };
+
+  return mat;
+}
+
+/**
+ * Erzeugt ein feines dunkles Cel-Shading-Outline-Material (Inverted Hull).
+ */
+export function createOutlineMaterial(color: THREE.ColorRepresentation = 0x1e1922): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color,
+    side: THREE.BackSide,
+  });
+}
+
+/**
+ * Konfiguriert den WebGLRenderer für gestochen scharfes Anime-Rendering.
+ */
+export function createConfiguredRenderer(canvas: HTMLCanvasElement, width: number, height: number): THREE.WebGLRenderer {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(width, height, false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  return renderer;
+}
+
+/**
+ * Erzeugt EffectComposer mit sehr dezentem UnrealBloomPass
+ * (nur für echte Lichtquellen wie Laternen, Quest-Diamant & Trefferfunken).
+ */
+export function createPostProcessing(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  width: number,
+  height: number
+): { composer: EffectComposer; bloomPass: UnrealBloomPass } {
+  const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  composer.setSize(width, height);
+
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
+
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(width, height),
+    0.30, // dezente, elegante Stärke
+    0.40, // weicher Radius
+    1.12  // HDR-Threshold -> nur echte Lichtquellen glühen, Anime-Gesichter & Kleidung bleiben gestochen scharf
+  );
+  composer.addPass(bloomPass);
+
+  const outputPass = new OutputPass();
+  composer.addPass(outputPass);
+
+  return { composer, bloomPass };
+}
+
+/**
+ * Aktualisiert Renderer, Composer und Kamera sauber bei window.resize.
+ */
+export function handleViewportResize(
+  renderer: THREE.WebGLRenderer,
+  composer: EffectComposer,
+  bloomPass: UnrealBloomPass,
+  camera: THREE.PerspectiveCamera,
+  width: number,
+  height: number
+): void {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const pr = Math.min(window.devicePixelRatio, 2);
+
+  camera.aspect = safeW / safeH;
+  camera.updateProjectionMatrix();
+
+  renderer.setPixelRatio(pr);
+  renderer.setSize(safeW, safeH, false);
+
+  composer.setPixelRatio(pr);
+  composer.setSize(safeW, safeH);
+  bloomPass.setSize(safeW, safeH);
+}
+
+/**
+ * Richtet warmes goldenes Sonnenlicht, kühle bläuliche Schatten (HemisphereLight),
+ * dezenten Tiefennebel und einen weichen Himmel mit hoch liegenden Wolken ein.
+ */
+export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
+  scene.fog = new THREE.FogExp2(0xc7dff2, 0.0034);
+
+  const sunDirection = new THREE.Vector3(58, 76, 36);
+  const sunLight = new THREE.DirectionalLight(0xfff0cf, 2.35);
+  sunLight.position.copy(sunDirection);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 2048;
+  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 230;
+  sunLight.shadow.camera.left = -65;
+  sunLight.shadow.camera.right = 65;
+  sunLight.shadow.camera.top = 65;
+  sunLight.shadow.camera.bottom = -65;
+  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.normalBias = 0.025;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  // Kühles Himmelslicht oben, warmer Wald-/Wiesen-Bounce unten
+  const hemiLight = new THREE.HemisphereLight(0xb8dfff, 0x4f6b49, 0.96);
+  hemiLight.position.set(0, 120, 0);
+  scene.add(hemiLight);
+
+  const skyUniforms = {
+    uTopColor: { value: new THREE.Color(0x1b5ec2) },
+    uMidColor: { value: new THREE.Color(0x5fa9ec) },
+    uHorizonColor: { value: new THREE.Color(0xeef5fc) },
+    uSunColor: { value: new THREE.Color(0xfff0c8) },
+    uSunDir: { value: sunDirection.clone().normalize() },
+    uTime: { value: 0 },
+  };
+
+  const skyGeo = new THREE.SphereGeometry(270, 44, 30);
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    vertexShader: `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTopColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      uniform float uTime;
+
+      varying vec3 vWorldDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float value = 0.0;
+        float amp = 0.52;
+        for (int i = 0; i < 4; i++) {
+          value += amp * noise(p);
+          p = p * 2.05 + vec2(13.7, 7.3);
+          amp *= 0.5;
+        }
+        return value;
+      }
+
+      void main() {
+        vec3 dir = normalize(vWorldDir + vec3(0.0, 0.0, 1e-5));
+        float h = clamp(dir.y, 0.0, 1.0);
+
+        vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.34, h));
+        sky = mix(sky, uTopColor, smoothstep(0.28, 0.88, h));
+
+        float sunDot = clamp(dot(dir, normalize(uSunDir)), 0.0001, 1.0);
+        sky += uSunColor * pow(sunDot, 10.0) * 0.24;
+        sky += vec3(1.0, 0.97, 0.86) * smoothstep(0.996, 0.9994, sunDot) * 0.88;
+
+        // Hohe, sanfte Anime-Wolken
+        if (dir.y > 0.14) {
+          vec2 cloudUV = dir.xz / (dir.y + 0.34) * 1.42;
+          cloudUV += vec2(uTime * 0.007, uTime * 0.0025);
+
+          float n1 = fbm(cloudUV);
+          float n2 = fbm(cloudUV * 2.15 - vec2(uTime * 0.0035, 0.0));
+          float cloudShape = n1 * 0.7 + n2 * 0.3;
+
+          float cloudMask = smoothstep(0.56, 0.76, cloudShape);
+          float heightFade = smoothstep(0.14, 0.34, dir.y) * (1.0 - smoothstep(0.76, 0.98, dir.y) * 0.32);
+          float alpha = cloudMask * heightFade * 0.76;
+
+          vec3 cloudBright = vec3(1.0, 0.99, 0.97);
+          vec3 cloudShadow = vec3(0.74, 0.84, 0.95);
+          float cloudLit = smoothstep(0.56, 0.80, n1 + sunDot * 0.16);
+          vec3 cloudCol = mix(cloudShadow, cloudBright, cloudLit);
+
+          sky = mix(sky, cloudCol, alpha);
+        }
+
+        gl_FragColor = vec4(sky, 1.0);
+      }
+    `,
+  });
+
+  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+  skyMesh.frustumCulled = false;
+  skyMesh.renderOrder = -10;
+  scene.add(skyMesh);
+
+  return {
+    sunLight,
+    hemiLight,
+    skyMesh,
+    updateSky: (time: number) => {
+      skyUniforms.uTime.value = time;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Prozedurale 512x512 Welt-Texturen inkl. Tangent-Space Normal- & Roughness-Maps
+// ---------------------------------------------------------------------------
+
+function seededRandom(seed: number): () => number {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  isColor: boolean,
+  clampEdge = false
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapT = clampEdge ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  if (!clampEdge) tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Konvertiert eine Graustufen-Heightmap per Sobel-Filter in eine echte Tangent-Space Normal-Map.
+ */
+function heightCanvasToNormalCanvas(heightCanvas: HTMLCanvasElement, strength = 2.6): HTMLCanvasElement {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext('2d')!;
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return srcData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round(((-dx * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round(((-dy * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+function buildBundle(
+  colorCanvas: HTMLCanvasElement,
+  heightCanvas: HTMLCanvasElement,
+  roughCanvas: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  normalStrength = 2.4,
+  clampEdge = false
+): PBRTextureBundle {
+  const normalCanvas = heightCanvasToNormalCanvas(heightCanvas, normalStrength);
+  return {
+    map: finalizeTexture(colorCanvas, repeatX, repeatY, true, clampEdge),
+    normalMap: finalizeTexture(normalCanvas, repeatX, repeatY, false, clampEdge),
+    roughnessMap: finalizeTexture(roughCanvas, repeatX, repeatY, false, clampEdge),
+  };
+}
+
+function createStoneBundle(
+  seed: number,
+  baseHex: string,
+  mortarHex: string,
+  rows: number,
+  cols: number,
+  repeatX: number,
+  repeatY: number,
+  mossyBottom = false
+): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+
+  ctx.fillStyle = mortarHex;
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#1e1e1e';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#e8e8e8';
+  rCtx.fillRect(0, 0, size, size);
+
+  const baseColor = new THREE.Color(baseHex);
+  const tileH = size / rows;
+  const tileW = size / cols;
+  const gap = Math.max(4, Math.floor(size * 0.011));
+
+  for (let row = 0; row < rows; row++) {
+    const offset = (row % 2) * (tileW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * tileW + offset;
+      const y = row * tileH;
+      const shade = (rand() - 0.5) * 0.14;
+      const warm = (rand() - 0.5) * 0.035;
+      const colVar = baseColor.clone().offsetHSL(warm, (rand() - 0.5) * 0.05, shade);
+
+      ctx.fillStyle = `#${colVar.getHexString()}`;
+      ctx.beginPath();
+      ctx.roundRect(x + gap, y + gap, tileW - gap * 2, tileH - gap * 2, 6);
+      ctx.fill();
+
+      // Abgeschrägte obere Lichtkante + untere Schattenkante pro Stein
+      ctx.strokeStyle = 'rgba(255, 248, 232, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const hv = Math.floor(170 + rand() * 62);
+      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      hCtx.beginPath();
+      hCtx.roundRect(x + gap, y + gap, tileW - gap * 2, tileH - gap * 2, 6);
+      hCtx.fill();
+
+      const rv = Math.floor(150 + rand() * 70);
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.beginPath();
+      rCtx.roundRect(x + gap, y + gap, tileW - gap * 2, tileH - gap * 2, 6);
+      rCtx.fill();
+
+      // Feine Risse & Steinkörnung
+      for (let i = 0; i < 26; i++) {
+        const sx = x + gap + rand() * (tileW - gap * 2);
+        const sy = y + gap + rand() * (tileH - gap * 2);
+        const sr = 1.2 + rand() * 4.2;
+        ctx.fillStyle = rand() > 0.48 ? 'rgba(255,252,240,0.07)' : 'rgba(30,34,44,0.10)';
+        ctx.fillRect(sx, sy, sr, sr);
+        hCtx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.22)';
+        hCtx.fillRect(sx, sy, sr, sr);
+      }
+    }
+  }
+
+  // Moos- & Erdschmutz-Verlauf am unteren Sockel (für Burgmauern & Hausfundamente)
+  if (mossyBottom) {
+    const dirtGrad = ctx.createLinearGradient(0, size * 0.62, 0, size);
+    dirtGrad.addColorStop(0, 'rgba(60, 74, 44, 0.0)');
+    dirtGrad.addColorStop(0.58, 'rgba(72, 92, 48, 0.42)');
+    dirtGrad.addColorStop(1, 'rgba(54, 64, 38, 0.78)');
+    ctx.fillStyle = dirtGrad;
+    ctx.fillRect(0, size * 0.62, size, size * 0.38);
+
+    // Organische Moos-Tupfer am unteren Rand
+    for (let i = 0; i < 160; i++) {
+      const mx = rand() * size;
+      const my = size * (0.72 + rand() * 0.28);
+      const mr = 4 + rand() * 14;
+      ctx.fillStyle = rand() > 0.4 ? 'rgba(84, 118, 54, 0.32)' : 'rgba(58, 72, 42, 0.35)';
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+      rCtx.fillStyle = 'rgba(235, 235, 235, 0.45)';
+      rCtx.beginPath();
+      rCtx.arc(mx, my, mr, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+  }
+
+  return buildBundle(c, h, r, repeatX, repeatY, 2.6, mossyBottom);
+}
+
+function createPlasterBundle(plasterHex: string, seed: number): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  ctx.fillStyle = plasterHex;
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#909090';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Handverputzte Kellen-Struktur & feine Altersflecken
+  for (let i = 0; i < 1200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 6 + rand() * 24;
+    const hh = 4 + rand() * 14;
+    ctx.fillStyle = rand() > 0.48 ? 'rgba(255,250,238,0.11)' : 'rgba(128,108,84,0.08)';
+    ctx.fillRect(x, y, w, hh);
+    hCtx.fillStyle = rand() > 0.5 ? 'rgba(185,185,185,0.15)' : 'rgba(95,95,95,0.15)';
+    hCtx.fillRect(x, y, w, hh);
+  }
+
+  // Leichter Regen- & Schmutzschatten oben unter dem Dachüberstand und unten
+  const topShadow = ctx.createLinearGradient(0, 0, 0, size * 0.2);
+  topShadow.addColorStop(0, 'rgba(66, 52, 38, 0.24)');
+  topShadow.addColorStop(1, 'rgba(66, 52, 38, 0)');
+  ctx.fillStyle = topShadow;
+  ctx.fillRect(0, 0, size, size * 0.2);
+
+  return buildBundle(c, h, r, 1, 1, 1.8);
+}
+
+function createRoofTileBundle(seed: number): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  ctx.fillStyle = '#6c241b';
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#242424';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#cfcfcf';
+  rCtx.fillRect(0, 0, size, size);
+
+  const rows = 10;
+  const cols = 10;
+  const tileH = size / rows;
+  const tileW = size / cols;
+  const base = new THREE.Color('#b6422f');
+
+  for (let row = 0; row < rows; row++) {
+    const offset = (row % 2) * (tileW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      const x = col * tileW + offset;
+      const y = row * tileH;
+      const cVar = base.clone().offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.13);
+
+      ctx.fillStyle = `#${cVar.getHexString()}`;
+      ctx.beginPath();
+      ctx.roundRect(x + 2, y + 2, tileW - 4, tileH - 3, [4, 4, 15, 15]);
+      ctx.fill();
+
+      // Ziegel-Rille & Schattenkante
+      ctx.fillStyle = 'rgba(255, 224, 192, 0.14)';
+      ctx.fillRect(x + 6, y + 4, tileW * 0.3, tileH - 12);
+      ctx.fillStyle = 'rgba(38, 12, 10, 0.36)';
+      ctx.fillRect(x + 3, y + tileH - 7, tileW - 6, 6);
+
+      // Gelegentliche leichte Flechten-/Moos-Sprenkel
+      if (rand() < 0.16) {
+        ctx.fillStyle = 'rgba(92, 122, 62, 0.38)';
+        ctx.beginPath();
+        ctx.arc(x + tileW * 0.5, y + tileH * 0.65, 5 + rand() * 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const hv = Math.floor(175 + rand() * 58);
+      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      hCtx.beginPath();
+      hCtx.roundRect(x + 2, y + 2, tileW - 4, tileH - 4, [4, 4, 15, 15]);
+      hCtx.fill();
+
+      const rv = Math.floor(145 + rand() * 65);
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.fillRect(x + 2, y + 2, tileW - 4, tileH - 4);
+    }
+  }
+
+  return buildBundle(c, h, r, 2.5, 2.5, 2.9);
+}
+
+function createWoodBundle(baseHex: string, seed: number, repeatX = 1, repeatY = 1): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  const base = new THREE.Color(baseHex);
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#8a8a8a';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#c8c8c8';
+  rCtx.fillRect(0, 0, size, size);
+
+  const planks = 6;
+  const pw = size / planks;
+  for (let i = 0; i < planks; i++) {
+    const col = base.clone().offsetHSL((rand() - 0.5) * 0.015, 0, (rand() - 0.5) * 0.12);
+    ctx.fillStyle = `#${col.getHexString()}`;
+    ctx.fillRect(i * pw + 3, 0, pw - 6, size);
+
+    // Dunkle Plankenfuge
+    ctx.fillStyle = 'rgba(22, 12, 6, 0.72)';
+    ctx.fillRect(i * pw, 0, 4, size);
+    hCtx.fillStyle = '#202020';
+    hCtx.fillRect(i * pw, 0, 4, size);
+
+    // Holzmaserung
+    for (let g = 0; g < 46; g++) {
+      const gx = i * pw + 5 + rand() * (pw - 10);
+      ctx.strokeStyle = rand() > 0.5 ? 'rgba(255,225,185,0.09)' : 'rgba(28,16,8,0.16)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.bezierCurveTo(gx + (rand() - 0.5) * 8, size * 0.33, gx + (rand() - 0.5) * 8, size * 0.66, gx, size);
+      ctx.stroke();
+
+      hCtx.strokeStyle = rand() > 0.5 ? 'rgba(215,215,215,0.18)' : 'rgba(65,65,65,0.22)';
+      hCtx.lineWidth = 1.4;
+      hCtx.beginPath();
+      hCtx.moveTo(gx, 0);
+      hCtx.lineTo(gx, size);
+      hCtx.stroke();
+    }
+  }
+
+  return buildBundle(c, h, r, repeatX, repeatY, 2.2);
+}
+
+function createGrassBundle(seed: number): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  ctx.fillStyle = '#579443';
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dadada';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Malerische Sonnen- & Moos-Flecken auf der Wiese
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 18 + rand() * 48;
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, rad);
+    const col =
+      rand() > 0.5
+        ? 'rgba(136, 192, 82, 0.25)'
+        : rand() > 0.3
+          ? 'rgba(56, 112, 52, 0.24)'
+          : 'rgba(116, 102, 66, 0.14)';
+    grad.addColorStop(0, col);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 5 + rand() * 12;
+    const lean = (rand() - 0.5) * 6;
+    ctx.strokeStyle = rand() > 0.45 ? 'rgba(162, 218, 96, 0.44)' : 'rgba(46, 98, 44, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + lean, y - len);
+    ctx.stroke();
+
+    hCtx.strokeStyle = rand() > 0.5 ? 'rgba(220,220,220,0.42)' : 'rgba(65,65,65,0.38)';
+    hCtx.lineWidth = 1.5;
+    hCtx.beginPath();
+    hCtx.moveTo(x, y);
+    hCtx.lineTo(x + lean, y - len);
+    hCtx.stroke();
+  }
+
+  return buildBundle(c, h, r, 24, 24, 1.8);
+}
+
+function createEarthBundle(seed: number): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  ctx.fillStyle = '#9c8364';
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#e6e6e6';
+  rCtx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 1400; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 2 + rand() * 11;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(182, 158, 124, 0.25)' : 'rgba(92, 72, 50, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+
+    hCtx.fillStyle = rand() > 0.5 ? 'rgba(210,210,210,0.28)' : 'rgba(60,60,60,0.28)';
+    hCtx.beginPath();
+    hCtx.arc(x, y, rad * 0.7, 0, Math.PI * 2);
+    hCtx.fill();
+  }
+
+  // Kleine Kieselsteine im Erdweg
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 2 + rand() * 4.5;
+    ctx.fillStyle = rand() > 0.5 ? '#b4aca0' : '#7b746a';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rad * 1.3, rad, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+    hCtx.fillStyle = '#ececec';
+    hCtx.beginPath();
+    hCtx.arc(x, y, rad, 0, Math.PI * 2);
+    hCtx.fill();
+  }
+
+  return buildBundle(c, h, r, 3, 10, 2.4);
+}
+
+function createClothBundle(seed: number): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const rand = seededRandom(seed);
+  ctx.fillStyle = '#ebe4d6';
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#888888';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#e5e5e5';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Feine Webstruktur + Faltenwürfe
+  for (let y = 0; y < size; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(0,0,0,0.045)' : 'rgba(255,255,255,0.045)';
+    ctx.fillRect(0, y, size, 2);
+    hCtx.fillStyle = y % 8 === 0 ? 'rgba(110,110,110,0.4)' : 'rgba(165,165,165,0.4)';
+    hCtx.fillRect(0, y, size, 2);
+  }
+  for (let x = 0; x < size; x += 4) {
+    ctx.fillStyle = x % 8 === 0 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.035)';
+    ctx.fillRect(x, 0, 2, size);
+  }
+  for (let i = 0; i < 18; i++) {
+    const fx = rand() * size;
+    const grad = ctx.createLinearGradient(fx - 18, 0, fx + 18, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.5, 'rgba(30,24,18,0.09)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(fx - 18, 0, 36, size);
+  }
+
+  return buildBundle(c, h, r, 2, 2, 1.5);
+}
+
+export function createWorldTextures(): WorldTextureSet {
+  return {
+    stonePlaza: createStoneBundle(101, '#cfc8bb', '#7a756e', 6, 6, 7, 7, false),
+    cobbleRoad: createStoneBundle(202, '#bab2a5', '#68635d', 8, 8, 3, 12, false),
+    castleWall: createStoneBundle(303, '#c4bfb7', '#6d6964', 8, 4, 2, 2, false),
+    castleWallMossy: createStoneBundle(309, '#beb8ae', '#68645e', 6, 4, 1, 1, true),
+    plasterCream: createPlasterBundle('#eee3ce', 404),
+    plasterOchre: createPlasterBundle('#e5cf9f', 405),
+    roofTile: createRoofTileBundle(505),
+    grass: createGrassBundle(606),
+    earthPath: createEarthBundle(650),
+    wood: createWoodBundle('#845a3a', 707, 1, 1),
+    darkTimber: createWoodBundle('#4a3222', 717, 1, 2),
+    cloth: createClothBundle(808),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 512x512 Charakter-Texturen: Expressive Anime-Gesichter & Stoff/Leder-Kleidung
+// ---------------------------------------------------------------------------
+
+/**
+ * Erzeugt eine detaillierte 512x512 Anime-Gesichtstextur (große Augen, Wimpern,
+ * Iris-Verlauf, Glanzpunkte, Brauen, Mund & zarte Wangenschatten).
+ * UV-Mapping: u = 0.5 ist die Gesichtsmitte (+Z vorne am Kopf).
+ */
+export function createAnimeFaceTexture(options: AnimeFaceOptions): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const {
+    skinHex,
+    eyeMainHex,
+    eyeDarkHex,
+    eyeHighlightHex = '#ffffff',
+    browHex,
+    blushStrength = 0.22,
+    expression = 'determined',
+    scar = false,
+  } = options;
+
+  // 1. Haut-Basis mit sanftem vertikalem Verlauf (Stirnschatten & Kinn-Wärme)
+  const skinBase = new THREE.Color(skinHex);
+  const skinShadow = skinBase.clone().offsetHSL(-0.015, 0.06, -0.09);
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, size);
+  bgGrad.addColorStop(0, `#${skinShadow.getHexString()}`);
+  bgGrad.addColorStop(0.28, skinHex);
+  bgGrad.addColorStop(0.82, skinHex);
+  bgGrad.addColorStop(1, `#${skinShadow.getHexString()}`);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Zarte seitliche Wangenschatten für 3D-Anime-Tiefe
+  const cx = size * 0.5;
+  const eyeY = size * 0.50;
+  const eyeOffsetX = 48;
+
+  // Wangenröte
+  for (const side of [-1, 1]) {
+    const bx = cx + side * (eyeOffsetX + 10);
+    const by = eyeY + 38;
+    const blush = ctx.createRadialGradient(bx, by, 4, bx, by, 34);
+    blush.addColorStop(0, `rgba(232, 118, 124, ${blushStrength})`);
+    blush.addColorStop(1, 'rgba(232, 118, 124, 0)');
+    ctx.fillStyle = blush;
+    ctx.beginPath();
+    ctx.arc(bx, by, 34, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. Große, ausdrucksstarke Anime-Augen
+  const drawEye = (side: -1 | 1) => {
+    const ex = cx + side * eyeOffsetX;
+    const ey = eyeY;
+    const rx = 25;
+    const ry = 26;
+
+    // Weißer Augapfel mit leichtem oberen Schatten
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, rx, ry * 0.88, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#f8f9fc';
+    ctx.fill();
+    ctx.clip();
+
+    // Oberer Lidschatten im Weiß
+    const lidShade = ctx.createLinearGradient(ex, ey - ry, ex, ey);
+    lidShade.addColorStop(0, 'rgba(130, 140, 170, 0.45)');
+    lidShade.addColorStop(1, 'rgba(130, 140, 170, 0)');
+    ctx.fillStyle = lidShade;
+    ctx.fillRect(ex - rx, ey - ry, rx * 2, ry);
+
+    // Iris mit vertikalem Anime-Farbverlauf (oben tief, unten leuchtend)
+    const irisR = 17.5;
+    const irisGrad = ctx.createLinearGradient(ex, ey - irisR, ex, ey + irisR);
+    irisGrad.addColorStop(0, eyeDarkHex);
+    irisGrad.addColorStop(0.45, eyeMainHex);
+    irisGrad.addColorStop(0.88, new THREE.Color(eyeMainHex).offsetHSL(0.02, 0.08, 0.22).getStyle());
+    irisGrad.addColorStop(1, eyeDarkHex);
+
+    ctx.fillStyle = irisGrad;
+    ctx.beginPath();
+    ctx.ellipse(ex - side * 2, ey + 1, irisR * 0.9, irisR * 1.05, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dunkle Iris-Umrandung
+    ctx.strokeStyle = eyeDarkHex;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Pupille
+    ctx.fillStyle = '#14111c';
+    ctx.beginPath();
+    ctx.ellipse(ex - side * 2, ey + 1, 7.2, 8.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Warmer unterer Halbmond-Reflex in der Iris
+    ctx.strokeStyle = 'rgba(255, 245, 220, 0.65)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(ex - side * 2, ey + 4, 11, 0.25 * Math.PI, 0.75 * Math.PI);
+    ctx.stroke();
+
+    // Zwei scharfe Anime-Lichtreflexe (Catchlights)
+    ctx.fillStyle = eyeHighlightHex;
+    ctx.beginPath();
+    ctx.ellipse(ex - side * 2 - 6, ey - 7, 5.2, 4.4, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(ex - side * 2 + 6, ey + 6, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    // Kräftiger geschwungener oberer Wimpernstrich
+    ctx.strokeStyle = '#1b151e';
+    ctx.lineWidth = 6.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex - side * (rx + 2), ey - 4);
+    ctx.quadraticCurveTo(ex, ey - ry - 4, ex + side * (rx + 5), ey - 6);
+    ctx.stroke();
+
+    // Feine Lidfalte über dem Auge
+    ctx.strokeStyle = 'rgba(130, 86, 70, 0.55)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * (rx - 4), ey - ry - 6);
+    ctx.quadraticCurveTo(ex, ey - ry - 12, ex + side * (rx - 2), ey - ry - 7);
+    ctx.stroke();
+
+    // Zarter unterer Lidstrich
+    ctx.strokeStyle = 'rgba(55, 40, 48, 0.45)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 14, ey + ry * 0.85);
+    ctx.quadraticCurveTo(ex, ey + ry * 0.95, ex + side * 15, ey + ry * 0.82);
+    ctx.stroke();
+
+    // Augenbrauen passend zum Ausdruck
+    ctx.strokeStyle = browHex;
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (expression === 'determined' || expression === 'stern') {
+      ctx.moveTo(ex - side * 22, ey - ry - 13);
+      ctx.quadraticCurveTo(ex, ey - ry - 20, ex + side * 22, ey - ry - 17);
+    } else {
+      ctx.moveTo(ex - side * 21, ey - ry - 17);
+      ctx.quadraticCurveTo(ex, ey - ry - 23, ex + side * 22, ey - ry - 14);
+    }
+    ctx.stroke();
+  };
+
+  drawEye(-1);
+  drawEye(1);
+
+  // 3. Feiner Anime-Nasenschatten
+  ctx.fillStyle = 'rgba(165, 112, 92, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(cx - 2, eyeY + 26);
+  ctx.lineTo(cx + 4, eyeY + 37);
+  ctx.lineTo(cx - 3, eyeY + 39);
+  ctx.closePath();
+  ctx.fill();
+
+  // 4. Mund je nach Charakter-Ausdruck
+  ctx.strokeStyle = '#7e4842';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const mouthY = eyeY + 62;
+  if (expression === 'cheerful') {
+    ctx.moveTo(cx - 17, mouthY - 2);
+    ctx.quadraticCurveTo(cx, mouthY + 11, cx + 17, mouthY - 2);
+  } else if (expression === 'gentle') {
+    ctx.moveTo(cx - 13, mouthY);
+    ctx.quadraticCurveTo(cx, mouthY + 6, cx + 13, mouthY);
+  } else if (expression === 'stern') {
+    ctx.moveTo(cx - 15, mouthY + 2);
+    ctx.quadraticCurveTo(cx, mouthY - 2, cx + 15, mouthY + 2);
+  } else {
+    // determined (bodenständiger junger Abenteurer)
+    ctx.moveTo(cx - 14, mouthY + 1);
+    ctx.quadraticCurveTo(cx + 2, mouthY + 4, cx + 15, mouthY - 2);
+  }
+  ctx.stroke();
+
+  // Dezenter Unterlippen-Schatten
+  ctx.strokeStyle = 'rgba(170, 108, 96, 0.35)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(cx - 7, mouthY + 8);
+  ctx.lineTo(cx + 7, mouthY + 8);
+  ctx.stroke();
+
+  if (scar) {
+    ctx.strokeStyle = 'rgba(175, 92, 86, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + 58, eyeY + 24);
+    ctx.lineTo(cx + 76, eyeY + 48);
+    ctx.stroke();
+  }
+
+  return finalizeTexture(c, 1, 1, true, true);
+}
+
+/**
+ * Erzeugt detaillierte 512x512 Kleidungs-Texturen (Stofffalten, Nähte, Lederweste,
+ * Gürtel, Kragen & Normal-Map) für Spieler, NPCs und Gegner.
+ */
+export function createClothingTexture(options: ClothingTextureOptions): PBRTextureBundle {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const h = document.createElement('canvas');
+  h.width = size;
+  h.height = size;
+  const hCtx = h.getContext('2d')!;
+
+  const r = document.createElement('canvas');
+  r.width = size;
+  r.height = size;
+  const rCtx = r.getContext('2d')!;
+
+  const {
+    baseHex,
+    vestHex = '#5d3e28',
+    trimHex = '#c8a664',
+    beltHex = '#3d281a',
+    accentHex = '#8d6b43',
+    pattern = 'adventurer_vest',
+    seed = 909,
+  } = options;
+
+  const rand = seededRandom(seed);
+
+  // Grundstoff mit feiner Gewebetextur
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, size, size);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? 'rgba(0,0,0,0.055)' : 'rgba(255,255,255,0.04)';
+    ctx.fillRect(0, y, size, 1.5);
+  }
+  for (let x = 0; x < size; x += 3) {
+    ctx.fillStyle = x % 6 === 0 ? 'rgba(0,0,0,0.045)' : 'rgba(255,255,255,0.03)';
+    ctx.fillRect(x, 0, 1.5, size);
+  }
+
+  // Natürliche Stofffalten (vertikal & schräg zur Taille)
+  for (let i = 0; i < 16; i++) {
+    const fx = (i / 16) * size + (rand() - 0.5) * 20;
+    const grad = ctx.createLinearGradient(fx - 14, 0, fx + 14, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.5, i % 2 === 0 ? 'rgba(15,12,20,0.18)' : 'rgba(255,248,235,0.08)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(fx - 14, 0, 28, size);
+
+    const hGrad = hCtx.createLinearGradient(fx - 14, 0, fx + 14, 0);
+    hGrad.addColorStop(0, 'rgba(128,128,128,0)');
+    hGrad.addColorStop(0.5, i % 2 === 0 ? 'rgba(70,70,70,0.5)' : 'rgba(195,195,195,0.45)');
+    hGrad.addColorStop(1, 'rgba(128,128,128,0)');
+    hCtx.fillStyle = hGrad;
+    hCtx.fillRect(fx - 14, 0, 28, size);
+  }
+
+  const drawStitches = (x1: number, y1: number, x2: number, y2: number, color = '#d6c3a5') => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 6]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (pattern === 'adventurer_vest') {
+    // Abgetragene braune Lederweste über dunkler Stoff-Tunika
+    const vestGrad = ctx.createLinearGradient(0, 60, 0, 390);
+    vestGrad.addColorStop(0, new THREE.Color(vestHex).offsetHSL(0, 0, 0.06).getStyle());
+    vestGrad.addColorStop(0.6, vestHex);
+    vestGrad.addColorStop(1, new THREE.Color(vestHex).offsetHSL(0, 0, -0.08).getStyle());
+    ctx.fillStyle = vestGrad;
+    ctx.fillRect(0, 74, size, 310);
+
+    // Leder-Körnung & leichte Abnutzungsspuren
+    for (let i = 0; i < 480; i++) {
+      const lx = rand() * size;
+      const ly = 78 + rand() * 302;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,220,175,0.06)' : 'rgba(28,16,8,0.12)';
+      ctx.fillRect(lx, ly, 4 + rand() * 10, 2 + rand() * 4);
+    }
+
+    // Offener V-Ausschnitt vorne (u ≈ 0.5), zeigt dunkle Leinen-Tunika & Schnürung
+    ctx.fillStyle = baseHex;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.42, 72);
+    ctx.lineTo(size * 0.58, 72);
+    ctx.lineTo(size * 0.525, 225);
+    ctx.lineTo(size * 0.475, 225);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hemd-Schnürung am Kragen
+    ctx.strokeStyle = '#b99f7c';
+    ctx.lineWidth = 3;
+    for (let ly = 104; ly <= 176; ly += 24) {
+      ctx.beginPath();
+      ctx.moveTo(size * 0.46, ly);
+      ctx.lineTo(size * 0.54, ly + 12);
+      ctx.moveTo(size * 0.54, ly);
+      ctx.lineTo(size * 0.46, ly + 12);
+      ctx.stroke();
+    }
+
+    // Mittlere Lederknopfleiste / Nähte der Weste
+    drawStitches(size * 0.43, 82, size * 0.48, 228);
+    drawStitches(size * 0.57, 82, size * 0.52, 228);
+    drawStitches(size * 0.49, 232, size * 0.49, 376);
+    drawStitches(size * 0.51, 232, size * 0.51, 376);
+
+    // Schräger Leder-Schulterriemen (Schwertgurt)
+    ctx.strokeStyle = beltHex;
+    ctx.lineWidth = 26;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.24, 60);
+    ctx.lineTo(size * 0.68, 372);
+    ctx.stroke();
+    hCtx.strokeStyle = '#d8d8d8';
+    hCtx.lineWidth = 26;
+    hCtx.beginPath();
+    hCtx.moveTo(size * 0.24, 60);
+    hCtx.lineTo(size * 0.68, 372);
+    hCtx.stroke();
+
+    // Robuster Taillengürtel mit schlichter Eisenschnalle
+    ctx.fillStyle = beltHex;
+    ctx.fillRect(0, 342, size, 44);
+    hCtx.fillStyle = '#e5e5e5';
+    hCtx.fillRect(0, 342, size, 44);
+    rCtx.fillStyle = '#929292';
+    rCtx.fillRect(0, 342, size, 44);
+
+    // Schnalle vorne
+    ctx.strokeStyle = '#9aa0ab';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(size * 0.465, 348, size * 0.07, 32);
+
+    // Zarter Reisestaub am unteren Tunika-Saum
+    const dust = ctx.createLinearGradient(0, 420, 0, size);
+    dust.addColorStop(0, 'rgba(110, 92, 68, 0)');
+    dust.addColorStop(1, 'rgba(98, 82, 58, 0.45)');
+    ctx.fillStyle = dust;
+    ctx.fillRect(0, 420, size, size - 420);
+  } else {
+    // NPC / Gegner Muster: Kragenborte, Zierstreifen & Gürtel
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(0, 62, size, 16);
+    ctx.fillRect(0, 466, size, 18);
+
+    // Mittlerer Zierstreifen vorne
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(size * 0.475, 76, size * 0.05, 386);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(size * 0.488, 76, size * 0.024, 386);
+
+    // Gürtel / Schärpe
+    ctx.fillStyle = beltHex;
+    ctx.fillRect(0, 332, size, 42);
+    hCtx.fillStyle = '#e0e0e0';
+    hCtx.fillRect(0, 332, size, 42);
+
+    ctx.strokeStyle = trimHex;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(size * 0.468, 338, size * 0.064, 30);
+    drawStitches(0, 338, size, 338, trimHex);
+    drawStitches(0, 368, size, 368, trimHex);
+  }
+
+  return buildBundle(c, h, r, 1, 1, 2.0, true);
+}
