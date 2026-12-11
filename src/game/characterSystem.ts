@@ -188,6 +188,9 @@ export interface VRMAnimationInput {
   dt: number;
   elapsed: number;
   moveSpeedNormalized: number;
+  actualGroundSpeed?: number;
+  turnLean?: number;
+  landingSquash?: number;
   isGrounded: boolean;
   verticalVelocity: number;
   actionState: CharacterActionState;
@@ -325,6 +328,9 @@ export class VRMHumanoidAnimator {
       dt,
       elapsed,
       moveSpeedNormalized,
+      actualGroundSpeed,
+      turnLean = 0,
+      landingSquash = 0,
       isGrounded,
       actionState,
       attackProgress,
@@ -340,10 +346,16 @@ export class VRMHumanoidAnimator {
 
     const f = this.f;
     const ph = this.idlePhase;
+    const isSkill = actionState === 'skillQ' || actionState === 'skillE' || actionState === 'skillR';
     const isAttacking = actionState === 'attack1' || actionState === 'attack2' || actionState === 'attack3';
 
+    // Schritt-Zyklus direkt an die echte Laufgeschwindigkeit koppeln -> minimiert Foot-Sliding!
     if (moveSpeedNormalized > 0.04 && isGrounded) {
-      this.walkCycle += dt * (6.2 + moveSpeedNormalized * 6.0);
+      const cadence =
+        actualGroundSpeed !== undefined
+          ? Math.max(3.6, actualGroundSpeed * 1.48)
+          : 5.8 + moveSpeedNormalized * 6.2;
+      this.walkCycle += dt * cadence;
     }
 
     const s = Math.sin(this.walkCycle);
@@ -353,9 +365,9 @@ export class VRMHumanoidAnimator {
     const headIdleScan = Math.sin(elapsed * 0.52 + ph * 1.3) * 0.13 + Math.sin(elapsed * 0.23 + ph) * 0.07;
 
     // -----------------------------------------------------------------------
-    // 1. ENTSPANNTE GRUNDHALTUNG (Contrapposto Idle — absolut kein "Stock im Arsch"!)
+    // 1. ENTSPANNTE GRUNDHALTUNG (Contrapposto Idle)
     // -----------------------------------------------------------------------
-    let hipsOffsetY = -0.018 + breath * 0.008;
+    let hipsOffsetY = -0.02 + breath * 0.009;
     let hipsShiftX = (0.012 + slowSway * 0.009) * f;
     let hipsPitch = 0.02;
     let hipsYaw = -0.06 + slowSway * 0.03;
@@ -364,37 +376,36 @@ export class VRMHumanoidAnimator {
     let spineLean = 0.025 + breath * 0.018;
     let spineYaw = 0.04 - slowSway * 0.02;
     let spineRoll = -0.032 - slowSway * 0.012;
-    let chestLean = 0.01 + breath * 0.028;
+    let chestLean = 0.012 + breath * 0.032;
 
-    // Entspannte Schultern, die beim Atmen sanft mitgehen
-    let leftShoulderDrop = 0.085 - breath * 0.028;
-    let rightShoulderDrop = 0.085 - breath * 0.028;
+    let leftShoulderDrop = 0.085 - breath * 0.03;
+    let rightShoulderDrop = 0.085 - breath * 0.03;
 
-    // Lockere, minimal gebeugte Knie & leicht versetzter Stand
+    // Locker gebeugte Knie & leicht versetzter Stand
     let leftThighFwd = 0.085;
     let leftThighOut = 0.055;
     let leftThighYaw = 0.07;
-    let leftKneeBack = 0.155;
+    let leftKneeBack = 0.16;
     let leftFootPitch = -0.065;
 
-    let rightThighFwd = -0.045;
+    let rightThighFwd = -0.05;
     let rightThighOut = 0.048;
     let rightThighYaw = -0.09;
-    let rightKneeBack = 0.095;
+    let rightKneeBack = 0.1;
     let rightFootPitch = -0.12;
 
-    // Natürlich abgesenkte Oberarme (~68° = 1.19 rad) & leicht gebeugte Ellbogen (~18° = 0.32 rad)
+    // Natürlich abgesenkte Oberarme (~68°) & gebeugte Ellbogen (~18°)
     let leftArmDown = 1.19 + breath * 0.018;
     let leftArmFwd = 0.065 + slowSway * 0.035;
     let leftArmYaw = 0.07;
-    let leftElbowBend = 0.32 + breath * 0.025;
+    let leftElbowBend = 0.33 + breath * 0.025;
     let leftElbowPitch = 0;
     let leftWristRoll = 0.08;
 
     let rightArmDown = hasSwordInHand ? 1.08 + breath * 0.018 : 1.19 + breath * 0.018;
     let rightArmFwd = hasSwordInHand ? 0.22 : 0.055 - slowSway * 0.03;
     let rightArmYaw = hasSwordInHand ? -0.1 : -0.07;
-    let rightElbowBend = hasSwordInHand ? 0.44 : 0.32 + breath * 0.025;
+    let rightElbowBend = hasSwordInHand ? 0.44 : 0.33 + breath * 0.025;
     let rightElbowPitch = 0;
     let rightWristRoll = 0.08;
 
@@ -405,10 +416,9 @@ export class VRMHumanoidAnimator {
     // -----------------------------------------------------------------------
     // 2. INDIVIDUELLE NPC-POSEN (wenn im Stand)
     // -----------------------------------------------------------------------
-    if (moveSpeedNormalized <= 0.06 && !isAttacking && isGrounded && enemyPose === 'normal') {
+    if (moveSpeedNormalized <= 0.06 && !isAttacking && !isSkill && isGrounded && enemyPose === 'normal') {
       switch (poseStyle) {
         case 'guard_ready': {
-          // Wachsame Hellebarden-/Speer-Wachhaltung
           hipsOffsetY = -0.022 + breath * 0.006;
           hipsYaw = -0.1;
           hipsRoll = 0.02;
@@ -423,12 +433,10 @@ export class VRMHumanoidAnimator {
           rightKneeBack = 0.13;
           rightFootPitch = -0.18;
 
-          // Rechte Hand hält Hellebarde aufrecht auf Brusthöhe
           rightArmDown = 0.94;
           rightArmFwd = 0.44;
           rightArmYaw = -0.18;
           rightElbowBend = 0.88 + breath * 0.02;
-          // Linke Hand ruht selbstsicher am Gürtel
           leftArmDown = 1.02;
           leftArmFwd = 0.18;
           leftArmYaw = 0.28;
@@ -436,9 +444,7 @@ export class VRMHumanoidAnimator {
           autoHeadYaw = Math.sin(elapsed * 0.42 + ph) * 0.24;
           break;
         }
-
         case 'merchant_gesture': {
-          // Lebendiger Markthändler mit gestikulierenden Händen
           const g1 = Math.sin(elapsed * 2.3 + ph);
           const g2 = Math.cos(elapsed * 1.7 + ph * 0.7);
           hipsRoll = 0.035 * g2;
@@ -459,11 +465,8 @@ export class VRMHumanoidAnimator {
           autoHeadYaw = g2 * 0.18;
           break;
         }
-
         case 'blacksmith_work': {
-          // Schmied an der Esse: rhythmischer Hammerschlag auf den Amboss!
           const cycle = (elapsed * 0.92 + ph * 0.2) % 1.0;
-          // 0..0.52 = Hammer hochziehen, 0.52..0.68 = kräftiger Schlag, 0.68..1.0 = Rückprall
           let hammerLift = 0;
           if (cycle < 0.52) {
             hammerLift = THREE.MathUtils.smoothstep(cycle, 0.0, 0.52);
@@ -486,14 +489,12 @@ export class VRMHumanoidAnimator {
           rightKneeBack = 0.22;
           rightFootPitch = -0.34;
 
-          // Rechter Arm schwingt Hammer hoch & schlägt kraftvoll herab
           rightShoulderDrop = 0.04 - hammerLift * 0.18;
           rightArmDown = THREE.MathUtils.lerp(0.95, 0.22, hammerLift);
           rightArmFwd = THREE.MathUtils.lerp(0.52, 1.48, hammerLift);
           rightArmYaw = -0.12;
           rightElbowBend = THREE.MathUtils.lerp(0.58, 1.12, hammerLift);
 
-          // Linker Arm hält Zange/Werkstück stabil am Amboss
           leftArmDown = 0.94;
           leftArmFwd = 0.54;
           leftArmYaw = 0.28;
@@ -502,9 +503,7 @@ export class VRMHumanoidAnimator {
           autoHeadYaw = 0.04;
           break;
         }
-
         case 'arms_crossed': {
-          // Lässige Bürger-Pose mit verschränkten Armen vor der Brust
           hipsYaw = -0.09;
           hipsRoll = 0.055 + slowSway * 0.015;
           spineLean = -0.025 + breath * 0.015;
@@ -523,9 +522,7 @@ export class VRMHumanoidAnimator {
           autoHeadYaw = Math.sin(elapsed * 0.48 + ph) * 0.16;
           break;
         }
-
         case 'royal_poise': {
-          // Würdevolle königliche Haltung
           hipsOffsetY = -0.01 + breath * 0.007;
           hipsYaw = -0.04;
           hipsRoll = 0.025;
@@ -542,9 +539,7 @@ export class VRMHumanoidAnimator {
           autoHeadYaw = Math.sin(elapsed * 0.36 + ph) * 0.15;
           break;
         }
-
         case 'priestess_serene': {
-          // Ruhige, anmutige Haltung mit Lichtstab rechts & Hand nahe am Herzen
           hipsRoll = 0.035 * slowSway;
           spineLean = 0.01 + breath * 0.015;
           rightArmDown = 0.96;
@@ -559,17 +554,15 @@ export class VRMHumanoidAnimator {
           headRoll = 0.045 * Math.sin(elapsed * 0.5 + ph);
           break;
         }
-
         default:
           break;
       }
     }
 
     // -----------------------------------------------------------------------
-    // 3. SPRUNG- ODER FLÜSSIGER LAUF- & SPRINT-ZYKLUS
+    // 3. GEHEN / JOGGEN / SPRINTEN MIT KURVEN-NEIGUNG & OHNE FOOT-SLIDING
     // -----------------------------------------------------------------------
     if (!isGrounded) {
-      // Athletische Sprung-Pose
       hipsOffsetY = 0.03;
       hipsYaw = 0.08;
       hipsRoll = 0;
@@ -588,64 +581,74 @@ export class VRMHumanoidAnimator {
       rightArmFwd = 0.28;
       rightElbowBend = 0.52;
       autoHeadYaw = 0;
-    } else if (moveSpeedNormalized > 0.06) {
-      // Flüssiges Gehen / Laufen / Sprinten mit echter Hüft- & Schulter-Gegenrotation,
-      // deutlichem Kniehub, Abrollen der Füße & gegengleichem angewinkelten Armschwung!
+    } else if (moveSpeedNormalized > 0.05) {
       const m = Math.min(1, moveSpeedNormalized);
-      const sprintFactor = Math.max(0, (m - 0.55) / 0.45);
+      const runFactor = THREE.MathUtils.smoothstep(m, 0.28, 0.74);
+      const sprintFactor = THREE.MathUtils.smoothstep(m, 0.72, 1.0);
 
-      hipsOffsetY = -0.032 * m + Math.abs(s) * (0.048 + 0.022 * sprintFactor) * m;
-      hipsShiftX = -s * 0.018 * m * f;
-      hipsYaw = s * (0.14 + 0.08 * sprintFactor) * m;
-      hipsRoll = -c * (0.055 + 0.025 * sprintFactor) * m;
-      hipsPitch = 0.04 * m;
+      hipsOffsetY = -0.025 * m + Math.abs(s) * (0.034 + 0.026 * runFactor + 0.018 * sprintFactor) * m;
+      hipsShiftX = -s * (0.015 + 0.008 * runFactor) * m * f;
+      hipsYaw = s * (0.12 + 0.08 * runFactor + 0.06 * sprintFactor) * m;
+      hipsRoll = -c * (0.048 + 0.025 * runFactor) * m + turnLean * 0.35;
+      hipsPitch = 0.03 * m + 0.04 * sprintFactor;
 
-      // Schultern & Brustkorb drehen gegengleich zur Hüfte!
-      spineLean = 0.08 * m + 0.14 * sprintFactor;
-      chestLean = 0.04 * m + 0.06 * sprintFactor + breath * 0.015;
-      spineYaw = -s * (0.21 + 0.11 * sprintFactor) * m;
-      spineRoll = c * 0.045 * m;
+      // Gegenrotation von Oberkörper & Schultern + sanfte Kurvenneigung!
+      spineLean = 0.04 * m + 0.10 * runFactor + 0.14 * sprintFactor;
+      chestLean = 0.02 * m + 0.05 * runFactor + 0.05 * sprintFactor + breath * 0.014;
+      spineYaw = -s * (0.18 + 0.10 * runFactor + 0.08 * sprintFactor) * m;
+      spineRoll = c * 0.042 * m + turnLean * 0.55;
 
-      leftShoulderDrop = 0.065 + s * 0.04 * m;
-      rightShoulderDrop = 0.065 - s * 0.04 * m;
+      leftShoulderDrop = 0.065 + s * 0.042 * m;
+      rightShoulderDrop = 0.065 - s * 0.042 * m;
 
-      // Beine: deutliches Anheben der Knie & sauberes Abrollen der Füße
-      const stride = (0.56 + 0.28 * sprintFactor) * m;
-      leftThighFwd = s * stride + 0.08 * m;
-      leftThighOut = 0.035;
+      // Schrittweite & Fuß-Abrollen exakt auf Gehen / Joggen / Sprinten abgestimmt
+      const stride = (0.36 + 0.30 * runFactor + 0.22 * sprintFactor) * Math.min(1, m * 1.35);
+      leftThighFwd = s * stride + (0.04 + 0.06 * sprintFactor) * m;
+      leftThighOut = 0.032;
       leftThighYaw = 0.02;
-      leftKneeBack = (0.14 + Math.max(0, -c) * (0.86 + 0.24 * sprintFactor) + Math.max(0, s) * 0.18) * m;
-      // Ferse setzt auf (Zehen hoch) bei Vorwärtsbewegung, Zehen drücken ab bei Rückschwung
-      leftFootPitch = (-Math.max(0, s) * 0.22 + Math.max(0, -s) * (0.34 + 0.16 * sprintFactor)) * m;
+      leftKneeBack = (0.10 + Math.max(0, -c) * (0.52 + 0.38 * runFactor + 0.24 * sprintFactor) + Math.max(0, s) * 0.16) * m;
+      leftFootPitch = (-Math.max(0, s) * 0.24 + Math.max(0, -s) * (0.28 + 0.22 * sprintFactor)) * m;
 
-      rightThighFwd = -s * stride + 0.08 * m;
-      rightThighOut = 0.035;
+      rightThighFwd = -s * stride + (0.04 + 0.06 * sprintFactor) * m;
+      rightThighOut = 0.032;
       rightThighYaw = -0.02;
-      rightKneeBack = (0.14 + Math.max(0, c) * (0.86 + 0.24 * sprintFactor) + Math.max(0, -s) * 0.18) * m;
-      rightFootPitch = (-Math.max(0, -s) * 0.22 + Math.max(0, s) * (0.34 + 0.16 * sprintFactor)) * m;
+      rightKneeBack = (0.10 + Math.max(0, c) * (0.52 + 0.38 * runFactor + 0.24 * sprintFactor) + Math.max(0, -s) * 0.16) * m;
+      rightFootPitch = (-Math.max(0, -s) * 0.24 + Math.max(0, s) * (0.28 + 0.22 * sprintFactor)) * m;
 
-      // Gegengleiches Schwingen der angewinkelten Arme
-      const armSwing = (0.54 + 0.34 * sprintFactor) * m;
-      leftArmDown = 1.15 - 0.09 * sprintFactor;
+      // Gegengleiches Armschwingen
+      const armSwing = (0.34 + 0.32 * runFactor + 0.26 * sprintFactor) * Math.min(1, m * 1.25);
+      leftArmDown = 1.16 - 0.08 * sprintFactor;
       leftArmFwd = -s * armSwing;
-      leftArmYaw = 0.08 + Math.max(0, -s) * 0.14 * m;
-      leftElbowBend = 0.34 + 0.48 * m + Math.max(0, -s) * 0.34 * m;
+      leftArmYaw = 0.08 + Math.max(0, -s) * 0.15 * m;
+      leftElbowBend = 0.28 + 0.38 * runFactor + 0.26 * sprintFactor + Math.max(0, -s) * 0.28 * runFactor;
 
       if (hasSwordInHand) {
         rightArmDown = 1.04 - 0.06 * sprintFactor;
-        rightArmFwd = -0.32 * m + s * 0.24 * m;
+        rightArmFwd = -0.34 * m + s * 0.22 * m;
         rightArmYaw = -0.14;
         rightElbowBend = 0.38 + 0.14 * m;
       } else {
-        rightArmDown = 1.15 - 0.09 * sprintFactor;
+        rightArmDown = 1.16 - 0.08 * sprintFactor;
         rightArmFwd = s * armSwing;
-        rightArmYaw = -0.08 - Math.max(0, s) * 0.14 * m;
-        rightElbowBend = 0.34 + 0.48 * m + Math.max(0, s) * 0.34 * m;
+        rightArmYaw = -0.08 - Math.max(0, s) * 0.15 * m;
+        rightElbowBend = 0.28 + 0.38 * runFactor + 0.26 * sprintFactor + Math.max(0, s) * 0.28 * runFactor;
       }
 
-      autoHeadYaw = 0;
+      autoHeadYaw = -turnLean * 0.45;
       headPitch = -0.06 * sprintFactor;
-      headRoll = 0;
+      headRoll = turnLean * 0.25;
+    }
+
+    // Abfedern bei der Landung nach einem Sprung (weiches Nachgeben in Hüfte & Knien!)
+    if (landingSquash > 0.005 && isGrounded && !isAttacking && !isSkill) {
+      hipsOffsetY -= landingSquash * 0.16;
+      spineLean += landingSquash * 0.18;
+      leftKneeBack += landingSquash * 0.42;
+      rightKneeBack += landingSquash * 0.42;
+      leftThighFwd += landingSquash * 0.22;
+      rightThighFwd += landingSquash * 0.22;
+      leftFootPitch -= landingSquash * 0.14;
+      rightFootPitch -= landingSquash * 0.14;
     }
 
     // -----------------------------------------------------------------------
@@ -675,7 +678,7 @@ export class VRMHumanoidAnimator {
     }
 
     // -----------------------------------------------------------------------
-    // 5. DYNAMISCHE 3-HIT-SCHWERTKOMBO (Oberkörper-Drehung, Schulter-Ausholen, Ausfallschritt!)
+    // 5. DYNAMISCHE 3-HIT-KOMBO & Q / E / R KAMPF-SKILLS
     // -----------------------------------------------------------------------
     if (isAttacking) {
       const p = attackProgress;
@@ -683,17 +686,15 @@ export class VRMHumanoidAnimator {
       headRoll = 0;
 
       if (comboStep === 1) {
-        // 1. Kraftvoller Diagonalhieb von rechts-oben nach links-unten mit Ausfallschritt links
-        const wind = Math.min(1, p / 0.28);
-        const slash = THREE.MathUtils.smoothstep(p, 0.24, 0.68);
+        const wind = Math.min(1, p / 0.26);
+        const slash = THREE.MathUtils.smoothstep(p, 0.22, 0.66);
         hipsOffsetY = THREE.MathUtils.lerp(-0.04, -0.11, slash);
-        hipsYaw = THREE.MathUtils.lerp(-0.34 * wind, 0.44, slash);
+        hipsYaw = THREE.MathUtils.lerp(-0.34 * wind, 0.46, slash);
         hipsRoll = THREE.MathUtils.lerp(-0.06 * wind, 0.08, slash);
-        spineYaw = THREE.MathUtils.lerp(-0.62 * wind, 0.86, slash);
+        spineYaw = THREE.MathUtils.lerp(-0.64 * wind, 0.88, slash);
         spineLean = THREE.MathUtils.lerp(-0.06 * wind, 0.28, slash);
         chestLean = 0.08 * slash;
 
-        // Spürbarer Ausfallschritt
         leftThighFwd = THREE.MathUtils.lerp(0.28, 0.62, slash);
         leftThighOut = 0.1;
         leftKneeBack = THREE.MathUtils.lerp(0.32, 0.74, slash);
@@ -714,7 +715,6 @@ export class VRMHumanoidAnimator {
         leftArmFwd = THREE.MathUtils.lerp(0.45, -0.48, slash);
         leftElbowBend = 0.68;
       } else if (comboStep === 2) {
-        // 2. Schneller Rückhand-Hieb von links-unten nach rechts-oben mit Ausfallschritt rechts
         const wind = Math.min(1, p / 0.22);
         const slash = THREE.MathUtils.smoothstep(p, 0.19, 0.66);
         hipsOffsetY = THREE.MathUtils.lerp(-0.08, -0.1, slash);
@@ -742,7 +742,6 @@ export class VRMHumanoidAnimator {
         leftArmFwd = THREE.MathUtils.lerp(-0.32, 0.55, slash);
         leftElbowBend = 0.66;
       } else {
-        // 3. Wuchtiger Wirbel- & Überkopf-Abwärtsschlag mit tiefem Ausfallschritt
         const wind = Math.min(1, p / 0.28);
         const cleave = THREE.MathUtils.smoothstep(p, 0.26, 0.72);
         hipsOffsetY = Math.sin(Math.min(1, p / 0.64) * Math.PI) * 0.16 - cleave * 0.14;
@@ -772,6 +771,66 @@ export class VRMHumanoidAnimator {
         leftArmFwd = THREE.MathUtils.lerp(1.38 * wind, -0.42, cleave);
         leftElbowBend = 0.42;
       }
+    } else if (actionState === 'skillQ') {
+      // Q — Schattenhieb: kraftvoller weiter Rundum-Schlag!
+      const p = attackProgress;
+      const wind = Math.min(1, p / 0.24);
+      const sweep = THREE.MathUtils.smoothstep(p, 0.22, 0.72);
+      hipsOffsetY = -0.12;
+      hipsYaw = THREE.MathUtils.lerp(-0.55 * wind, 0.65, sweep);
+      spineYaw = THREE.MathUtils.lerp(-0.85 * wind, 1.05, sweep);
+      spineLean = 0.26;
+      leftThighFwd = 0.56;
+      leftKneeBack = 0.68;
+      rightThighFwd = -0.42;
+      rightKneeBack = 0.34;
+      rightArmDown = 0.18;
+      rightArmFwd = THREE.MathUtils.lerp(-0.45, 1.15, sweep);
+      rightArmYaw = THREE.MathUtils.lerp(-0.9, 1.25, sweep);
+      rightElbowBend = 0.16;
+      leftArmDown = 0.82;
+      leftArmFwd = THREE.MathUtils.lerp(0.8, -0.6, sweep);
+      leftElbowBend = 0.58;
+      autoHeadYaw = 0;
+    } else if (actionState === 'skillE') {
+      // E — Schattenvorstoß (Phantom Lunge): blitzschneller tiefer Vorwärts-Stich-Dash!
+      const p = attackProgress;
+      const thrust = THREE.MathUtils.smoothstep(p, 0.08, 0.45);
+      hipsOffsetY = -0.18;
+      hipsYaw = -0.32;
+      spineLean = 0.48;
+      spineYaw = 0.42;
+      leftThighFwd = 0.74;
+      leftKneeBack = 0.84;
+      rightThighFwd = -0.58;
+      rightKneeBack = 0.22;
+      rightFootPitch = 0.42;
+      rightArmDown = 0.22;
+      rightArmFwd = THREE.MathUtils.lerp(0.2, 1.56, thrust);
+      rightArmYaw = 0.15;
+      rightElbowBend = 0.12;
+      leftArmDown = 0.76;
+      leftArmFwd = -0.78;
+      leftElbowBend = 0.45;
+      autoHeadYaw = 0;
+      headPitch = -0.34;
+    } else if (actionState === 'skillR') {
+      // R — Ultimate: Domäne der Schatten (wirbelnder Klingensturm!)
+      hipsOffsetY = -0.06 + Math.sin(elapsed * 14) * 0.05;
+      spineLean = 0.24;
+      spineYaw = 0.45;
+      leftThighFwd = 0.36;
+      leftKneeBack = 0.56;
+      rightThighFwd = -0.28;
+      rightKneeBack = 0.48;
+      rightArmDown = 0.14;
+      rightArmFwd = 0.65;
+      rightArmYaw = 0.62;
+      rightElbowBend = 0.18;
+      leftArmDown = 0.48;
+      leftArmFwd = -0.45;
+      leftElbowBend = 0.48;
+      autoHeadYaw = 0;
     }
 
     // -----------------------------------------------------------------------
@@ -819,7 +878,7 @@ export class VRMHumanoidAnimator {
     // -----------------------------------------------------------------------
     // 7. SANFTES BLENDING ALLER HUMANOID-BONES
     // -----------------------------------------------------------------------
-    const alpha = Math.min(1, dt * (isAttacking || enemyPose === 'attack' ? 24 : 13));
+    const alpha = Math.min(1, dt * (isAttacking || isSkill || enemyPose === 'attack' ? 25 : 13));
 
     if (this.hips) {
       this.hips.position.y = THREE.MathUtils.lerp(this.hips.position.y, this.restHipsY + hipsOffsetY, alpha);
@@ -831,18 +890,15 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.chest, f * chestLean, spineYaw * 0.35, f * spineRoll * 0.5, alpha);
     this.lerpRot(this.upperChest, f * chestLean * 0.65, spineYaw * 0.15, 0, alpha);
 
-    // Schultern
     this.lerpRot(this.leftShoulder, 0, 0, -f * leftShoulderDrop, alpha);
     this.lerpRot(this.rightShoulder, 0, 0, f * rightShoulderDrop, alpha);
 
-    // Kopf & Hals (dezentes Umschauen oder sanftes Hinwenden zum Spieler)
     const targetHeadYaw = Math.abs(headLookYaw) > 0.01 ? headLookYaw : autoHeadYaw;
     const clampedHeadYaw = THREE.MathUtils.clamp(targetHeadYaw, -0.58, 0.58);
     const headAlpha = Math.min(1, dt * 7);
     this.lerpRot(this.neck, f * headPitch * 0.35, clampedHeadYaw * 0.36, f * headRoll * 0.3, headAlpha);
     this.lerpRot(this.head, f * headPitch * 0.65, clampedHeadYaw * 0.64, f * headRoll * 0.7, headAlpha);
 
-    // Beine, Knie & abrollende Füße
     this.lerpRot(this.leftUpperLeg, -f * leftThighFwd, leftThighYaw, -f * leftThighOut, alpha);
     this.lerpRot(this.leftLowerLeg, f * leftKneeBack, 0, 0, alpha);
     this.lerpRot(this.leftFoot, f * leftFootPitch, 0, 0, alpha);
@@ -851,7 +907,6 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.rightLowerLeg, f * rightKneeBack, 0, 0, alpha);
     this.lerpRot(this.rightFoot, f * rightFootPitch, 0, 0, alpha);
 
-    // Arme, Ellenbogen & Hände
     this.lerpRot(this.leftUpperArm, -f * leftArmFwd, leftArmYaw, -f * leftArmDown, alpha);
     this.lerpRot(this.leftLowerArm, -f * leftElbowPitch, f * leftElbowBend, 0, alpha);
     this.lerpRot(this.leftHand, 0, 0, -f * leftWristRoll, alpha);
@@ -860,7 +915,6 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.rightLowerArm, -f * rightElbowPitch, -f * rightElbowBend, 0, alpha);
     this.lerpRot(this.rightHand, 0, 0, f * rightWristRoll, alpha);
 
-    // Lebendiges Blinzeln & VRM Humanoid/SpringBone Update
     this.updateBlink(dt);
     if (skipSpringUpdate) {
       this.vrm.humanoid?.update();
@@ -938,6 +992,46 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
       for (const m of mats) {
         if (!m) continue;
         bodyMaterials.push(m);
+        const mAny = m as THREE.Material & {
+          _isOutline?: boolean;
+          alphaTest?: number;
+          alphaToCoverage?: boolean;
+          shadingToonyFactor?: number;
+          outlineWidthFactor?: number;
+          matcapFactor?: THREE.Color;
+        };
+
+        // Haar- & Stirn-Clipping-Fix (sauberer Z-Abstand + flimmerfreie MSAA-Haarkanten ohne Treppchen!)
+        if (/hair/i.test(m.name)) {
+          if (mAny._isOutline) {
+            m.polygonOffset = true;
+            m.polygonOffsetFactor = 0.6;
+            m.polygonOffsetUnits = 0.8;
+            if (typeof mAny.outlineWidthFactor === 'number') {
+              mAny.outlineWidthFactor = Math.min(mAny.outlineWidthFactor, 0.0012);
+            }
+          } else {
+            m.polygonOffset = true;
+            m.polygonOffsetFactor = -1.8;
+            m.polygonOffsetUnits = -2.6;
+            mAny.alphaTest = 0.34;
+            mAny.alphaToCoverage = true;
+            if (typeof mAny.shadingToonyFactor === 'number') {
+              mAny.shadingToonyFactor = Math.min(mAny.shadingToonyFactor, 0.66);
+            }
+            if (mAny.matcapFactor && mAny.matcapFactor.isColor) {
+              // Mildert grelle weiße Stirn-Reflexkante im Pony-Ansatz
+              mAny.matcapFactor.multiplyScalar(0.55);
+            }
+          }
+          m.needsUpdate = true;
+        } else if (/face.*skin|face_00/i.test(m.name) && !mAny._isOutline) {
+          m.polygonOffset = true;
+          m.polygonOffsetFactor = 1.4;
+          m.polygonOffsetUnits = 1.8;
+          m.needsUpdate = true;
+        }
+
         if (clothTint && /tops|bottoms|coat|cloth|onepiece|skirt|jacket|hoodie|uniform|shirt/i.test(m.name)) {
           tintMToonMaterial(m, clothTint, 0.58);
         }
@@ -1522,6 +1616,9 @@ export interface CharacterUpdateParams {
   dt: number;
   elapsed: number;
   moveSpeedNormalized: number;
+  actualGroundSpeed?: number;
+  turnLean?: number;
+  landingSquash?: number;
   isGrounded: boolean;
   verticalVelocity: number;
   actionState: CharacterActionState;
@@ -1531,12 +1628,110 @@ export interface CharacterUpdateParams {
   hasAmbushBuff: boolean;
 }
 
+export type SlashArcKind = 'combo1' | 'combo2' | 'combo3' | 'skillQ' | 'skillE' | 'skillR';
+
+interface ActiveSlashArc {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  age: number;
+  lifetime: number;
+  spinSpeed: number;
+  followPlayer: boolean;
+  localOffsetY: number;
+}
+
+function createCurvedCrescentGeometry(innerR: number, outerR: number, arcRad: number, segs = 28): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs; // 0 .. 1 entlang der Sichel
+    const theta = (u - 0.5) * arcRad;
+    // Schmale spitz zulaufende Enden (echte geschwungene Energie-Sichel!)
+    const taper = Math.pow(Math.max(0.0001, Math.sin(u * Math.PI)), 0.65);
+    const width = (outerR - innerR) * taper;
+    const rOut = outerR;
+    const rIn = outerR - width;
+
+    const sx = Math.sin(theta);
+    const cz = Math.cos(theta);
+
+    positions.push(sx * rIn, 0, cz * rIn);
+    uvs.push(u, 0);
+
+    positions.push(sx * rOut, 0, cz * rOut);
+    uvs.push(u, 1);
+
+    if (i < segs) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function createSlashArcMaterial(edgeHex: number, coreHex: number, reverse = false): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uProgress: { value: 0 },
+      uEdgeColor: { value: new THREE.Color(edgeHex) },
+      uCoreColor: { value: new THREE.Color(coreHex) },
+      uReverse: { value: reverse ? 1.0 : 0.0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uProgress;
+      uniform vec3 uEdgeColor;
+      uniform vec3 uCoreColor;
+      uniform float uReverse;
+      varying vec2 vUv;
+
+      void main() {
+        float u = mix(vUv.x, 1.0 - vUv.x, uReverse);
+        float v = vUv.y; // 0 = innen, 1 = scharfe äußere Klingenkante
+
+        // Dynamische Sichel-Kopf- & Schweif-Bewegung entlang des Bogens
+        float head = clamp(uProgress * 1.65, 0.0, 1.25);
+        float tail = clamp(uProgress * 1.45 - 0.55, 0.0, 1.1);
+        float alongMask = smoothstep(tail, tail + 0.28, u) * (1.0 - smoothstep(head - 0.08, head + 0.04, u));
+
+        // Rasiermesserscharfe äußere Kante + weicher Transparenz-Verlauf nach innen
+        float radialFade = smoothstep(0.0, 0.55, v) * (1.0 - smoothstep(0.94, 1.0, v));
+        float razorEdge = smoothstep(0.76, 0.95, v);
+        float fadeOut = 1.0 - smoothstep(0.58, 1.0, uProgress);
+
+        vec3 col = mix(uCoreColor, uEdgeColor, razorEdge);
+        float alpha = alongMask * radialFade * fadeOut * (0.68 + 0.32 * razorEdge);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
 export class PlayerCharacterController {
   public readonly root = new THREE.Group();
   public modelSource: CharacterModelSource = 'loading';
   public modelName = 'Lädt Ritter-Knappen...';
   public animationMode: AnimationMode = 'vrm';
 
+  private readonly scene: THREE.Scene;
   private visualRoot = new THREE.Group();
   private vrmRig: VRMCharacterRig | null = null;
   private squireCloak: SquireCloakController | null = null;
@@ -1554,24 +1749,18 @@ export class PlayerCharacterController {
   private swordInHand = false;
   private combatStanceTimer = 0;
 
-  // Schwert-Trail
-  private trailMesh: THREE.Mesh | null = null;
-  private trailMaterial: THREE.MeshBasicMaterial | null = null;
-  private readonly trailSegments = 16;
-  private trailHistory: { base: THREE.Vector3; tip: THREE.Vector3 }[] = [];
-  private trailActive = false;
-  private trailFade = 0;
+  // Gebogene Energie-Sichel VFX (ersetzt das alte weiße Dreiecks-Polygon!)
+  private readonly crescentNormalGeo = createCurvedCrescentGeometry(1.05, 2.2, Math.PI * 0.88, 28);
+  private readonly crescentWideGeo = createCurvedCrescentGeometry(1.45, 3.65, Math.PI * 1.45, 34);
+  private readonly crescentRingGeo = createCurvedCrescentGeometry(1.3, 3.1, Math.PI * 1.75, 36);
+  private readonly activeArcs: ActiveSlashArc[] = [];
 
-  private bladeBaseMarker = new THREE.Object3D();
-  private bladeTipMarker = new THREE.Object3D();
-  private tmpBase = new THREE.Vector3();
-  private tmpTip = new THREE.Vector3();
   private walkCycle = 0;
 
   constructor(scene: THREE.Scene) {
+    this.scene = scene;
     this.root.name = 'PlayerRoot';
     this.root.add(this.visualRoot);
-    this.createSwordTrail(scene);
   }
 
   public async initialize(): Promise<CharacterModelSource> {
@@ -1634,7 +1823,6 @@ export class PlayerCharacterController {
 
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (vrm) {
-        // Kael ist ca. 1.07x größer (1.91m) und athletischer/breiter gebaut als normale Bürger!
         this.vrmRig = setupVRMInstance(vrm, {
           targetHeight: isCustom ? 1.84 : 1.91,
           athleticBuild: !isCustom,
@@ -1651,8 +1839,6 @@ export class PlayerCharacterController {
 
         const sword = createPlainIronSword();
         this.swordGroup = sword.group;
-        this.bladeBaseMarker = sword.baseMarker;
-        this.bladeTipMarker = sword.tipMarker;
         this.attachSwordToHip();
         return true;
       }
@@ -1787,8 +1973,6 @@ export class PlayerCharacterController {
 
     const sword = createPlainIronSword();
     this.swordGroup = sword.group;
-    this.bladeBaseMarker = sword.baseMarker;
-    this.bladeTipMarker = sword.tipMarker;
     if (this.genericBoneRig?.rightHand) {
       this.swordGroup.scale.setScalar(1 / scale);
       this.genericBoneRig.rightHand.add(this.swordGroup);
@@ -1799,90 +1983,118 @@ export class PlayerCharacterController {
   }
 
   // -------------------------------------------------------------------------
-  // Schwert-Trail
+  // Scharfe gebogene Energie-Sichel VFX (Sword-Arc-Ribbon mit Alpha-Verlauf!)
   // -------------------------------------------------------------------------
 
-  private createSwordTrail(scene: THREE.Scene): void {
-    const vertexCount = this.trailSegments * 2;
-    const positions = new Float32Array(vertexCount * 3);
-    const colors = new Float32Array(vertexCount * 3);
-    const indices: number[] = [];
-    for (let i = 0; i < this.trailSegments - 1; i++) {
-      const a = i * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(indices);
+  public triggerSlashArc(kind: SlashArcKind, playerPos: THREE.Vector3, playerYaw: number, hasAmbushBuff: boolean): void {
+    const isViolet = hasAmbushBuff || kind === 'skillQ' || kind === 'skillE' || kind === 'skillR';
+    const edgeHex =
+      kind === 'skillR'
+        ? 0xf0abfc
+        : isViolet
+          ? 0xd8b4fe
+          : kind === 'combo3'
+            ? 0xfde68a
+            : 0xe2e8f0;
+    const coreHex =
+      kind === 'skillR'
+        ? 0x581c87
+        : isViolet
+          ? 0x4c1d95
+          : kind === 'combo3'
+            ? 0x7c3aed
+            : 0x64748b;
 
-    this.trailMaterial = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    const geo =
+      kind === 'skillQ'
+        ? this.crescentWideGeo
+        : kind === 'skillR'
+          ? this.crescentRingGeo
+          : this.crescentNormalGeo;
+
+    const reverse = kind === 'combo2';
+    const mat = createSlashArcMaterial(edgeHex, coreHex, reverse);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 8;
+
+    const offsetY = kind === 'combo3' ? 1.15 : kind === 'skillR' ? 1.2 : 1.25;
+    mesh.position.set(playerPos.x, playerPos.y + offsetY, playerPos.z);
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.y = playerYaw;
+
+    let lifetime = 0.28;
+    let spinSpeed = 0;
+
+    if (kind === 'combo1') {
+      mesh.rotation.z = -0.48;
+      mesh.rotation.x = 0.14;
+      spinSpeed = 1.6;
+    } else if (kind === 'combo2') {
+      mesh.rotation.z = 0.44;
+      mesh.rotation.x = -0.12;
+      spinSpeed = -1.7;
+    } else if (kind === 'combo3') {
+      mesh.scale.setScalar(1.32);
+      mesh.rotation.z = -0.14;
+      spinSpeed = 2.8;
+      lifetime = 0.36;
+    } else if (kind === 'skillQ') {
+      // Weiter 260°-Schattenhieb
+      mesh.scale.setScalar(1.22);
+      mesh.rotation.z = -0.08;
+      spinSpeed = 3.8;
+      lifetime = 0.44;
+    } else if (kind === 'skillE') {
+      // Schmaler Vorwärts-Lanzen-Energiebogen
+      mesh.scale.set(0.68, 1.0, 1.9);
+      mesh.rotation.z = Math.PI * 0.48;
+      spinSpeed = 0;
+      lifetime = 0.3;
+    } else if (kind === 'skillR') {
+      // Wirbelnder Klingensturm
+      mesh.scale.setScalar(1.42);
+      mesh.rotation.z = (Math.random() - 0.5) * 0.55;
+      spinSpeed = 9.5;
+      lifetime = 0.42;
+    }
+
+    this.scene.add(mesh);
+    this.activeArcs.push({
+      mesh,
+      material: mat,
+      age: 0,
+      lifetime,
+      spinSpeed,
+      followPlayer: kind !== 'skillE',
+      localOffsetY: offsetY,
     });
-    this.trailMesh = new THREE.Mesh(geo, this.trailMaterial);
-    this.trailMesh.frustumCulled = false;
-    this.trailMesh.renderOrder = 6;
-    scene.add(this.trailMesh);
   }
 
   public resetTrail(): void {
-    this.trailHistory.length = 0;
-    this.trailActive = false;
-    this.trailFade = 0;
-    if (this.trailMaterial) this.trailMaterial.opacity = 0;
+    for (const arc of this.activeArcs) {
+      this.scene.remove(arc.mesh);
+      arc.material.dispose();
+    }
+    this.activeArcs.length = 0;
   }
 
-  private updateSwordTrail(dt: number, isAttacking: boolean, comboStep: number, hasAmbushBuff: boolean): void {
-    if (!this.trailMesh || !this.trailMaterial) return;
-    this.root.updateMatrixWorld(true);
-    this.bladeBaseMarker.getWorldPosition(this.tmpBase);
-    this.bladeTipMarker.getWorldPosition(this.tmpTip);
-
-    if (isAttacking) {
-      this.trailActive = true;
-      this.trailFade = 1.0;
-      this.trailHistory.unshift({ base: this.tmpBase.clone(), tip: this.tmpTip.clone() });
-      if (this.trailHistory.length > this.trailSegments) this.trailHistory.pop();
-    } else if (this.trailActive) {
-      this.trailFade = Math.max(0, this.trailFade - dt * 6.8);
-      if (this.trailFade <= 0.01) {
-        this.trailActive = false;
-        this.trailHistory.length = 0;
+  private updateSlashArcs(dt: number): void {
+    for (let i = this.activeArcs.length - 1; i >= 0; i--) {
+      const arc = this.activeArcs[i];
+      arc.age += dt;
+      if (arc.age >= arc.lifetime) {
+        this.scene.remove(arc.mesh);
+        arc.material.dispose();
+        this.activeArcs.splice(i, 1);
+        continue;
+      }
+      const p = arc.age / arc.lifetime;
+      arc.material.uniforms.uProgress.value = p;
+      arc.mesh.rotation.y += arc.spinSpeed * dt;
+      if (arc.followPlayer) {
+        arc.mesh.position.set(this.root.position.x, this.root.position.y + arc.localOffsetY, this.root.position.z);
       }
     }
-
-    if (this.trailHistory.length < 2) {
-      this.trailMaterial.opacity = 0;
-      return;
-    }
-
-    const posAttr = this.trailMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const colAttr = this.trailMesh.geometry.getAttribute('color') as THREE.BufferAttribute;
-    const tipColor = hasAmbushBuff
-      ? new THREE.Color(1.45, 0.55, 2.15)
-      : comboStep === 3
-        ? new THREE.Color(1.55, 1.48, 1.32)
-        : new THREE.Color(1.28, 1.36, 1.52);
-    const baseColor = hasAmbushBuff ? new THREE.Color(0.28, 0.1, 0.55) : new THREE.Color(0.35, 0.4, 0.5);
-
-    const last = this.trailHistory[this.trailHistory.length - 1];
-    for (let i = 0; i < this.trailSegments; i++) {
-      const sample = this.trailHistory[i] ?? last;
-      const t = 1 - i / (this.trailSegments - 1);
-      const fade = t * t * this.trailFade;
-      posAttr.setXYZ(i * 2, sample.base.x, sample.base.y, sample.base.z);
-      posAttr.setXYZ(i * 2 + 1, sample.tip.x, sample.tip.y, sample.tip.z);
-      colAttr.setXYZ(i * 2, baseColor.r * fade * 0.4, baseColor.g * fade * 0.4, baseColor.b * fade * 0.4);
-      colAttr.setXYZ(i * 2 + 1, tipColor.r * fade, tipColor.g * fade, tipColor.b * fade);
-    }
-    posAttr.needsUpdate = true;
-    colAttr.needsUpdate = true;
-    this.trailMaterial.opacity = 0.78 * this.trailFade;
   }
 
   // -------------------------------------------------------------------------
@@ -1890,14 +2102,27 @@ export class PlayerCharacterController {
   // -------------------------------------------------------------------------
 
   public update(params: CharacterUpdateParams): void {
-    const { dt, elapsed, moveSpeedNormalized, isGrounded, actionState, attackProgress, comboStep, isShadowAiming, hasAmbushBuff } =
-      params;
+    const {
+      dt,
+      elapsed,
+      moveSpeedNormalized,
+      actualGroundSpeed,
+      turnLean = 0,
+      landingSquash = 0,
+      isGrounded,
+      actionState,
+      attackProgress,
+      comboStep,
+      isShadowAiming,
+      hasAmbushBuff,
+    } = params;
 
     const isAttacking = actionState === 'attack1' || actionState === 'attack2' || actionState === 'attack3';
+    const isSkill = actionState === 'skillQ' || actionState === 'skillE' || actionState === 'skillR';
 
     if (this.vrmRig) {
-      if (isAttacking || hasAmbushBuff) {
-        this.combatStanceTimer = 2.8;
+      if (isAttacking || isSkill || hasAmbushBuff) {
+        this.combatStanceTimer = 3.0;
         if (!this.swordInHand) this.attachSwordToHand();
       } else if (this.combatStanceTimer > 0) {
         this.combatStanceTimer = Math.max(0, this.combatStanceTimer - dt);
@@ -1906,18 +2131,28 @@ export class PlayerCharacterController {
         }
       }
 
-      // Bei Kombo 3 (Wirbelschlag) ganze Figur dynamisch wirbeln
-      if (isAttacking && comboStep === 3) {
-        const spin = THREE.MathUtils.smoothstep(attackProgress, 0.06, 0.58) * Math.PI * 2;
-        this.visualRoot.rotation.y = spin;
+      // Dynamische Körperdrehung bei Kombo 3, Q-Rundumschlag und R-Klingensturm
+      if (actionState === 'skillR') {
+        this.visualRoot.rotation.y += dt * 15.5;
+      } else if (actionState === 'skillQ') {
+        this.visualRoot.rotation.y = THREE.MathUtils.smoothstep(attackProgress, 0.14, 0.72) * Math.PI * 2;
+      } else if (isAttacking && comboStep === 3) {
+        this.visualRoot.rotation.y = THREE.MathUtils.smoothstep(attackProgress, 0.06, 0.58) * Math.PI * 2;
       } else {
         this.visualRoot.rotation.y = THREE.MathUtils.lerp(this.visualRoot.rotation.y, 0, Math.min(1, dt * 16));
       }
+
+      // Sanfte Körper-Kurvenneigung beim Laufen/Sprinten
+      const targetBankZ = isGrounded && !isAttacking && !isSkill ? -turnLean * 0.42 : 0;
+      this.visualRoot.rotation.z = THREE.MathUtils.lerp(this.visualRoot.rotation.z, targetBankZ, Math.min(1, dt * 10));
 
       this.vrmRig.animator.update({
         dt,
         elapsed,
         moveSpeedNormalized,
+        actualGroundSpeed,
+        turnLean,
+        landingSquash,
         isGrounded,
         verticalVelocity: params.verticalVelocity,
         actionState,
@@ -1927,10 +2162,10 @@ export class PlayerCharacterController {
         hasSwordInHand: this.swordInHand,
       });
 
-      this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking, isGrounded);
+      this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking || isSkill, isGrounded);
     } else if (this.animationMode === 'clips' && this.mixer) {
       let desired = this.clipActions.idle ?? this.clipActions.fallbackFirst;
-      if (isAttacking && this.clipActions.attack) desired = this.clipActions.attack;
+      if ((isAttacking || isSkill) && this.clipActions.attack) desired = this.clipActions.attack;
       else if (moveSpeedNormalized > 0.12 && this.clipActions.run) desired = this.clipActions.run;
       if (desired && desired !== this.currentClipAction) {
         desired.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
@@ -1949,6 +2184,6 @@ export class PlayerCharacterController {
       this.visualRoot.position.y = isGrounded ? Math.abs(Math.sin(this.walkCycle)) * 0.07 * moveSpeedNormalized : 0.04;
     }
 
-    this.updateSwordTrail(dt, isAttacking && attackProgress > 0.14 && attackProgress < 0.86, comboStep, hasAmbushBuff);
+    this.updateSlashArcs(dt);
   }
 }

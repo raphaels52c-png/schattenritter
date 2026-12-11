@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
 import { createSculptedProfileGeometry, loadVRMCharacterFromUrl, type VRMCharacterRig } from './characterSystem';
-import type { BoxCollider, EnemySpawnPoint } from './types';
+import type { BossHUDInfo, BoxCollider, EnemySpawnPoint, GraphicsQuality } from './types';
 
 export type EnemyAIState = 'patrol' | 'chase' | 'strafe' | 'windup' | 'attack' | 'recover' | 'stagger' | 'dead';
 
 export interface EnemyEntity {
   id: string;
   name: string;
+  zone: 'scouts' | 'citadel';
+  isBoss: boolean;
+  bossPhase: 1 | 2;
+  aoeCooldown: number;
+  isAoeAttack: boolean;
+  animAccum: number;
   group: THREE.Group;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
@@ -32,10 +38,13 @@ export interface EnemyEntity {
 export interface PlayerHitEvent {
   enemyId: string;
   enemyName: string;
+  zone: 'scouts' | 'citadel';
+  isBoss: boolean;
   worldPosition: THREE.Vector3;
   damage: number;
   isCrit: boolean;
   isAmbush: boolean;
+  isSkill?: boolean;
   killed: boolean;
 }
 
@@ -58,9 +67,21 @@ interface ShockwaveRing {
   maxScale: number;
 }
 
+interface PhantomAfterimage {
+  group: THREE.Group;
+  materials: THREE.MeshBasicMaterial[];
+  age: number;
+  lifetime: number;
+}
+
+const CITADEL_CENTER_X = 0;
+const CITADEL_CENTER_Z = -132;
+const CITADEL_PLATEAU_MAX_R = 24.5;
+
 /**
- * Verwaltet taktische Gegner-KI (Patrouille, Verfolgung, Umkreisen, klare Aushol-Animation),
- * wuchtige 3-Hit-Schwerttreffer, kritische Schatten-Hinterhalte sowie dezente Schatten-Schwaden.
+ * Verwaltet taktische Gegner-KI (Kapitel-2-Späher & mehrphasiger Zitadellen-Boss Vael),
+ * Kampf-Skills (3-Hit-Kombo, Q Schattenhieb, E Schattenvorstoß inkl. Nachbildern,
+ * R Domäne der Schatten), Schatten-Teleportation & performante Partikel-VFX.
  */
 export class CombatAndVFXSystem {
   public readonly enemies: EnemyEntity[] = [];
@@ -69,6 +90,8 @@ export class CombatAndVFXSystem {
   private readonly particleGeo = new THREE.OctahedronGeometry(0.11, 0);
   private readonly particles: Particle[] = [];
   private readonly shockwaves: ShockwaveRing[] = [];
+  private readonly afterimages: PhantomAfterimage[] = [];
+  private graphicsQuality: GraphicsQuality = 'medium';
 
   // Dezenter dunkler Schatten-Zielkreis & schlanke Schatten-Linie
   private readonly targetGroup = new THREE.Group();
@@ -90,6 +113,8 @@ export class CombatAndVFXSystem {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpMid = new THREE.Vector3();
+  private readonly tmpSeg = new THREE.Vector3();
+  private readonly tmpToEnemy = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, spawns: EnemySpawnPoint[]) {
     this.scene = scene;
@@ -114,7 +139,7 @@ export class CombatAndVFXSystem {
     this.targetGroup.add(this.targetCoreDisc);
 
     this.targetRuneMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.95, 0.45, 1.45), // Subtiles dunkles Violett statt grellem Neon
+      color: new THREE.Color(0.95, 0.45, 1.45),
       transparent: true,
       opacity: 0.85,
       side: THREE.DoubleSide,
@@ -140,7 +165,6 @@ export class CombatAndVFXSystem {
     this.targetOuterRing.position.y = 0.055;
     this.targetGroup.add(this.targetOuterRing);
 
-    // Feine dunkle aufsteigende Schatten-Schwaden im Zielkreis
     const wispDarkMat = new THREE.MeshBasicMaterial({
       color: 0x130c1f,
       transparent: true,
@@ -200,39 +224,56 @@ export class CombatAndVFXSystem {
     this.scene.add(this.playerShadowWispGroup);
   }
 
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+  }
+
+  private scaleParticleCount(count: number): number {
+    if (this.graphicsQuality === 'low') return Math.max(4, Math.round(count * 0.45));
+    if (this.graphicsQuality === 'high') return count;
+    return Math.max(5, Math.round(count * 0.75));
+  }
+
   private createEnemyEntity(id: string, spawn: EnemySpawnPoint, index: number): EnemyEntity {
-    const isBoss = spawn.name.includes('Hauptmann');
+    const isBoss = Boolean(spawn.isBoss);
+    const isLeader = spawn.name.includes('Anführer');
     const isGuard = spawn.name.includes('Wächter');
-    const targetHeight = isBoss ? 1.94 : isGuard ? 1.82 : 1.72;
-    const maxHp = isBoss ? 185 : isGuard ? 130 : 95;
+    const targetHeight = isBoss ? 2.14 : isLeader ? 1.88 : isGuard ? 1.82 : 1.72;
+    const maxHp = isBoss ? 650 : spawn.zone === 'citadel' ? 185 : isLeader ? 165 : isGuard ? 135 : 100;
 
     const group = new THREE.Group();
     group.position.copy(spawn.position);
 
-    // Klarer Telegraph-Warnring am Boden beim Ausholen
+    // Klarer Telegraph-Warnring am Boden beim Ausholen (beim Boss für AoE dynamisch skalierbar)
     const telegraphMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.1, 0.28, 0.34),
+      color: isBoss ? new THREE.Color(1.85, 0.24, 0.75) : new THREE.Color(2.1, 0.28, 0.34),
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const telegraphRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.32, 32), telegraphMat);
+    const telegraphRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.0, 32), telegraphMat);
     telegraphRing.rotation.x = -Math.PI / 2;
-    telegraphRing.position.y = 0.06;
+    telegraphRing.position.y = 0.07;
     group.add(telegraphRing);
 
     const entity: EnemyEntity = {
       id,
       name: spawn.name,
+      zone: spawn.zone,
+      isBoss,
+      bossPhase: 1,
+      aoeCooldown: isBoss ? 5.0 : 999,
+      isAoeAttack: false,
+      animAccum: Math.random() * 0.05,
       group,
       position: spawn.position.clone(),
       velocity: new THREE.Vector3(),
       homePosition: spawn.position.clone(),
       patrolTarget: spawn.position.clone(),
       patrolRadius: spawn.patrolRadius,
-      yaw: Math.random() * Math.PI * 2,
+      yaw: spawn.zone === 'citadel' ? 0 : Math.random() * Math.PI * 2,
       hp: maxHp,
       maxHp,
       state: 'patrol',
@@ -246,22 +287,31 @@ export class CombatAndVFXSystem {
       baseColors: [],
     };
 
-    // Echtes CC0 VRoid-Modell (Darkness_Shibu.vrm) aus Cache laden + Krummsäbel in die rechte Hand
     void loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
       targetHeight,
-      clothingTintHex: isBoss ? 0x6b1224 : isGuard ? 0x3b1d52 : undefined,
+      athleticBuild: isBoss,
+      clothingTintHex: isBoss ? 0x581028 : isLeader ? 0x6b1224 : isGuard ? 0x3b1d52 : undefined,
+      hairTintHex: isBoss ? 0x1c1228 : undefined,
     })
       .then((rig) => {
         if (!rig) return;
         entity.vrmRig = rig;
         group.add(rig.wrapper);
 
-        const bladeMat = createAnimeToonMaterial({ color: 0x6b707d, roughness: 0.34, rimColor: 0xffe4e6, rimStrength: 0.48 });
-        const hiltMat = createAnimeToonMaterial({ color: 0x3b281c, roughness: 0.8 });
+        const bladeMat = createAnimeToonMaterial({
+          color: isBoss ? 0x3b1c54 : 0x6b707d,
+          emissive: isBoss ? 0x581c87 : 0x000000,
+          emissiveIntensity: isBoss ? 0.55 : 0,
+          roughness: 0.32,
+          rimColor: isBoss ? 0xf0abfc : 0xffe4e6,
+          rimStrength: isBoss ? 0.72 : 0.48,
+        });
+        const hiltMat = createAnimeToonMaterial({ color: isBoss ? 0x2a1420 : 0x3b281c, roughness: 0.78 });
         const weapon = new THREE.Group();
         const isVRM0 = rig.vrm.meta?.metaVersion === '0';
         weapon.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
         weapon.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        if (isBoss) weapon.scale.setScalar(1.28);
 
         const wGrip = new THREE.Mesh(
           createSculptedProfileGeometry(
@@ -277,9 +327,9 @@ export class CombatAndVFXSystem {
         const saberGeo = createSculptedProfileGeometry(
           [
             { y: 0.1, rx: 0.036, rz: 0.012 },
-            { y: 0.55, rx: 0.044, rz: 0.011, oz: 0.025 },
-            { y: 0.92, rx: 0.034, rz: 0.009, oz: 0.075 },
-            { y: 1.08, rx: 0.004, rz: 0.003, oz: 0.11 },
+            { y: 0.55, rx: 0.046, rz: 0.011, oz: 0.025 },
+            { y: 0.92, rx: 0.036, rz: 0.009, oz: 0.075 },
+            { y: 1.12, rx: 0.004, rz: 0.003, oz: 0.11 },
           ],
           6
         );
@@ -306,16 +356,34 @@ export class CombatAndVFXSystem {
     return entity;
   }
 
+  public getActiveBossHUD(playerPos: THREE.Vector3): BossHUDInfo | null {
+    const boss = this.enemies.find((e) => e.isBoss && e.state !== 'dead');
+    if (!boss) return null;
+    const dist = boss.position.distanceTo(playerPos);
+    const onCitadelApproach = playerPos.z < -94 && playerPos.y > 3.2;
+    if (dist > 44 && !onCitadelApproach) return null;
+
+    return {
+      name: boss.name,
+      title: boss.bossPhase === 2 ? 'Zorn der Finsternis · Phase II' : 'Herr der besetzten Zitadelle · Phase I',
+      hp: Math.ceil(boss.hp),
+      maxHp: boss.maxHp,
+      phase: boss.bossPhase,
+      isTelegraphing: boss.state === 'windup',
+    };
+  }
+
   // -------------------------------------------------------------------------
-  // Spieler-Angriff, Auto-Aim & Schatten-Hinterhalt
+  // Auto-Aim, Hinterhalt & Gemeinsame Treffer-Verarbeitung
   // -------------------------------------------------------------------------
 
-  public findAutoAimTarget(playerPos: THREE.Vector3, maxRange = 5.2): EnemyEntity | null {
+  public findAutoAimTarget(playerPos: THREE.Vector3, maxRange = 5.6): EnemyEntity | null {
     let closest: EnemyEntity | null = null;
     let bestDistSq = maxRange * maxRange;
 
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') continue;
+      if (Math.abs(enemy.position.y - playerPos.y) > 3.0) continue;
       const dSq = playerPos.distanceToSquared(enemy.position);
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
@@ -325,12 +393,9 @@ export class CombatAndVFXSystem {
     return closest;
   }
 
-  /**
-   * Prüft, ob der Spieler per Schatten-Teleportation nahe oder hinter einem Gegner gelandet ist.
-   */
   public checkShadowAmbushLanding(landingPos: THREE.Vector3): EnemyEntity | null {
     let best: EnemyEntity | null = null;
-    let bestDist = 5.2;
+    let bestDist = 5.4;
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') continue;
       const dist = landingPos.distanceTo(enemy.position);
@@ -342,74 +407,120 @@ export class CombatAndVFXSystem {
     return best;
   }
 
+  private applyDamageToEnemy(
+    enemy: EnemyEntity,
+    rawDamage: number,
+    knockDir: THREE.Vector3,
+    knockStrength: number,
+    isCrit: boolean,
+    isAmbush: boolean,
+    isSkill: boolean,
+    staggerDuration: number
+  ): PlayerHitEvent {
+    enemy.hp = Math.max(0, enemy.hp - rawDamage);
+    enemy.hitFlashTimer = 0.18;
+
+    const bossKnockResist = enemy.isBoss ? 0.35 : 1.0;
+    enemy.velocity.x += knockDir.x * knockStrength * bossKnockResist;
+    enemy.velocity.z += knockDir.z * knockStrength * bossKnockResist;
+
+    const hitPos = enemy.position.clone().add(new THREE.Vector3(0, enemy.isBoss ? 1.65 : 1.35, 0));
+    const killed = enemy.hp <= 0;
+
+    if (killed) {
+      enemy.state = 'dead';
+      enemy.respawnTimer = enemy.isBoss ? 240.0 : 16.0;
+      enemy.group.visible = false;
+      this.spawnShadowBurst(hitPos, enemy.isBoss ? 44 : 22, true, true);
+      this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.12), enemy.isBoss ? 6.5 : 2.8, 0x7c3aed);
+    } else {
+      // Boss Phase-2-Übergang bei <= 55% HP!
+      if (enemy.isBoss && enemy.bossPhase === 1 && enemy.hp <= enemy.maxHp * 0.55) {
+        enemy.bossPhase = 2;
+        enemy.aoeCooldown = 1.4;
+        enemy.state = 'recover';
+        enemy.stateTimer = 0.45;
+        this.spawnShadowBurst(hitPos, 36, true, true);
+        this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.14), 6.8, 0xc026d3);
+      } else {
+        // Boss wird während AoE-Windup nicht unterbrochen, normale Gegner schon
+        const canStagger = !enemy.isBoss || (!enemy.isAoeAttack && enemy.state !== 'attack');
+        if (canStagger && staggerDuration > 0) {
+          enemy.state = 'stagger';
+          enemy.stateTimer = enemy.isBoss ? staggerDuration * 0.45 : staggerDuration;
+          (enemy.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+        }
+      }
+      this.spawnSlashSparks(hitPos, isAmbush || isSkill ? 20 : 12, isAmbush || isSkill);
+    }
+
+    return {
+      enemyId: enemy.id,
+      enemyName: enemy.name,
+      zone: enemy.zone,
+      isBoss: enemy.isBoss,
+      worldPosition: hitPos,
+      damage: rawDamage,
+      isCrit,
+      isAmbush,
+      isSkill,
+      killed,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. 3-Hit-Klingen-Kombo (Linksklick)
+  // -------------------------------------------------------------------------
+
   public executePlayerAttackHit(
     playerPos: THREE.Vector3,
     playerYaw: number,
     comboStep: number,
+    attackPower: number,
     hasAmbushBuff: boolean
   ): PlayerHitEvent[] {
     const events: PlayerHitEvent[] = [];
     const forward = new THREE.Vector3(Math.sin(playerYaw), 0, Math.cos(playerYaw));
-    const reach = comboStep === 3 ? 3.9 : 3.35;
-    const minDot = comboStep === 3 ? -1.0 : 0.08;
-
-    const baseDamage = comboStep === 1 ? 24 : comboStep === 2 ? 31 : 50;
+    const reach = comboStep === 3 ? 4.1 : 3.45;
+    const minDot = comboStep === 3 ? -1.0 : 0.05;
+    const mult = comboStep === 1 ? 1.0 : comboStep === 2 ? 1.3 : 2.05;
 
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') continue;
 
       const toEnemy = this.tmpVec.subVectors(enemy.position, playerPos);
       const horizontalDist = Math.hypot(toEnemy.x, toEnemy.z);
-      if (horizontalDist > reach || Math.abs(toEnemy.y) > 2.4) continue;
+      if (horizontalDist > reach || Math.abs(toEnemy.y) > 2.6) continue;
 
       const dir = this.tmpDir.set(toEnemy.x, 0, toEnemy.z);
       if (dir.lengthSq() > 0.0001) dir.normalize();
-      if (horizontalDist > 0.75 && forward.dot(dir) < minDot) continue;
+      if (horizontalDist > 0.78 && forward.dot(dir) < minDot) continue;
 
       const variance = 0.92 + Math.random() * 0.16;
-      const isCrit = comboStep === 3 || hasAmbushBuff || Math.random() < 0.16;
-      let damage = Math.round(baseDamage * variance * (isCrit && !hasAmbushBuff ? 1.28 : 1.0));
+      const isCrit = comboStep === 3 || hasAmbushBuff || Math.random() < 0.18;
+      let damage = Math.round(attackPower * mult * variance * (isCrit && !hasAmbushBuff ? 1.28 : 1.0));
       if (hasAmbushBuff) {
-        damage = Math.round(damage * 2.15);
+        damage = Math.round(damage * 2.1);
       }
 
-      enemy.hp = Math.max(0, enemy.hp - damage);
-      enemy.hitFlashTimer = 0.18;
-
-      const knockStrength = comboStep === 3 || hasAmbushBuff ? 9.2 : 5.2;
-      enemy.velocity.x = dir.x * knockStrength;
-      enemy.velocity.z = dir.z * knockStrength;
-
-      const hitPos = enemy.position.clone().add(new THREE.Vector3(0, 1.35, 0));
-      const killed = enemy.hp <= 0;
-
-      if (killed) {
-        enemy.state = 'dead';
-        enemy.respawnTimer = 18.0;
-        enemy.group.visible = false;
-        this.spawnShadowBurst(hitPos, 22, false, false);
-        this.spawnShockwave(enemy.position.clone().setY(0.1), 2.8, 0x7c3aed);
-      } else {
-        enemy.state = 'stagger';
-        enemy.stateTimer = comboStep === 3 ? 0.56 : 0.34;
-        (enemy.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
-        this.spawnSlashSparks(hitPos, hasAmbushBuff ? 22 : comboStep === 3 ? 16 : 11, hasAmbushBuff);
-      }
-
-      events.push({
-        enemyId: enemy.id,
-        enemyName: enemy.name,
-        worldPosition: hitPos,
-        damage,
-        isCrit,
-        isAmbush: hasAmbushBuff,
-        killed,
-      });
+      const knockStrength = comboStep === 3 || hasAmbushBuff ? 9.2 : 5.0;
+      events.push(
+        this.applyDamageToEnemy(
+          enemy,
+          damage,
+          dir,
+          knockStrength,
+          isCrit,
+          hasAmbushBuff,
+          false,
+          comboStep === 3 ? 0.52 : 0.32
+        )
+      );
     }
 
     if (comboStep === 3) {
       this.spawnShockwave(
-        playerPos.clone().addScaledVector(forward, 1.35).setY(0.12),
+        playerPos.clone().addScaledVector(forward, 1.35).setY(playerPos.y + 0.12),
         3.2,
         hasAmbushBuff ? 0x9333ea : 0xe2e8f0
       );
@@ -419,7 +530,183 @@ export class CombatAndVFXSystem {
   }
 
   // -------------------------------------------------------------------------
-  // Taktische Gegner-KI (inkl. Umkreisen / Strafe & klare Aushol-Animation!)
+  // 2. [Q] Schattenhieb (Shadow Cleave — Weiter Rundum-Schlag + Schockwelle)
+  // -------------------------------------------------------------------------
+
+  public executeSkillQ_ShadowCleave(
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    attackPower: number,
+    hasAmbushBuff: boolean
+  ): PlayerHitEvent[] {
+    const events: PlayerHitEvent[] = [];
+    const forward = new THREE.Vector3(Math.sin(playerYaw), 0, Math.cos(playerYaw));
+    const radius = 5.8;
+
+    this.spawnShockwave(playerPos.clone().setY(playerPos.y + 0.16), 5.6, 0x9333ea);
+    this.spawnShadowBurst(playerPos.clone().addScaledVector(forward, 1.6).add(new THREE.Vector3(0, 1.0, 0)), 26, true, true);
+
+    for (const enemy of this.enemies) {
+      if (enemy.state === 'dead') continue;
+      const toEnemy = this.tmpVec.subVectors(enemy.position, playerPos);
+      const horiz = Math.hypot(toEnemy.x, toEnemy.z);
+      if (horiz > radius || Math.abs(toEnemy.y) > 2.8) continue;
+
+      const dir = this.tmpDir.set(toEnemy.x, 0, toEnemy.z);
+      if (dir.lengthSq() > 0.0001) dir.normalize();
+      // 260° weiter Kegel vor & seitlich des Spielers
+      if (horiz > 1.2 && forward.dot(dir) < -0.58) continue;
+
+      const variance = 0.94 + Math.random() * 0.14;
+      let damage = Math.round(attackPower * 2.25 * variance);
+      if (hasAmbushBuff) damage = Math.round(damage * 1.85);
+
+      events.push(this.applyDamageToEnemy(enemy, damage, dir, 11.2, true, hasAmbushBuff, true, 0.62));
+    }
+
+    return events;
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. [E] Schattenvorstoß (Phantom Lunge — Durchbruch-Dash + Dunkle Nachbilder!)
+  // -------------------------------------------------------------------------
+
+  public executeSkillE_PhantomLunge(
+    startPos: THREE.Vector3,
+    endPos: THREE.Vector3,
+    playerYaw: number,
+    attackPower: number,
+    hasAmbushBuff: boolean
+  ): PlayerHitEvent[] {
+    const events: PlayerHitEvent[] = [];
+
+    // 3 dunkle Schatten-Nachbilder entlang der Dash-Linie spawnen
+    for (let i = 0; i < 3; i++) {
+      const t = i / 3;
+      const pos = new THREE.Vector3().lerpVectors(startPos, endPos, t);
+      this.spawnPhantomAfterimage(pos, playerYaw, 0.42 - i * 0.06);
+    }
+
+    this.spawnShadowBurst(startPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 14, true, true);
+    this.spawnShadowBurst(endPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 18, true, true);
+    this.spawnShockwave(endPos.clone().setY(endPos.y + 0.14), 3.4, 0xa855f7);
+
+    this.tmpSeg.subVectors(endPos, startPos).setY(0);
+    const segLenSq = Math.max(0.01, this.tmpSeg.lengthSq());
+    const dashDir = this.tmpSeg.clone().normalize();
+    const hitWidth = 2.45;
+
+    for (const enemy of this.enemies) {
+      if (enemy.state === 'dead') continue;
+      if (Math.abs(enemy.position.y - endPos.y) > 2.8) continue;
+
+      this.tmpToEnemy.subVectors(enemy.position, startPos).setY(0);
+      const projT = THREE.MathUtils.clamp(this.tmpToEnemy.dot(this.tmpSeg) / segLenSq, 0, 1);
+      const closestX = startPos.x + this.tmpSeg.x * projT;
+      const closestZ = startPos.z + this.tmpSeg.z * projT;
+      const distToSeg = Math.hypot(enemy.position.x - closestX, enemy.position.z - closestZ);
+
+      if (distToSeg <= hitWidth) {
+        const variance = 0.95 + Math.random() * 0.14;
+        let damage = Math.round(attackPower * 2.65 * variance);
+        if (hasAmbushBuff) damage = Math.round(damage * 1.75);
+
+        events.push(this.applyDamageToEnemy(enemy, damage, dashDir, 7.6, true, hasAmbushBuff, true, 0.58));
+      }
+    }
+
+    return events;
+  }
+
+  private spawnPhantomAfterimage(pos: THREE.Vector3, yaw: number, lifetime: number): void {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    group.rotation.y = yaw;
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0x3b0764,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: 0xc084fc,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const torso = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: 0.08, rx: 0.24, rz: 0.18 },
+          { y: 0.92, rx: 0.18, rz: 0.14 },
+          { y: 1.44, rx: 0.26, rz: 0.16 },
+          { y: 1.62, rx: 0.11, rz: 0.11 },
+          { y: 1.84, rx: 0.14, rz: 0.14 },
+        ],
+        8
+      ),
+      coreMat
+    );
+    const aura = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: 0.12, rx: 0.3, rz: 0.22 },
+          { y: 1.38, rx: 0.32, rz: 0.22 },
+          { y: 1.88, rx: 0.17, rz: 0.17 },
+        ],
+        8
+      ),
+      edgeMat
+    );
+    group.add(torso, aura);
+    this.scene.add(group);
+    this.afterimages.push({ group, materials: [coreMat, edgeMat], age: 0, lifetime });
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. [R] Ultimate: Domäne der Schatten (Shadow Tempest — Wirbelnder Klingensturm!)
+  // -------------------------------------------------------------------------
+
+  public executeSkillR_ShadowTempestTick(
+    playerPos: THREE.Vector3,
+    attackPower: number,
+    tickIndex: number
+  ): PlayerHitEvent[] {
+    const events: PlayerHitEvent[] = [];
+    const radius = 6.9;
+
+    if (tickIndex % 2 === 0) {
+      this.spawnShockwave(playerPos.clone().setY(playerPos.y + 0.16), 6.6, tickIndex === 4 ? 0xe879f9 : 0x7c3aed);
+    }
+    this.spawnShadowBurst(playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 18, true, true);
+
+    for (const enemy of this.enemies) {
+      if (enemy.state === 'dead') continue;
+      const toEnemy = this.tmpVec.subVectors(enemy.position, playerPos);
+      const horiz = Math.hypot(toEnemy.x, toEnemy.z);
+      if (horiz > radius || Math.abs(toEnemy.y) > 3.2) continue;
+
+      // Beim Abschluss-Tick (tick 4) nach außen schleudern, sonst leicht ins Sturm-Zentrum ziehen!
+      const dir = this.tmpDir.set(toEnemy.x, 0, toEnemy.z);
+      if (dir.lengthSq() > 0.0001) dir.normalize();
+      const knockDir = tickIndex === 4 ? dir : dir.clone().multiplyScalar(-1);
+      const knockStrength = tickIndex === 4 ? 10.5 : horiz > 2.2 ? 3.5 : 0.6;
+
+      const mult = tickIndex === 4 ? 1.65 : 1.05;
+      const variance = 0.94 + Math.random() * 0.12;
+      const damage = Math.round(attackPower * mult * variance);
+
+      events.push(this.applyDamageToEnemy(enemy, damage, knockDir, knockStrength, tickIndex === 4, false, true, 0.36));
+    }
+
+    return events;
+  }
+
+  // -------------------------------------------------------------------------
+  // Taktische Gegner-KI (Zonen-Grenzen, Mehrphasen-Boss & Distanz-Throttling!)
   // -------------------------------------------------------------------------
 
   public updateEnemies(
@@ -430,11 +717,15 @@ export class CombatAndVFXSystem {
     getGroundHeight: (x: number, z: number) => number,
     onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void
   ): void {
+    const distantStep = this.graphicsQuality === 'low' ? 1 / 12 : 1 / 18;
+
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') {
         enemy.respawnTimer -= worldDt;
         if (enemy.respawnTimer <= 0) {
           enemy.hp = enemy.maxHp;
+          enemy.bossPhase = 1;
+          enemy.isAoeAttack = false;
           enemy.position.copy(enemy.homePosition);
           enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
           enemy.group.position.copy(enemy.position);
@@ -456,13 +747,22 @@ export class CombatAndVFXSystem {
         });
       }
 
+      if (enemy.isBoss && enemy.aoeCooldown > 0) {
+        enemy.aoeCooldown = Math.max(0, enemy.aoeCooldown - worldDt);
+      }
+
       const toPlayer = this.tmpVec.subVectors(playerPos, enemy.position);
       const distToPlayer = Math.hypot(toPlayer.x, toPlayer.z);
-      const aggroRadius = 15.0;
-      const leashRadius = 28.0;
-      const attackRange = 2.45;
-      const strafeEnterRange = 5.4;
       const distFromHome = enemy.position.distanceTo(enemy.homePosition);
+
+      const playerInZone =
+        enemy.zone === 'citadel'
+          ? playerPos.z < -104 && playerPos.y > 5.5
+          : playerPos.z > 83;
+      const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : 16.0;
+      const leashRadius = enemy.isBoss ? 34.0 : 30.0;
+      const attackRange = enemy.isBoss ? 3.2 : 2.45;
+      const strafeEnterRange = enemy.isBoss ? 6.4 : 5.4;
 
       let moveSpeed = 0;
       const moveDir = new THREE.Vector3();
@@ -474,7 +774,8 @@ export class CombatAndVFXSystem {
       switch (enemy.state) {
         case 'patrol': {
           telegraphMat.opacity = 0;
-          if (distToPlayer < aggroRadius && playerPos.z > 53) {
+          enemy.isAoeAttack = false;
+          if (distToPlayer < aggroRadius && playerInZone) {
             enemy.state = 'chase';
             break;
           }
@@ -484,13 +785,13 @@ export class CombatAndVFXSystem {
           if (toTarget.length() > 0.6) {
             toTarget.normalize();
             moveDir.copy(toTarget);
-            moveSpeed = 2.05;
+            moveSpeed = enemy.isBoss ? 2.2 : 2.05;
           } else if (enemy.stateTimer <= 0) {
             const ang = Math.random() * Math.PI * 2;
             const r = Math.random() * enemy.patrolRadius;
             enemy.patrolTarget.set(
               enemy.homePosition.x + Math.cos(ang) * r,
-              0,
+              enemy.homePosition.y,
               enemy.homePosition.z + Math.sin(ang) * r
             );
             enemy.stateTimer = 2.2 + Math.random() * 2.4;
@@ -500,25 +801,34 @@ export class CombatAndVFXSystem {
 
         case 'chase': {
           telegraphMat.opacity = 0;
-          if (distToPlayer > leashRadius || distFromHome > leashRadius || playerPos.z < 51.5) {
+          if (distToPlayer > leashRadius || distFromHome > leashRadius || !playerInZone) {
             enemy.state = 'patrol';
             enemy.patrolTarget.copy(enemy.homePosition);
             break;
           }
-          if (distToPlayer <= attackRange) {
+          // Boss AoE-Schatten-Nova wenn bereit & Spieler in Reichweite!
+          if (enemy.isBoss && enemy.aoeCooldown <= 0 && distToPlayer <= 7.2) {
             enemy.state = 'windup';
-            enemy.stateTimer = 0.68;
+            enemy.isAoeAttack = true;
+            enemy.stateTimer = enemy.bossPhase === 2 ? 0.95 : 1.15;
             enemy.hasDealtAttackHit = false;
             break;
           }
-          if (distToPlayer <= strafeEnterRange && Math.random() < worldDt * 1.4) {
+          if (distToPlayer <= attackRange) {
+            enemy.state = 'windup';
+            enemy.isAoeAttack = false;
+            enemy.stateTimer = enemy.isBoss && enemy.bossPhase === 2 ? 0.52 : 0.66;
+            enemy.hasDealtAttackHit = false;
+            break;
+          }
+          if (distToPlayer <= strafeEnterRange && Math.random() < worldDt * 1.35) {
             enemy.state = 'strafe';
-            enemy.stateTimer = 1.2 + Math.random() * 1.2;
+            enemy.stateTimer = enemy.isBoss ? 0.95 + Math.random() * 0.8 : 1.2 + Math.random() * 1.1;
             if (Math.random() < 0.35) enemy.strafeDir = enemy.strafeDir === 1 ? -1 : 1;
             break;
           }
           moveDir.set(toPlayer.x, 0, toPlayer.z).normalize();
-          moveSpeed = 4.25;
+          moveSpeed = enemy.isBoss ? (enemy.bossPhase === 2 ? 5.1 : 4.45) : 4.25;
           break;
         }
 
@@ -527,7 +837,7 @@ export class CombatAndVFXSystem {
           facePlayerDirectly = true;
           enemy.stateTimer -= worldDt;
 
-          if (distToPlayer > aggroRadius * 1.15 || playerPos.z < 51.5) {
+          if (distToPlayer > aggroRadius * 1.15 || !playerInZone) {
             enemy.state = 'patrol';
             break;
           }
@@ -535,14 +845,20 @@ export class CombatAndVFXSystem {
           const radial = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
           const tangent = new THREE.Vector3(-radial.z * enemy.strafeDir, 0, radial.x * enemy.strafeDir);
 
-          const radialPull = distToPlayer > 4.4 ? 0.42 : distToPlayer < 3.2 ? -0.45 : 0.05;
+          const radialPull = distToPlayer > 4.6 ? 0.42 : distToPlayer < 3.2 ? -0.45 : 0.05;
           moveDir.copy(tangent).addScaledVector(radial, radialPull).normalize();
-          moveSpeed = 2.65;
+          moveSpeed = enemy.isBoss ? 3.1 : 2.65;
 
           if (enemy.stateTimer <= 0) {
-            if (distToPlayer <= attackRange + 0.5) {
+            if (enemy.isBoss && enemy.aoeCooldown <= 0 && distToPlayer <= 7.2) {
               enemy.state = 'windup';
-              enemy.stateTimer = 0.68;
+              enemy.isAoeAttack = true;
+              enemy.stateTimer = enemy.bossPhase === 2 ? 0.95 : 1.15;
+              enemy.hasDealtAttackHit = false;
+            } else if (distToPlayer <= attackRange + 0.6) {
+              enemy.state = 'windup';
+              enemy.isAoeAttack = false;
+              enemy.stateTimer = enemy.isBoss && enemy.bossPhase === 2 ? 0.52 : 0.66;
               enemy.hasDealtAttackHit = false;
             } else {
               enemy.state = 'chase';
@@ -555,15 +871,25 @@ export class CombatAndVFXSystem {
           enemy.stateTimer -= worldDt;
           facePlayerDirectly = true;
           enemyPose = 'windup';
-          enemyPoseProgress = 1 - Math.max(0, enemy.stateTimer) / 0.68;
-          telegraphMat.opacity = 0.32 + enemyPoseProgress * 0.62;
-          enemy.telegraphRing.scale.setScalar(0.82 + enemyPoseProgress * 0.48);
+          const windupTotal = enemy.isAoeAttack
+            ? enemy.bossPhase === 2
+              ? 0.95
+              : 1.15
+            : enemy.isBoss && enemy.bossPhase === 2
+              ? 0.52
+              : 0.66;
+          enemyPoseProgress = 1 - Math.max(0, enemy.stateTimer) / windupTotal;
+          telegraphMat.opacity = 0.34 + enemyPoseProgress * 0.62;
+          const targetScale = enemy.isAoeAttack ? 1.5 + enemyPoseProgress * 5.0 : 0.95 + enemyPoseProgress * 0.55;
+          enemy.telegraphRing.scale.setScalar(targetScale);
 
           if (enemy.stateTimer <= 0) {
             enemy.state = 'attack';
-            enemy.stateTimer = 0.28;
-            const lungeDir = new THREE.Vector3(Math.sin(enemy.yaw), 0, Math.cos(enemy.yaw));
-            enemy.velocity.addScaledVector(lungeDir, 5.2);
+            enemy.stateTimer = enemy.isAoeAttack ? 0.36 : 0.28;
+            if (!enemy.isAoeAttack) {
+              const lungeDir = new THREE.Vector3(Math.sin(enemy.yaw), 0, Math.cos(enemy.yaw));
+              enemy.velocity.addScaledVector(lungeDir, enemy.isBoss ? 6.8 : 5.2);
+            }
           }
           break;
         }
@@ -571,20 +897,40 @@ export class CombatAndVFXSystem {
         case 'attack': {
           enemy.stateTimer -= worldDt;
           enemyPose = 'attack';
-          telegraphMat.opacity = Math.max(0, enemy.stateTimer / 0.28) * 0.55;
+          telegraphMat.opacity = Math.max(0, enemy.stateTimer / 0.32) * 0.55;
 
-          if (!enemy.hasDealtAttackHit && enemy.stateTimer < 0.18) {
+          if (!enemy.hasDealtAttackHit && enemy.stateTimer < 0.2) {
             enemy.hasDealtAttackHit = true;
-            if (distToPlayer <= 2.9 && Math.abs(playerPos.y - enemy.position.y) < 2.0) {
-              const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
-              const dmg = enemy.name.includes('Hauptmann') ? 16 : 11;
+            if (enemy.isAoeAttack) {
+              // Boss Schatten-Nova Explosion!
+              enemy.aoeCooldown = enemy.bossPhase === 2 ? 5.2 : 7.5;
+              this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.16), 6.6, 0xc026d3);
+              this.spawnShadowBurst(enemy.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 28, true, true);
+              if (distToPlayer <= 6.5 && Math.abs(playerPos.y - enemy.position.y) < 2.6) {
+                const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z);
+                if (knock.lengthSq() > 0.001) knock.normalize();
+                onPlayerDamaged(enemy.bossPhase === 2 ? 28 : 22, knock);
+              }
+            } else if (distToPlayer <= (enemy.isBoss ? 3.5 : 2.9) && Math.abs(playerPos.y - enemy.position.y) < 2.2) {
+              const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z);
+              if (knock.lengthSq() > 0.001) knock.normalize();
+              const dmg = enemy.isBoss
+                ? enemy.bossPhase === 2
+                  ? 22
+                  : 17
+                : enemy.zone === 'citadel'
+                  ? 15
+                  : enemy.name.includes('Anführer')
+                    ? 14
+                    : 11;
               onPlayerDamaged(dmg, knock);
             }
           }
 
           if (enemy.stateTimer <= 0) {
+            enemy.isAoeAttack = false;
             enemy.state = 'recover';
-            enemy.stateTimer = 0.8;
+            enemy.stateTimer = enemy.isBoss ? (enemy.bossPhase === 2 ? 0.55 : 0.78) : 0.8;
           }
           break;
         }
@@ -593,8 +939,8 @@ export class CombatAndVFXSystem {
           telegraphMat.opacity = 0;
           enemy.stateTimer -= worldDt;
           if (enemy.stateTimer <= 0) {
-            enemy.state = distToPlayer < aggroRadius ? 'strafe' : 'patrol';
-            enemy.stateTimer = 1.0 + Math.random() * 1.1;
+            enemy.state = distToPlayer < aggroRadius && playerInZone ? 'strafe' : 'patrol';
+            enemy.stateTimer = enemy.isBoss ? 0.8 + Math.random() * 0.7 : 1.0 + Math.random() * 1.1;
           }
           break;
         }
@@ -605,12 +951,13 @@ export class CombatAndVFXSystem {
           enemy.stateTimer -= worldDt;
           if (enemy.stateTimer <= 0) {
             enemy.state = 'strafe';
-            enemy.stateTimer = 0.8 + Math.random() * 0.9;
+            enemy.stateTimer = 0.75 + Math.random() * 0.85;
           }
           break;
         }
       }
 
+      // Sanfte gegenseitige Abstoßung
       for (const other of this.enemies) {
         if (other === enemy || other.state === 'dead') continue;
         const sx = enemy.position.x - other.position.x;
@@ -625,10 +972,24 @@ export class CombatAndVFXSystem {
       }
 
       enemy.velocity.multiplyScalar(Math.max(0, 1 - worldDt * 7.5));
-      const nextX = THREE.MathUtils.clamp(enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt, -104, 104);
-      const nextZ = THREE.MathUtils.clamp(enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt, 55.5, 104);
+      let nextX = enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt;
+      let nextZ = enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt;
 
-      const resolved = this.resolveCircleColliders(nextX, nextZ, 0.55, colliders);
+      // Zonen-spezifische Grenzen (Späher bleiben südlich vor dem Tor, Zitadellen-Wachen & Boss auf dem Felsplateau!)
+      if (enemy.zone === 'citadel') {
+        const dxC = nextX - CITADEL_CENTER_X;
+        const dzC = nextZ - CITADEL_CENTER_Z;
+        const rC = Math.hypot(dxC, dzC);
+        if (rC > CITADEL_PLATEAU_MAX_R) {
+          nextX = CITADEL_CENTER_X + (dxC / rC) * CITADEL_PLATEAU_MAX_R;
+          nextZ = CITADEL_CENTER_Z + (dzC / rC) * CITADEL_PLATEAU_MAX_R;
+        }
+      } else {
+        nextX = THREE.MathUtils.clamp(nextX, -128, 128);
+        nextZ = THREE.MathUtils.clamp(nextZ, 86.0, 144.0);
+      }
+
+      const resolved = this.resolveCircleColliders(nextX, enemy.position.y, nextZ, 0.55, colliders);
       enemy.position.x = resolved.x;
       enemy.position.z = resolved.z;
       enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
@@ -641,33 +1002,63 @@ export class CombatAndVFXSystem {
         enemy.yaw = this.lerpAngle(enemy.yaw, targetYaw, Math.min(1, worldDt * 9));
       }
 
-      // Echte VRM-Humanoid-Animation & SpringBones aktualisieren
-      enemy.vrmRig?.animator.update({
-        dt: worldDt,
-        elapsed: worldElapsed,
-        moveSpeedNormalized: Math.min(1, moveSpeed / 4.25),
-        isGrounded: true,
-        verticalVelocity: 0,
-        actionState: moveSpeed > 0.1 ? 'run' : 'idle',
-        attackProgress: 0,
-        comboStep: 1,
-        isShadowAiming: false,
-        hasSwordInHand: true,
-        enemyPose,
-        enemyPoseProgress,
-        skipSpringUpdate: distToPlayer > 44,
-      });
+      // Laptop-Performance: Volle VRM-Framerate & SpringBones unter 25m, darüber 15–18 FPS Throttling!
+      if (enemy.vrmRig) {
+        const isNear = distToPlayer < 25;
+        if (isNear) {
+          enemy.animAccum = 0;
+          enemy.vrmRig.animator.update({
+            dt: worldDt,
+            elapsed: worldElapsed,
+            moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
+            actualGroundSpeed: moveSpeed,
+            isGrounded: true,
+            verticalVelocity: 0,
+            actionState: moveSpeed > 0.1 ? 'run' : 'idle',
+            attackProgress: 0,
+            comboStep: 1,
+            isShadowAiming: false,
+            hasSwordInHand: true,
+            enemyPose,
+            enemyPoseProgress,
+            skipSpringUpdate: false,
+          });
+        } else {
+          enemy.animAccum += worldDt;
+          const stepInterval = distToPlayer > 85 ? 1 / 6 : distantStep;
+          if (enemy.animAccum >= stepInterval) {
+            const dtStep = enemy.animAccum;
+            enemy.animAccum = 0;
+            enemy.vrmRig.animator.update({
+              dt: dtStep,
+              elapsed: worldElapsed,
+              moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
+              actualGroundSpeed: moveSpeed,
+              isGrounded: true,
+              verticalVelocity: 0,
+              actionState: moveSpeed > 0.1 ? 'run' : 'idle',
+              attackProgress: 0,
+              comboStep: 1,
+              isShadowAiming: false,
+              hasSwordInHand: true,
+              enemyPose,
+              enemyPoseProgress,
+              skipSpringUpdate: true,
+            });
+          }
+        }
+      }
 
       enemy.group.position.copy(enemy.position);
       enemy.group.rotation.y = enemy.yaw;
     }
   }
 
-  private resolveCircleColliders(x: number, z: number, radius: number, colliders: BoxCollider[]) {
+  private resolveCircleColliders(x: number, y: number, z: number, radius: number, colliders: BoxCollider[]) {
     let rx = x;
     let rz = z;
     for (const c of colliders) {
-      if (c.maxY < 0.3) continue;
+      if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
       const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
       const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
       const dx = rx - closestX;
@@ -759,12 +1150,10 @@ export class CombatAndVFXSystem {
     this.arcLine.geometry.attributes.position.needsUpdate = true;
   }
 
-  /**
-   * Dezente schwarze Schatten-Schwaden mit leisem violettem Kern beim Verschwinden & Auftauchen.
-   */
   public spawnShadowBurst(origin: THREE.Vector3, count: number, subtleVioletHint: boolean, useRealTime = true): void {
-    for (let i = 0; i < count; i++) {
-      const isViolet = subtleVioletHint && i % 4 === 0;
+    const actualCount = this.scaleParticleCount(count);
+    for (let i = 0; i < actualCount; i++) {
+      const isViolet = subtleVioletHint && i % 3 === 0;
       const mat = new THREE.MeshBasicMaterial({
         color: isViolet ? new THREE.Color(1.05, 0.48, 1.65) : new THREE.Color(0x0d0914),
         transparent: true,
@@ -779,7 +1168,7 @@ export class CombatAndVFXSystem {
       );
 
       const angle = Math.random() * Math.PI * 2;
-      const speed = 1.4 + Math.random() * 3.8;
+      const speed = 1.4 + Math.random() * 4.2;
       const velocity = new THREE.Vector3(Math.cos(angle) * speed, 1.0 + Math.random() * 3.0, Math.sin(angle) * speed);
 
       this.scene.add(mesh);
@@ -787,8 +1176,8 @@ export class CombatAndVFXSystem {
         mesh,
         velocity,
         age: 0,
-        lifetime: 0.42 + Math.random() * 0.34,
-        startScale: isViolet ? 0.65 : 1.25,
+        lifetime: 0.42 + Math.random() * 0.32,
+        startScale: isViolet ? 0.68 : 1.25,
         endScale: 0.06,
         gravity: -2.4,
         useRealTime,
@@ -796,19 +1185,20 @@ export class CombatAndVFXSystem {
     }
   }
 
-  public spawnSlashSparks(origin: THREE.Vector3, count: number, ambush: boolean): void {
-    for (let i = 0; i < count; i++) {
+  public spawnSlashSparks(origin: THREE.Vector3, count: number, violetEnergy: boolean): void {
+    const actualCount = this.scaleParticleCount(count);
+    for (let i = 0; i < actualCount; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: ambush
+        color: violetEnergy
           ? i % 2 === 0
             ? new THREE.Color(1.75, 0.62, 2.35)
             : new THREE.Color(0x130b20)
           : i % 2 === 0
-            ? new THREE.Color(2.2, 1.95, 1.35) // Metallische Eisenfunken
+            ? new THREE.Color(2.2, 1.95, 1.35)
             : new THREE.Color(1.8, 1.85, 2.0),
         transparent: true,
         opacity: 1,
-        blending: ambush && i % 2 === 1 ? THREE.NormalBlending : THREE.AdditiveBlending,
+        blending: violetEnergy && i % 2 === 1 ? THREE.NormalBlending : THREE.AdditiveBlending,
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(this.particleGeo, mat);
@@ -828,17 +1218,17 @@ export class CombatAndVFXSystem {
         velocity,
         age: 0,
         lifetime: 0.26 + Math.random() * 0.22,
-        startScale: ambush ? 0.88 : 0.62,
+        startScale: violetEnergy ? 0.88 : 0.62,
         endScale: 0.04,
         gravity: -9.5,
-        useRealTime: true, // Funken sprühen auch während des 40ms Hit-Stops weiter!
+        useRealTime: true,
       });
     }
   }
 
   public spawnShockwave(origin: THREE.Vector3, maxScale: number, colorHex: number): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(colorHex).multiplyScalar(1.35),
+      color: new THREE.Color(colorHex).multiplyScalar(1.25),
       transparent: true,
       opacity: 0.8,
       side: THREE.DoubleSide,
@@ -892,9 +1282,30 @@ export class CombatAndVFXSystem {
         continue;
       }
       const t = sw.age / sw.lifetime;
-      const eased = 1 - Math.pow(1 - t, 3);
+      const inv = 1 - t;
+      const eased = 1 - inv * inv * inv;
       sw.mesh.scale.setScalar(THREE.MathUtils.lerp(0.25, sw.maxScale, eased));
-      sw.material.opacity = (1 - t) * 0.82;
+      sw.material.opacity = inv * 0.82;
+    }
+
+    for (let i = this.afterimages.length - 1; i >= 0; i--) {
+      const img = this.afterimages[i];
+      img.age += rawDt;
+      if (img.age >= img.lifetime) {
+        this.scene.remove(img.group);
+        img.group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            (obj as THREE.Mesh).geometry.dispose();
+          }
+        });
+        img.materials.forEach((m) => m.dispose());
+        this.afterimages.splice(i, 1);
+        continue;
+      }
+      const fade = 1 - img.age / img.lifetime;
+      img.materials[0].opacity = fade * 0.55;
+      img.materials[1].opacity = fade * 0.45;
+      img.group.scale.setScalar(1 + (1 - fade) * 0.08);
     }
   }
 }

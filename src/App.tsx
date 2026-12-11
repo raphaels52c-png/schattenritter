@@ -9,35 +9,54 @@ const INITIAL_HUD: HUDState = {
   level: 1,
   xp: 0,
   xpToNext: 120,
-  hp: 150,
-  maxHp: 150,
+  hp: 160,
+  maxHp: 160,
+  attackPower: 26,
   shadowEnergy: 100,
   maxShadowEnergy: 100,
   comboStep: 0,
-  shadowTeleportCooldown: 0,
-  shadowTeleportMaxCooldown: 4,
+  skills: [
+    { key: 'Q', name: 'Schattenhieb', cooldown: 0, maxCooldown: 5, energyCost: 18, ready: true },
+    { key: 'E', name: 'Schattenvorstoß', cooldown: 0, maxCooldown: 7, energyCost: 22, ready: true },
+    { key: 'R', name: 'Domäne der Schatten', cooldown: 0, maxCooldown: 16, energyCost: 55, ready: true },
+    { key: 'SHIFT', name: 'Schatten-Teleport', cooldown: 0, maxCooldown: 4, energyCost: 20, ready: true },
+  ],
   shadowTeleportMaxRange: 16,
   isShadowAiming: false,
   shadowTargetValid: false,
   shadowTargetDistance: 0,
   ambushBuffRemaining: 0,
+  isInvulnerable: false,
   worldTimeScale: 1,
+  moveMode: 'idle',
   quest: {
-    id: 'clear_shadow_raiders',
-    title: 'Erste Bewährungsprobe',
-    objective: 'Sprich mit Gildenführer Aldric auf dem zentralen Platz',
+    stepId: 'ch1_talk_aldric',
+    chapter: 1,
+    chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+    title: 'Ruf der Abenteurer-Gilde',
+    objective: 'Sprich mit Gildenführer Aldric [F] vor dem Dorfbrunnen.',
+    hint: 'Direkt vor dir am Kathedralenplatz (goldener Diamant)',
     current: 0,
-    target: 5,
-    status: 'available',
-    giverName: 'Gildenführer Aldric',
+    target: 1,
+    chapters: [],
   },
-  nearbyNPC: null,
+  questLogOpen: false,
+  upgrades: {
+    smithForgedBlade: false,
+    guildShadowBlessing: false,
+    smithAvailable: false,
+    guildAvailable: false,
+  },
+  nearbyInteract: null,
   activeDialogue: null,
+  activeBoss: null,
   damageNumbers: [],
   enemyMarkers: [],
   isPointerLocked: false,
   modelSource: 'loading',
-  modelName: 'Lädt VRoid-Modell...',
+  modelName: 'Lädt Ritter-Knappen...',
+  graphicsQuality: 'medium',
+  fps: 60,
   defeatedCount: 0,
   toastMessage: null,
 };
@@ -94,9 +113,10 @@ export const App: React.FC = () => {
         hud={hud}
         isDraggingFile={isDraggingFile}
         onAdvanceDialogue={() => engineRef.current?.advanceDialogue()}
-        onAcceptQuest={() => engineRef.current?.acceptQuest()}
-        onCompleteQuest={() => engineRef.current?.completeQuest()}
+        onDialogueAction={() => engineRef.current?.handleDialogueAction()}
         onCloseDialogue={() => engineRef.current?.closeDialogue()}
+        onToggleQuestLog={(open) => engineRef.current?.toggleQuestLog(open)}
+        onSetGraphicsQuality={(quality) => engineRef.current?.setGraphicsQuality(quality)}
         onResumePlay={() => engineRef.current?.requestPointerLock()}
         onUploadModel={(file) => {
           void engineRef.current?.loadCustomModelFile(file);

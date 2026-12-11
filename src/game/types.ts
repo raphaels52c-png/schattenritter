@@ -4,13 +4,20 @@ export type CharacterModelSource = 'vrm' | 'glb' | 'custom' | 'loading';
 
 export type AnimationMode = 'vrm' | 'clips' | 'bones' | 'procedural';
 
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export type CharacterActionState =
   | 'idle'
+  | 'walk'
   | 'run'
+  | 'sprint'
   | 'jump'
   | 'attack1'
   | 'attack2'
   | 'attack3'
+  | 'skillQ'
+  | 'skillE'
+  | 'skillR'
   | 'shadowAim';
 
 export interface BoxCollider {
@@ -79,18 +86,31 @@ export interface NPCData {
   patrolIndex: number;
   patrolWait: number;
   walkSpeed: number;
+  animAccum: number;
   animator?: NPCAnimatorHook;
   dialogue: NPCDialogueLine[];
-  questAcceptDialogue?: NPCDialogueLine[];
-  questActiveDialogue?: NPCDialogueLine[];
-  questCompleteDialogue?: NPCDialogueLine[];
-  postQuestDialogue?: NPCDialogueLine[];
 }
 
 export interface EnemySpawnPoint {
   position: THREE.Vector3;
   patrolRadius: number;
   name: string;
+  zone: 'scouts' | 'citadel';
+  isBoss?: boolean;
+}
+
+export interface BridgeZone {
+  id: string;
+  label: string;
+  center: THREE.Vector3;
+  radius: number;
+}
+
+export interface StoryClueObject {
+  id: string;
+  label: string;
+  position: THREE.Vector3;
+  group: THREE.Group;
 }
 
 export interface WorldData {
@@ -101,26 +121,70 @@ export interface WorldData {
   cameraObstacleMeshes: THREE.Object3D[];
   npcs: NPCData[];
   enemySpawns: EnemySpawnPoint[];
+  bridges: BridgeZone[];
+  harborClue: StoryClueObject;
+  citadelCourtyardCenter: THREE.Vector3;
   animatedObjects: {
     banners: BannerRef[];
-    lanternGlows: THREE.Mesh[];
-    treeCanopies: { group: THREE.Object3D; phase: number; baseRotZ: number }[];
     questDiamond?: THREE.Mesh;
+    setGraphicsQuality: (quality: GraphicsQuality) => void;
     updateEnvironment: (elapsedTime: number, dt: number) => void;
   };
   getGroundHeight: (x: number, z: number) => number;
 }
 
-export type QuestStatus = 'available' | 'active' | 'ready_to_turn_in' | 'completed';
+export type StoryStepId =
+  | 'ch1_talk_aldric'
+  | 'ch1_patrol_bridges'
+  | 'ch1_talk_captain'
+  | 'ch2_investigate_harbor'
+  | 'ch2_defeat_scouts'
+  | 'ch2_report_aldric'
+  | 'ch3_climb_citadel'
+  | 'ch3_defeat_boss'
+  | 'ch3_victory_return'
+  | 'campaign_completed';
+
+export interface StoryChapterSummary {
+  chapter: 1 | 2 | 3;
+  title: string;
+  subtitle: string;
+  status: 'locked' | 'active' | 'completed';
+  objectives: { text: string; done: boolean }[];
+  rewardText: string;
+}
 
 export interface QuestState {
-  id: string;
+  stepId: StoryStepId;
+  chapter: 1 | 2 | 3;
+  chapterTitle: string;
   title: string;
   objective: string;
+  hint: string;
   current: number;
   target: number;
-  status: QuestStatus;
-  giverName: string;
+  progressLabel?: string;
+  targetWorldPos?: { x: number; y: number; z: number };
+  chapters: StoryChapterSummary[];
+}
+
+export interface SkillSlotHUD {
+  key: 'Q' | 'E' | 'R' | 'SHIFT';
+  name: string;
+  cooldown: number;
+  maxCooldown: number;
+  energyCost: number;
+  ready: boolean;
+  active?: boolean;
+}
+
+export interface BossHUDInfo {
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+  isTelegraphing: boolean;
 }
 
 export interface FloatingDamageNumber {
@@ -130,6 +194,7 @@ export interface FloatingDamageNumber {
   screenY: number;
   isCrit: boolean;
   isAmbush: boolean;
+  isSkill?: boolean;
   isPlayerHit?: boolean;
   label?: string;
 }
@@ -142,6 +207,7 @@ export interface EnemyHUDMarker {
   screenX: number;
   screenY: number;
   isTelegraphing: boolean;
+  isBoss?: boolean;
   distance: number;
 }
 
@@ -152,17 +218,24 @@ export interface ActiveDialogue {
   accentColor: string;
   lines: NPCDialogueLine[];
   lineIndex: number;
-  canAcceptQuest: boolean;
-  canCompleteQuest: boolean;
+  actionButtonLabel?: string;
+  actionType?: 'advance_story' | 'upgrade_smith' | 'upgrade_guild' | 'none';
 }
 
-export interface NearbyNPCInfo {
+export interface NearbyInteractInfo {
   id: string;
   name: string;
-  role: string;
-  isQuestGiver: boolean;
+  actionVerb: string;
+  isStoryTarget: boolean;
   screenX: number;
   screenY: number;
+}
+
+export interface PlayerUpgrades {
+  smithForgedBlade: boolean;
+  guildShadowBlessing: boolean;
+  smithAvailable: boolean;
+  guildAvailable: boolean;
 }
 
 export interface HUDState {
@@ -173,25 +246,32 @@ export interface HUDState {
   xpToNext: number;
   hp: number;
   maxHp: number;
+  attackPower: number;
   shadowEnergy: number;
   maxShadowEnergy: number;
   comboStep: number;
-  shadowTeleportCooldown: number;
-  shadowTeleportMaxCooldown: number;
+  skills: SkillSlotHUD[];
   shadowTeleportMaxRange: number;
   isShadowAiming: boolean;
   shadowTargetValid: boolean;
   shadowTargetDistance: number;
   ambushBuffRemaining: number;
+  isInvulnerable: boolean;
   worldTimeScale: number;
+  moveMode: 'idle' | 'walk' | 'run' | 'sprint';
   quest: QuestState;
-  nearbyNPC: NearbyNPCInfo | null;
+  questLogOpen: boolean;
+  upgrades: PlayerUpgrades;
+  nearbyInteract: NearbyInteractInfo | null;
   activeDialogue: ActiveDialogue | null;
+  activeBoss: BossHUDInfo | null;
   damageNumbers: FloatingDamageNumber[];
   enemyMarkers: EnemyHUDMarker[];
   isPointerLocked: boolean;
   modelSource: CharacterModelSource;
   modelName: string;
+  graphicsQuality: GraphicsQuality;
+  fps: number;
   defeatedCount: number;
   toastMessage: string | null;
 }

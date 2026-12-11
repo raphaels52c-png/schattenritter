@@ -1,25 +1,29 @@
 import * as THREE from 'three';
-import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
+  applyGraphicsQualityPreset,
   createConfiguredRenderer,
-  createPostProcessing,
   handleViewportResize,
   setupLightingAndSky,
   type SkyAndLightingRig,
 } from './animeShaders';
 import { beginNewVRMGeneration, PlayerCharacterController } from './characterSystem';
-import { CombatAndVFXSystem } from './combatSystem';
+import { CombatAndVFXSystem, type PlayerHitEvent } from './combatSystem';
 import { buildWorld } from './worldBuilder';
 import type {
   ActiveDialogue,
   CharacterActionState,
   EnemyHUDMarker,
   FloatingDamageNumber,
+  GraphicsQuality,
   HUDState,
-  NearbyNPCInfo,
+  NearbyInteractInfo,
   NPCData,
+  NPCDialogueLine,
+  PlayerUpgrades,
   QuestState,
+  SkillSlotHUD,
+  StoryChapterSummary,
+  StoryStepId,
   WorldData,
 } from './types';
 
@@ -31,15 +35,37 @@ interface ActiveDamageItem {
   lifetime: number;
   isCrit: boolean;
   isAmbush: boolean;
+  isSkill?: boolean;
   isPlayerHit?: boolean;
   label?: string;
 }
 
+type ActiveSkillKind = null | 'Q' | 'E' | 'R';
+
+const STORY_STEP_ORDER: StoryStepId[] = [
+  'ch1_talk_aldric',
+  'ch1_patrol_bridges',
+  'ch1_talk_captain',
+  'ch2_investigate_harbor',
+  'ch2_defeat_scouts',
+  'ch2_report_aldric',
+  'ch3_climb_citadel',
+  'ch3_defeat_boss',
+  'ch3_victory_return',
+  'campaign_completed',
+];
+
+function stepIndex(step: StoryStepId): number {
+  return STORY_STEP_ORDER.indexOf(step);
+}
+
 /**
  * Zentrale 3D-Game-Engine für "Schattenritter":
- * Steuert Render-Loop, Third-Person-Kamera, Movement, wuchtige 3-Hit-Schwertkombo
- * inkl. 40ms Hit-Stop, Schatten-Teleportation (0.1x Zeitlupe, max. 16m),
- * taktische Gegner-KI, Wind-Vegetation, NPCs und HUD-Synchronisation.
+ * - Direktes WebGL2-MSAA-Rendering ohne schweren Bloom-Pass + Low/Med/High Presets + Live-FPS
+ * - Konzentrische Kanal- & Ringmauer-Stadt mit 23 distanz-optimierten VRM-NPCs
+ * - Realistisches Physik-Movement (Beschleunigung, Auslaufschritt, Kurvenneigung, Landing-Squash)
+ * - 3-Kapitel-Hauptstory mit Quest-Log [J], Upgrades beim Schmied & Gildenführer und Boss Vael
+ * - Vollständige Kampf-Skills: LMB 3-Hit-Kombo, [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten, [Shift] Teleport
  */
 export class SchattenritterEngine {
   private readonly container: HTMLElement;
@@ -49,38 +75,55 @@ export class SchattenritterEngine {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly composer: EffectComposer;
-  private readonly bloomPass: UnrealBloomPass;
   private readonly skyRig: SkyAndLightingRig;
 
   private readonly world: WorldData;
   private readonly player: PlayerCharacterController;
   private readonly combat: CombatAndVFXSystem;
 
-  // Spieler-Physik & Zustand
-  private readonly playerPos = new THREE.Vector3(0, 0.12, 4.5);
+  // Grafik-Qualität & Live-FPS-Zähler
+  private graphicsQuality: GraphicsQuality = 'medium';
+  private currentFps = 60;
+  private fpsFrames = 0;
+  private fpsAccum = 0;
+
+  // Spieler-Physik & realistisches Movement (Start vor Dorfbrunnen & Kathedrale mit Blick nach Norden)
+  private readonly playerPos = new THREE.Vector3(0, 0.2, 18.0);
   private readonly playerVel = new THREE.Vector3();
   private playerYaw = Math.PI;
   private readonly playerQuat = new THREE.Quaternion();
   private readonly targetQuat = new THREE.Quaternion();
   private isGrounded = true;
+  private wasGrounded = true;
+  private runHoldDuration = 0;
+  private turnLean = 0;
+  private landingSquash = 0;
+  private moveMode: 'idle' | 'walk' | 'run' | 'sprint' = 'idle';
 
-  private hp = 150;
-  private maxHp = 150;
+  // Spieler-Werte, Level & Upgrades
+  private hp = 160;
+  private maxHp = 160;
+  private attackPower = 26;
   private shadowEnergy = 100;
   private maxShadowEnergy = 100;
   private level = 1;
   private xp = 0;
   private xpToNext = 120;
   private defeatedCount = 0;
+  private upgrades: PlayerUpgrades = {
+    smithForgedBlade: false,
+    guildShadowBlessing: false,
+    smithAvailable: false,
+    guildAvailable: false,
+  };
 
   // Third-Person Action-Kamera (yaw = 0 -> Kamera hinter dem Spieler, blickt nach Norden -Z)
   private targetCamYaw = 0;
   private camYaw = 0;
-  private targetCamPitch = 0.24;
-  private camPitch = 0.24;
-  private targetCamDist = 5.6;
-  private camDist = 5.6;
+  private targetCamPitch = 0.23;
+  private camPitch = 0.23;
+  private targetCamDist = 5.5;
+  private camDist = 5.5;
   private currentFov = 58;
   private cameraShake = 0;
   private isPointerLocked = false;
@@ -94,34 +137,60 @@ export class SchattenritterEngine {
   private comboStep = 0;
   private attackTimer = 0;
   private attackDuration = 0.36;
+  private attackArcTriggered = false;
   private attackHitTriggered = false;
   private comboQueued = false;
   private comboResetTimer = 0;
   private hitStopTimer = 0;
 
-  // Spezialfähigkeit: Dezente Schatten-Teleportation (Shift, max. 16m)
+  // Aktive Kampf-Skills (Q / E / R) & Cooldowns
+  private activeSkill: ActiveSkillKind = null;
+  private skillTimer = 0;
+  private skillDuration = 0.4;
+  private skillHitTriggered = false;
+  private tempestTickCount = 0;
+  private invulnerableTimer = 0;
+
+  private skillQCooldown = 0;
+  private readonly skillQMaxCooldown = 5.0;
+  private readonly skillQCost = 18;
+
+  private skillECooldown = 0;
+  private readonly skillEMaxCooldown = 7.0;
+  private readonly skillECost = 22;
+
+  private skillRCooldown = 0;
+  private readonly skillRMaxCooldown = 16.0;
+  private readonly skillRCost = 55;
+
+  // Spezialfähigkeit: Schatten-Teleportation (Shift, 0.1x Zeitlupe, max. 16m)
   private isShadowAiming = false;
   private worldTimeScale = 1.0;
   private shadowCooldown = 0;
   private readonly shadowMaxCooldown = 4.0;
+  private readonly shadowCost = 20;
   private readonly shadowMaxRange = 16.0;
   private readonly shadowTargetPos = new THREE.Vector3();
   private shadowTargetValid = false;
   private shadowTargetDist = 0;
   private ambushBuffRemaining = 0;
 
-  // Quest & Dialog
-  private quest: QuestState = {
-    id: 'clear_shadow_raiders',
-    title: 'Erste Bewährungsprobe',
-    objective: 'Sprich mit Gildenführer Aldric auf dem zentralen Platz',
-    current: 0,
-    target: 5,
-    status: 'available',
-    giverName: 'Gildenführer Aldric',
-  };
+  // 3-Kapitel-Hauptstory & Quest-Log
+  private storyStep: StoryStepId = 'ch1_talk_aldric';
+  private readonly visitedBridges = new Set<string>();
+  private scoutsDefeatedInCh2 = 0;
+  private bossDefeated = false;
+  private questLogOpen = false;
+
+  // Interaktion (NPCs oder Story-Spuren auf dem Hafensteg)
   private nearbyNPC: NPCData | null = null;
+  private nearHarborClue = false;
   private activeDialogue: ActiveDialogue | null = null;
+
+  // Dezenter goldener 3D-Zielmarker (hilft Orientierung in der großen Kanalstadt!)
+  private readonly waypointGroup = new THREE.Group();
+  private readonly waypointBeamMat: THREE.MeshBasicMaterial;
+  private readonly waypointRing: THREE.Mesh;
 
   // Schwebende Schadenszahlen & Toast
   private damageItems: ActiveDamageItem[] = [];
@@ -157,12 +226,9 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.12, 430);
-    this.renderer = createConfiguredRenderer(this.canvas, width, height);
-    const pp = createPostProcessing(this.renderer, this.scene, this.camera, width, height);
-    this.composer = pp.composer;
-    this.bloomPass = pp.bloomPass;
-
+    // Near-Plane 0.22 verbessert 24-Bit-Tiefenpuffer gegen Haar-/Stirn-Clipping!
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.22, 370);
+    this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
     this.skyRig = setupLightingAndSky(this.scene);
 
     beginNewVRMGeneration();
@@ -177,17 +243,94 @@ export class SchattenritterEngine {
 
     this.combat = new CombatAndVFXSystem(this.scene, this.world.enemySpawns);
 
+    // Dezenter goldener 3D-Story-Wegpunkt (Lichtstrahl + Bodenring)
+    this.waypointBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 18.0, 12, 1, true), this.waypointBeamMat);
+    beam.position.y = 9.0;
+    this.waypointGroup.add(beam);
+
+    this.waypointRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 1.32, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde68a,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.waypointRing.rotation.x = -Math.PI / 2;
+    this.waypointRing.position.y = 0.08;
+    this.waypointGroup.add(this.waypointRing);
+    this.scene.add(this.waypointGroup);
+
+    // Initiales Medium-Grafikpreset anwenden
+    this.setGraphicsQuality('medium', true);
+
     this.bindEvents();
     this.start();
 
     void this.player.initialize().then((source) => {
       if (!this.disposed) {
         if (source === 'glb') {
-          this.showToast('Eigenes 3D-Modell (/player.glb) erfolgreich geladen!');
+          this.showToast('Eigenes 3D-Modell (/player.glb) geladen!');
         }
         this.emitHUD();
       }
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Öffentliche Steuerungs-API für React HUD
+  // -------------------------------------------------------------------------
+
+  public setGraphicsQuality(quality: GraphicsQuality, silent = false): void {
+    this.graphicsQuality = quality;
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    applyGraphicsQualityPreset(this.renderer, this.camera, this.skyRig, w, h, quality);
+    this.world.animatedObjects.setGraphicsQuality(quality);
+    this.combat.setGraphicsQuality(quality);
+    if (!silent) {
+      const label = quality === 'low' ? 'Niedrig (Max FPS)' : quality === 'high' ? 'Hoch (2048px Schatten)' : 'Mittel (Empfohlen)';
+      this.showToast(`Grafik-Qualität: ${label}`);
+      this.emitHUD();
+    }
+  }
+
+  public toggleQuestLog(forceState?: boolean): void {
+    const next = forceState !== undefined ? forceState : !this.questLogOpen;
+    this.questLogOpen = next;
+    if (this.questLogOpen && document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    if (this.questLogOpen) {
+      this.keys.clear();
+    }
+    this.emitHUD();
+  }
+
+  public requestPointerLock(): void {
+    if (this.activeDialogue || this.questLogOpen) return;
+    if (document.pointerLockElement !== this.canvas) {
+      this.canvas.requestPointerLock?.();
+    }
+  }
+
+  public async loadCustomModelFile(file: File): Promise<void> {
+    this.showToast(`Lade 3D-Charakter "${file.name}"...`);
+    this.emitHUD();
+    const res = await this.player.loadCustomFile(file);
+    this.showToast(res.message);
+    this.emitHUD();
   }
 
   // -------------------------------------------------------------------------
@@ -216,25 +359,10 @@ export class SchattenritterEngine {
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
   }
 
-  public requestPointerLock(): void {
-    if (this.activeDialogue) return;
-    if (document.pointerLockElement !== this.canvas) {
-      this.canvas.requestPointerLock?.();
-    }
-  }
-
-  public async loadCustomModelFile(file: File): Promise<void> {
-    this.showToast(`Lade 3D-Charakter "${file.name}"...`);
-    this.emitHUD();
-    const res = await this.player.loadCustomFile(file);
-    this.showToast(res.message);
-    this.emitHUD();
-  }
-
   private handleResize = (): void => {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
-    handleViewportResize(this.renderer, this.composer, this.bloomPass, this.camera, w, h);
+    handleViewportResize(this.renderer, this.camera, w, h, this.graphicsQuality);
   };
 
   private handlePointerLockChange = (): void => {
@@ -252,10 +380,24 @@ export class SchattenritterEngine {
   private handleKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
 
+    // Quest-Log umschalten mit [J]
+    if (code === 'KeyJ' && !e.repeat && !this.activeDialogue) {
+      e.preventDefault();
+      this.toggleQuestLog();
+      return;
+    }
+
+    if (this.questLogOpen) {
+      if (code === 'Escape') {
+        this.toggleQuestLog(false);
+      }
+      return;
+    }
+
     if (this.activeDialogue) {
       if (code === 'Escape') {
         this.closeDialogue();
-      } else if (code === 'KeyE' || code === 'Space' || code === 'Enter') {
+      } else if (code === 'KeyF' || code === 'Space' || code === 'Enter') {
         e.preventDefault();
         this.advanceDialogue();
       }
@@ -264,8 +406,8 @@ export class SchattenritterEngine {
 
     if (code === 'Space') {
       e.preventDefault();
-      if (!e.repeat && this.isGrounded && !this.isShadowAiming) {
-        this.playerVel.y = 8.9;
+      if (!e.repeat && this.isGrounded && !this.isShadowAiming && !this.activeSkill) {
+        this.playerVel.y = 9.1;
         this.isGrounded = false;
       }
     }
@@ -284,8 +426,27 @@ export class SchattenritterEngine {
       this.cancelShadowAim();
     }
 
-    if (code === 'KeyE' && !e.repeat && !this.isShadowAiming && this.nearbyNPC) {
-      this.openDialogue(this.nearbyNPC);
+    // Interaktion auf [F] (Hafen-Spuren oder NPC) — damit [E] frei für Schattenvorstoß bleibt!
+    if (code === 'KeyF' && !e.repeat && !this.isShadowAiming && !this.activeSkill) {
+      if (this.nearHarborClue && this.storyStep === 'ch2_investigate_harbor') {
+        this.investigateHarborClue();
+        return;
+      }
+      if (this.nearbyNPC) {
+        this.openDialogue(this.nearbyNPC);
+        return;
+      }
+    }
+
+    // Kampf-Skills: [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten
+    if (!e.repeat && !this.isShadowAiming) {
+      if (code === 'KeyQ') {
+        this.tryTriggerSkillQ();
+      } else if (code === 'KeyE') {
+        this.tryTriggerSkillE();
+      } else if (code === 'KeyR') {
+        this.tryTriggerSkillR();
+      }
     }
 
     this.keys.add(code);
@@ -296,7 +457,7 @@ export class SchattenritterEngine {
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (this.activeDialogue) return;
+    if (this.activeDialogue || this.questLogOpen) return;
 
     if (this.isPointerLocked) {
       if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
@@ -318,7 +479,7 @@ export class SchattenritterEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.activeDialogue) return;
+    if (this.activeDialogue || this.questLogOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.canvas) return;
 
@@ -342,16 +503,18 @@ export class SchattenritterEngine {
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    if (this.activeDialogue) return;
+    if (this.activeDialogue || this.questLogOpen) return;
     e.preventDefault();
-    this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, 11.0);
+    this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, 11.5);
   };
 
   // -------------------------------------------------------------------------
-  // 3-Stufen-Schwert-Kombo
+  // 3-Hit-Klingen-Kombo (Linksklick) + Kampf-Skills (Q / E / R)
   // -------------------------------------------------------------------------
 
   private triggerSwordComboInput(): void {
+    if (this.activeSkill) return;
+
     if (this.attackTimer > 0) {
       if (this.comboStep < 3 && this.attackTimer < this.attackDuration * 0.74) {
         this.comboQueued = true;
@@ -365,23 +528,184 @@ export class SchattenritterEngine {
 
   private startComboHit(step: number): void {
     this.comboStep = step;
-    this.attackDuration = step === 1 ? 0.36 : step === 2 ? 0.38 : 0.54;
+    this.attackDuration = step === 1 ? 0.35 : step === 2 ? 0.37 : 0.52;
     this.attackTimer = this.attackDuration;
+    this.attackArcTriggered = false;
     this.attackHitTriggered = false;
     this.comboQueued = false;
     this.comboResetTimer = 1.05;
 
-    // Sanfte automatische Ausrichtung auf den nächsten Gegner
-    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 5.2);
+    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 5.6);
     if (autoTarget) {
-      const dx = autoTarget.position.x - this.playerPos.x;
-      const dz = autoTarget.position.z - this.playerPos.z;
-      this.playerYaw = Math.atan2(dx, dz);
+      this.playerYaw = Math.atan2(autoTarget.position.x - this.playerPos.x, autoTarget.position.z - this.playerPos.z);
     }
 
-    const lunge = step === 3 ? 6.4 : 4.0;
+    const lunge = step === 3 ? 6.2 : 3.9;
     this.playerVel.x = Math.sin(this.playerYaw) * lunge;
     this.playerVel.z = Math.cos(this.playerYaw) * lunge;
+  }
+
+  private tryTriggerSkillQ(): void {
+    if (this.activeSkill) return;
+    if (this.skillQCooldown > 0) {
+      this.showToast(`Schattenhieb [Q] lädt noch (${this.skillQCooldown.toFixed(1)}s)`);
+      return;
+    }
+    if (this.shadowEnergy < this.skillQCost) {
+      this.showToast('Nicht genug Schatten-Energie für Schattenhieb!');
+      return;
+    }
+
+    this.shadowEnergy -= this.skillQCost;
+    this.skillQCooldown = this.skillQMaxCooldown;
+    this.attackTimer = 0;
+    this.comboQueued = false;
+    this.activeSkill = 'Q';
+    this.skillDuration = 0.48;
+    this.skillTimer = this.skillDuration;
+    this.skillHitTriggered = false;
+
+    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 6.8);
+    if (autoTarget) {
+      this.playerYaw = Math.atan2(autoTarget.position.x - this.playerPos.x, autoTarget.position.z - this.playerPos.z);
+    }
+
+    this.playerVel.x = Math.sin(this.playerYaw) * 5.2;
+    this.playerVel.z = Math.cos(this.playerYaw) * 5.2;
+    this.player.triggerSlashArc('skillQ', this.playerPos, this.playerYaw, this.ambushBuffRemaining > 0);
+    this.emitHUD();
+  }
+
+  private tryTriggerSkillE(): void {
+    if (this.activeSkill) return;
+    if (this.skillECooldown > 0) {
+      this.showToast(`Schattenvorstoß [E] lädt noch (${this.skillECooldown.toFixed(1)}s)`);
+      return;
+    }
+    if (this.shadowEnergy < this.skillECost) {
+      this.showToast('Nicht genug Schatten-Energie für Schattenvorstoß!');
+      return;
+    }
+
+    this.shadowEnergy -= this.skillECost;
+    this.skillECooldown = this.skillEMaxCooldown;
+    this.attackTimer = 0;
+    this.comboQueued = false;
+    this.activeSkill = 'E';
+    this.skillDuration = 0.36;
+    this.skillTimer = this.skillDuration;
+    this.skillHitTriggered = true;
+
+    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 10.5);
+    if (autoTarget) {
+      this.playerYaw = Math.atan2(autoTarget.position.x - this.playerPos.x, autoTarget.position.z - this.playerPos.z);
+    }
+
+    const startPos = this.playerPos.clone();
+    const dashDirX = Math.sin(this.playerYaw);
+    const dashDirZ = Math.cos(this.playerYaw);
+    const dashTotal = 8.4;
+    const steps = 12;
+
+    let curX = startPos.x;
+    let curZ = startPos.z;
+    for (let s = 1; s <= steps; s++) {
+      const testX = THREE.MathUtils.clamp(curX + (dashDirX * dashTotal) / steps, -148, 148);
+      const testZ = THREE.MathUtils.clamp(curZ + (dashDirZ * dashTotal) / steps, -154, 146);
+      if (this.isDeepCanalWater(testX, testZ)) break;
+      const res = this.resolvePlayerCollisions(testX, this.playerPos.y, testZ, 0.46);
+      if (Math.hypot(res.x - testX, res.z - testZ) > 0.28) {
+        curX = res.x;
+        curZ = res.z;
+        break;
+      }
+      curX = res.x;
+      curZ = res.z;
+    }
+
+    this.playerPos.set(curX, this.world.getGroundHeight(curX, curZ), curZ);
+    this.playerVel.set(dashDirX * 3.5, 0, dashDirZ * 3.5);
+    this.isGrounded = true;
+
+    const hadAmbush = this.ambushBuffRemaining > 0;
+    this.player.triggerSlashArc('skillE', startPos, this.playerYaw, hadAmbush);
+    const hits = this.combat.executeSkillE_PhantomLunge(
+      startPos,
+      this.playerPos,
+      this.playerYaw,
+      this.attackPower,
+      hadAmbush
+    );
+    this.processHitEvents(hits, hadAmbush, true, 'SCHATTENVORSTOSS!');
+    this.currentFov = 64.5;
+    this.cameraShake = Math.max(this.cameraShake, 0.16);
+    this.emitHUD();
+  }
+
+  private tryTriggerSkillR(): void {
+    if (this.activeSkill) return;
+    if (this.skillRCooldown > 0) {
+      this.showToast(`Domäne der Schatten [R] lädt noch (${this.skillRCooldown.toFixed(1)}s)`);
+      return;
+    }
+    if (this.shadowEnergy < this.skillRCost) {
+      this.showToast(`Domäne der Schatten [R] benötigt ${this.skillRCost} Schatten-Energie!`);
+      return;
+    }
+
+    this.shadowEnergy -= this.skillRCost;
+    this.skillRCooldown = this.skillRMaxCooldown;
+    this.attackTimer = 0;
+    this.comboQueued = false;
+    this.activeSkill = 'R';
+    this.skillDuration = 2.2;
+    this.skillTimer = this.skillDuration;
+    this.tempestTickCount = 0;
+    this.invulnerableTimer = 2.35;
+    this.currentFov = 65.5;
+    this.cameraShake = 0.22;
+    this.showToast('ULTIMATE: DOMÄNE DER SCHATTEN!');
+    this.emitHUD();
+  }
+
+  private processHitEvents(hits: PlayerHitEvent[], hadAmbush: boolean, isSkill: boolean, customLabel?: string): void {
+    if (hits.length === 0) return;
+
+    this.hitStopTimer = isSkill || this.comboStep === 3 || hadAmbush ? 0.052 : 0.038;
+    this.cameraShake = Math.max(this.cameraShake, isSkill || this.comboStep === 3 || hadAmbush ? 0.18 : 0.085);
+
+    if (hadAmbush) {
+      this.ambushBuffRemaining = 0;
+    }
+    if (!isSkill) {
+      this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + hits.length * 6.5);
+    }
+
+    for (const h of hits) {
+      const label = h.isAmbush ? 'KRITISCHER HINTERHALT!' : customLabel;
+      this.spawnDamageNumber(h.worldPosition, h.damage, h.isCrit, h.isAmbush, false, label, h.isSkill);
+
+      if (h.killed) {
+        this.defeatedCount += 1;
+        if (h.isBoss) {
+          this.bossDefeated = true;
+          this.grantXP(320);
+          if (stepIndex(this.storyStep) <= stepIndex('ch3_defeat_boss')) {
+            this.storyStep = 'ch3_victory_return';
+            this.showToast('BOSS BESIEGT: Schatten-Kommandant Vael! Kehre zu Aldric zurück!');
+          }
+        } else {
+          this.grantXP(h.zone === 'citadel' ? 52 : 38);
+          if (h.zone === 'scouts' && this.storyStep === 'ch2_defeat_scouts') {
+            this.scoutsDefeatedInCh2 = Math.min(5, this.scoutsDefeatedInCh2 + 1);
+            if (this.scoutsDefeatedInCh2 >= 5) {
+              this.storyStep = 'ch2_report_aldric';
+              this.showToast('Alle 5 Schatten-Späher besiegt! Berichte Gildenführer Aldric.');
+            }
+          }
+        }
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -389,11 +713,12 @@ export class SchattenritterEngine {
   // -------------------------------------------------------------------------
 
   private tryStartShadowAim(): void {
+    if (this.activeSkill) return;
     if (this.shadowCooldown > 0) {
       this.showToast(`Schatten-Teleportation lädt noch (${this.shadowCooldown.toFixed(1)}s)`);
       return;
     }
-    if (this.shadowEnergy < 20) {
+    if (this.shadowEnergy < this.shadowCost) {
       this.showToast('Nicht genug Schatten-Energie!');
       return;
     }
@@ -410,6 +735,17 @@ export class SchattenritterEngine {
     this.worldTimeScale = 1.0;
     this.combat.updateShadowTeleportVisuals(false, 0, this.rawElapsed, this.playerPos, this.shadowTargetPos, false);
     this.emitHUD();
+  }
+
+  private isDeepCanalWater(x: number, z: number): boolean {
+    const r = Math.hypot(x, z);
+    if (r <= 36.2 || r >= 50.8) return false;
+    // Die 4 Steinbrücken (Breite ~9.4m)
+    if (Math.abs(x) < 4.75 || Math.abs(z) < 4.75) return false;
+    // Südost-Hafensteg (ang ≈ 0.62 rad, r <= 43m)
+    const ang = Math.atan2(z, x);
+    if (Math.abs(ang - 0.62) < 0.14 && r <= 43.2) return false;
+    return true;
   }
 
   private updateShadowAimRaycast(): void {
@@ -444,14 +780,16 @@ export class SchattenritterEngine {
       const ratio = this.shadowMaxRange / horizDist;
       candidate.x = this.playerPos.x + delta.x * ratio;
       candidate.z = this.playerPos.z + delta.z * ratio;
-      candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
     }
 
-    candidate.x = THREE.MathUtils.clamp(candidate.x, -104, 104);
-    candidate.z = THREE.MathUtils.clamp(candidate.z, -35.2, 104);
+    candidate.x = THREE.MathUtils.clamp(candidate.x, -148, 148);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, -154, 146);
     candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
 
-    const valid = !this.isPointInsideSolidCollider(candidate.x, candidate.y + 0.5, candidate.z, 0.52);
+    const inWater = this.isDeepCanalWater(candidate.x, candidate.z);
+    const insideWall = this.isPointInsideSolidCollider(candidate.x, candidate.y + 0.5, candidate.z, 0.52);
+    const valid = !inWater && !insideWall;
+
     this.shadowTargetPos.copy(candidate);
     this.shadowTargetValid = valid;
     this.shadowTargetDist = Math.hypot(candidate.x - this.playerPos.x, candidate.z - this.playerPos.z);
@@ -460,15 +798,14 @@ export class SchattenritterEngine {
   private executeShadowTeleport(): void {
     if (!this.isShadowAiming) return;
     if (!this.shadowTargetValid) {
-      this.showToast('Ungültiges Teleportationsziel!');
+      this.showToast('Ungültiges Teleportationsziel (Wasser oder Hindernis)!');
       return;
     }
 
     const startPos = this.playerPos.clone();
     const destPos = this.shadowTargetPos.clone();
 
-    // Dezente dunkle Schatten-Schwaden beim lautlosen Verschwinden
-    this.combat.spawnShadowBurst(startPos.clone().add(new THREE.Vector3(0, 0.75, 0)), 22, true, true);
+    this.combat.spawnShadowBurst(startPos.clone().add(new THREE.Vector3(0, 0.75, 0)), 20, true, true);
 
     const dx = destPos.x - startPos.x;
     const dz = destPos.z - startPos.z;
@@ -482,12 +819,10 @@ export class SchattenritterEngine {
     this.isGrounded = true;
     this.player.resetTrail();
 
-    // Zweite dezente Schatten-Wolke beim Auftauchen
-    this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 26, true, true);
+    this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 24, true, true);
     this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.1), 2.3, 0x6b21a8);
 
-    // Ein Angriff direkt nach der Teleportation verursacht kritischen Hinterhalt-Schaden!
-    this.ambushBuffRemaining = 1.8;
+    this.ambushBuffRemaining = 2.0;
     const nearbyEnemy = this.combat.checkShadowAmbushLanding(this.playerPos);
     if (nearbyEnemy) {
       this.playerYaw = Math.atan2(
@@ -500,8 +835,8 @@ export class SchattenritterEngine {
     this.isShadowAiming = false;
     this.worldTimeScale = 1.0;
     this.shadowCooldown = this.shadowMaxCooldown;
-    this.shadowEnergy = Math.max(0, this.shadowEnergy - 24);
-    this.currentFov = 65;
+    this.shadowEnergy = Math.max(0, this.shadowEnergy - this.shadowCost);
+    this.currentFov = 64.5;
     this.cameraShake = 0.11;
 
     this.combat.updateShadowTeleportVisuals(false, 0, this.rawElapsed, this.playerPos, this.shadowTargetPos, false);
@@ -509,8 +844,290 @@ export class SchattenritterEngine {
   }
 
   // -------------------------------------------------------------------------
-  // NPC-Dialog & Quest-System
+  // 3-Kapitel-Hauptstory, Dynamische Dialoge & Schmied/Gilden-Upgrades!
   // -------------------------------------------------------------------------
+
+  private getStoryTargetNPCId(): string | null {
+    if (
+      this.storyStep === 'ch1_talk_aldric' ||
+      this.storyStep === 'ch2_report_aldric' ||
+      this.storyStep === 'ch3_victory_return'
+    ) {
+      return 'quest_guide';
+    }
+    if (this.storyStep === 'ch1_talk_captain') {
+      return 'guard_captain_henrik';
+    }
+    return null;
+  }
+
+  private getCurrentObjectiveWorldPos(): THREE.Vector3 | null {
+    switch (this.storyStep) {
+      case 'ch1_talk_aldric':
+      case 'ch2_report_aldric':
+      case 'ch3_victory_return': {
+        const aldric = this.world.npcs.find((n) => n.id === 'quest_guide');
+        return aldric ? aldric.position.clone() : new THREE.Vector3(0, 0.2, 11.2);
+      }
+      case 'ch1_patrol_bridges': {
+        const unvisited = this.world.bridges.filter((b) => !this.visitedBridges.has(b.id));
+        if (unvisited.length === 0) return null;
+        let best = unvisited[0];
+        let bestDist = this.playerPos.distanceTo(best.center);
+        for (const b of unvisited) {
+          const d = this.playerPos.distanceTo(b.center);
+          if (d < bestDist) {
+            best = b;
+            bestDist = d;
+          }
+        }
+        return best.center.clone();
+      }
+      case 'ch1_talk_captain': {
+        const cap = this.world.npcs.find((n) => n.id === 'guard_captain_henrik');
+        return cap ? cap.position.clone() : new THREE.Vector3(5.4, 0.2, 76.5);
+      }
+      case 'ch2_investigate_harbor':
+        return this.world.harborClue.position.clone();
+      case 'ch2_defeat_scouts': {
+        const aliveScout = this.combat.enemies.find((e) => e.zone === 'scouts' && e.state !== 'dead');
+        return aliveScout ? aliveScout.position.clone() : new THREE.Vector3(0, 0, 108);
+      }
+      case 'ch3_climb_citadel':
+        return this.world.citadelCourtyardCenter.clone();
+      case 'ch3_defeat_boss': {
+        const boss = this.combat.enemies.find((e) => e.isBoss && e.state !== 'dead');
+        return boss ? boss.position.clone() : this.world.citadelCourtyardCenter.clone();
+      }
+      default:
+        return null;
+    }
+  }
+
+  private buildQuestState(): QuestState {
+    const idx = stepIndex(this.storyStep);
+    const ch1Done = idx >= stepIndex('ch2_investigate_harbor');
+    const ch2Done = idx >= stepIndex('ch3_climb_citadel');
+    const ch3Done = idx >= stepIndex('campaign_completed');
+
+    const chapters: StoryChapterSummary[] = [
+      {
+        chapter: 1,
+        title: 'Kapitel 1 · Die Bewährungsprobe',
+        subtitle: 'Kathedralenplatz, Kanalbrücken & Südtor',
+        status: ch1Done ? 'completed' : 'active',
+        objectives: [
+          { text: 'Sprich mit Gildenführer Aldric am Kathedralenplatz', done: idx > stepIndex('ch1_talk_aldric') },
+          {
+            text: `Patrouilliere über 2 Kanalbrücken (${Math.min(2, this.visitedBridges.size)}/2)`,
+            done: idx > stepIndex('ch1_patrol_bridges'),
+          },
+          { text: 'Melde dich bei Hauptmann Henrik am äußeren Südtor', done: ch1Done },
+        ],
+        rewardText: '+90 EP · Zugang zu Kapitel 2',
+      },
+      {
+        chapter: 2,
+        title: 'Kapitel 2 · Schatten am Kanal',
+        subtitle: 'Hafensteg & Schatten-Späher vor dem Südtor',
+        status: ch2Done ? 'completed' : ch1Done ? 'active' : 'locked',
+        objectives: [
+          { text: 'Untersuche die violetten Spuren am Südost-Hafensteg [F]', done: idx > stepIndex('ch2_investigate_harbor') },
+          {
+            text: `Besiege 5 Schatten-Späher vor dem äußeren Südtor (${Math.min(5, this.scoutsDefeatedInCh2)}/5)`,
+            done: idx > stepIndex('ch2_defeat_scouts'),
+          },
+          { text: 'Berichte Gildenführer Aldric am Kathedralenplatz', done: ch2Done },
+        ],
+        rewardText: '+180 EP · Schmied- & Gilden-Upgrades freigeschaltet!',
+      },
+      {
+        chapter: 3,
+        title: 'Kapitel 3 · Belagerung der Zitadelle',
+        subtitle: 'Felsenrampe im Norden & Bosskampf gegen Vael',
+        status: ch3Done ? 'completed' : ch2Done ? 'active' : 'locked',
+        objectives: [
+          { text: 'Erklimme den Felsenweg zur nördlichen Burg-Zitadelle', done: idx > stepIndex('ch3_climb_citadel') },
+          { text: 'Besiege Schatten-Kommandant Vael (Mehrphasen-Boss)', done: this.bossDefeated },
+          { text: 'Kehre siegreich zu Gildenführer Aldric zurück', done: ch3Done },
+        ],
+        rewardText: '+570 EP · Titel: Schattenritter von Sonnenfeste',
+      },
+    ];
+
+    const targetPos = this.getCurrentObjectiveWorldPos();
+    const targetWorldPos = targetPos ? { x: targetPos.x, y: targetPos.y, z: targetPos.z } : undefined;
+
+    switch (this.storyStep) {
+      case 'ch1_talk_aldric':
+        return {
+          stepId: this.storyStep,
+          chapter: 1,
+          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+          title: 'Ruf der Abenteurer-Gilde',
+          objective: 'Sprich mit Gildenführer Aldric [F] vor dem Dorfbrunnen.',
+          hint: 'Direkt vor dir am Kathedralenplatz (goldener Diamant)',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch1_patrol_bridges':
+        return {
+          stepId: this.storyStep,
+          chapter: 1,
+          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+          title: 'Wachgang über die Kanäle',
+          objective: 'Überquere 2 der 4 großen Steinbrücken über den Stadtkanal.',
+          hint: 'Süd-, Nord-, Ost- oder Westbrücke entlang der Hauptstraßen',
+          current: Math.min(2, this.visitedBridges.size),
+          target: 2,
+          progressLabel: 'Brücken patrouilliert',
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch1_talk_captain':
+        return {
+          stepId: this.storyStep,
+          chapter: 1,
+          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+          title: 'Bericht am äußeren Südtor',
+          objective: 'Sprich mit Hauptmann Henrik [F] am südlichen Stadttor.',
+          hint: 'Folge der Südbrücke geradeaus bis zur äußeren Ringmauer',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch2_investigate_harbor':
+        return {
+          stepId: this.storyStep,
+          chapter: 2,
+          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
+          title: 'Dunkle Spuren am Hafensteg',
+          objective: 'Untersuche die violetten Schattenkristalle am Südost-Hafensteg [F].',
+          hint: 'Südöstliches Kanalufer der Inneninsel (bei Hafenmeister Finn)',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch2_defeat_scouts':
+        return {
+          stepId: this.storyStep,
+          chapter: 2,
+          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
+          title: 'Hinterhalt vor dem Südtor',
+          objective: 'Besiege 5 Schatten-Späher auf den Feldern vor dem äußeren Südtor.',
+          hint: 'Durch das Südtor hinaus — nutze [Q], [E], [R] & [Shift]!',
+          current: this.scoutsDefeatedInCh2,
+          target: 5,
+          progressLabel: 'Schatten-Späher besiegt',
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch2_report_aldric':
+        return {
+          stepId: this.storyStep,
+          chapter: 2,
+          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
+          title: 'Kriegsrat der Gilde',
+          objective: 'Kehre zu Gildenführer Aldric zurück, um Kapitel 2 abzuschließen.',
+          hint: 'Kathedralenplatz · Schaltet Schmied- & Gilden-Upgrades frei!',
+          current: 5,
+          target: 5,
+          progressLabel: 'Bereit zur Abgabe',
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch3_climb_citadel':
+        return {
+          stepId: this.storyStep,
+          chapter: 3,
+          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
+          title: 'Aufstieg zur Fels-Zitadelle',
+          objective: 'Durchquere das Nordtor und erklimme den Felsenweg zur Zitadelle.',
+          hint: 'Tipp: Hole dir erst Upgrades bei Schmied Torben & Aldric!',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch3_defeat_boss':
+        return {
+          stepId: this.storyStep,
+          chapter: 3,
+          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
+          title: 'Duell mit Schatten-Kommandant Vael',
+          objective: 'Besiege den mehrphasigen Boss Schatten-Kommandant Vael auf dem Zitadellenhof!',
+          hint: 'Weiche seiner violetten Schatten-Nova in Phase II mit [Shift] oder [E] aus!',
+          current: this.bossDefeated ? 1 : 0,
+          target: 1,
+          progressLabel: 'Zitadellen-Boss',
+          targetWorldPos,
+          chapters,
+        };
+      case 'ch3_victory_return':
+        return {
+          stepId: this.storyStep,
+          chapter: 3,
+          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
+          title: 'Triumph über die Finsternis',
+          objective: 'Kehre siegreich zu Gildenführer Aldric am Kathedralenplatz zurück.',
+          hint: 'Kathedralenplatz · Erhalte den Titel Schattenritter von Sonnenfeste',
+          current: 1,
+          target: 1,
+          progressLabel: 'Vael besiegt',
+          targetWorldPos,
+          chapters,
+        };
+      default:
+        return {
+          stepId: 'campaign_completed',
+          chapter: 3,
+          chapterTitle: 'Kampagne abgeschlossen',
+          title: 'Schattenritter von Sonnenfeste',
+          objective: 'Alle 3 Kapitel abgeschlossen! Erkunde die Kanalstadt oder trainiere gegen neue Gegner.',
+          hint: 'Drücke [J] für deinen Kampagnen-Bericht & Statuswerte',
+          current: 3,
+          target: 3,
+          progressLabel: 'Kapitel abgeschlossen',
+          chapters,
+        };
+    }
+  }
+
+  private investigateHarborClue(): void {
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.keys.clear();
+    this.combat.spawnShockwave(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 0.12, 0)), 3.2, 0xa855f7);
+    this.combat.spawnShadowBurst(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 18, true, true);
+
+    this.activeDialogue = {
+      npcId: 'harbor_shadow_clue',
+      npcName: 'Schatten-Kristallspuren',
+      npcRole: 'Spurensuche · Kapitel 2',
+      accentColor: '#c084fc',
+      lines: [
+        {
+          speaker: 'Kael',
+          role: 'Junger Knappe',
+          text: 'Diese schwarzen Splitter vibrieren genau wie meine eigene Schattenkraft... Jemand hat hier in der Nacht ein Boot festgemacht.',
+        },
+        {
+          speaker: 'Kael',
+          role: 'Junger Knappe',
+          text: 'Die Fußspuren führen direkt nach Süden durch das Stadttor hinaus zu den Mühlenfeldern! Ich muss die Schatten-Späher aufhalten!',
+        },
+      ],
+      lineIndex: 0,
+      actionButtonLabel: 'Späher verfolgen [F]',
+      actionType: 'advance_story',
+    };
+    this.emitHUD();
+  }
 
   private openDialogue(npc: NPCData): void {
     if (document.pointerLockElement === this.canvas) {
@@ -518,21 +1135,147 @@ export class SchattenritterEngine {
     }
     this.keys.clear();
 
-    let lines = npc.dialogue;
-    let canAcceptQuest = false;
-    let canCompleteQuest = false;
+    let lines: NPCDialogueLine[] = npc.dialogue;
+    let actionButtonLabel: string | undefined;
+    let actionType: ActiveDialogue['actionType'] = 'none';
 
-    if (npc.isQuestGiver) {
-      if (this.quest.status === 'available') {
-        lines = npc.dialogue;
-        canAcceptQuest = true;
-      } else if (this.quest.status === 'active') {
-        lines = npc.questActiveDialogue ?? npc.dialogue;
-      } else if (this.quest.status === 'ready_to_turn_in') {
-        lines = npc.questCompleteDialogue ?? npc.dialogue;
-        canCompleteQuest = true;
+    // 1. Gildenführer Aldric — Dreh- und Angelpunkt aller 3 Kapitel + Gilden-Upgrade!
+    if (npc.id === 'quest_guide') {
+      if (this.storyStep === 'ch1_talk_aldric') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Kael! Endlich bist du da. Die Leuchtfeuer auf den Ringmauern brennen — die Stadt ist in Alarmbereitschaft.',
+          },
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Für deine Bewährungsprobe patrouilliere zunächst über mindestens 2 unserer großen Kanalbrücken und melde dich danach bei Hauptmann Henrik am Südtor.',
+          },
+        ];
+        actionButtonLabel = 'Kapitel 1 annehmen [F]';
+        actionType = 'advance_story';
+      } else if (this.storyStep === 'ch1_patrol_bridges') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: `Du hast bisher ${this.visitedBridges.size} von 2 Kanalbrücken abgeschritten. Folge den Hauptstraßen nach Süden, Osten, Westen oder Norden!`,
+          },
+        ];
+      } else if (this.storyStep === 'ch1_talk_captain') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Gute Arbeit auf den Brücken! Melde dich nun bei Hauptmann Henrik am äußeren Südtor.',
+          },
+        ];
+      } else if (this.storyStep === 'ch2_investigate_harbor' || this.storyStep === 'ch2_defeat_scouts') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Hauptmann Henrik hat mir von den seltsamen Spuren am Südost-Hafensteg berichtet. Folge ihnen und vertreibe die Schatten-Späher vor dem Südtor!',
+          },
+        ];
+      } else if (this.storyStep === 'ch2_report_aldric') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Hervorragend gekämpft, Kael! Alle fünf Späher wurden zurückgeschlagen — doch ihr Anführer verriet einen düsteren Plan.',
+          },
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Schatten-Kommandant Vael hat die nördliche Fels-Zitadelle besetzt! Besuche erst Schmied Torben für eine neue Klinge und hole dir meinen Schatten-Segen, bevor du nach Norden ziehst!',
+          },
+        ];
+        actionButtonLabel = 'Kapitel 2 abschließen & Kapitel 3 starten [F]';
+        actionType = 'advance_story';
+      } else if (this.storyStep === 'ch3_victory_return') {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Unglaublich! Du hast Schatten-Kommandant Vael auf der Zitadelle bezwungen und ganz Sonnenfeste gerettet!',
+          },
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Vom einfachen Knappen zum legendären Beschützer — ab heute trägst du den Ehrentitel: Schattenritter von Sonnenfeste!',
+          },
+        ];
+        actionButtonLabel = 'Sieg feiern & Belohnung erhalten [F]';
+        actionType = 'advance_story';
+      } else if (this.upgrades.guildAvailable && !this.upgrades.guildShadowBlessing) {
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: 'Du hast dir den uralten Schatten-Segen der Gilde verdient! Er steigert deine maximale Schatten-Energie um +30 und deine Angriffskraft um +6.',
+          },
+        ];
+        actionButtonLabel = 'Schatten-Segen empfangen (+30 Energie, +6 ANG) [F]';
+        actionType = 'upgrade_guild';
       } else {
-        lines = npc.postQuestDialogue ?? npc.dialogue;
+        lines = [
+          {
+            speaker: 'Gildenführer Aldric',
+            role: 'Gildenmeister',
+            text: this.storyStep === 'campaign_completed'
+              ? 'Sonnenfeste dankt dir, Schattenritter! Die Kanäle sind sicher, aber du kannst deine Künste jederzeit vor den Toren weiter schärfen.'
+              : 'Durchquere das Nordtor und erklimme den Felsenweg zur Zitadelle. Nutze [R] Domäne der Schatten gegen Vael!',
+          },
+        ];
+      }
+    }
+    // 2. Hauptmann Henrik am Südtor (Abschluss Kapitel 1 -> Start Kapitel 2!)
+    else if (npc.id === 'guard_captain_henrik') {
+      if (this.storyStep === 'ch1_talk_captain') {
+        lines = [
+          {
+            speaker: 'Hauptmann Henrik',
+            role: 'Kommandant am Südtor',
+            text: 'Willkommen am Südtor, Knappe! Gut, dass Aldric dich geschickt hat — unsere Späher haben am Kanalufer etwas Beunruhigendes entdeckt.',
+          },
+          {
+            speaker: 'Hauptmann Henrik',
+            role: 'Kommandant am Südtor',
+            text: 'Hafenmeister Finn fand am Südost-Hafensteg dunkle violette Spuren. Untersuche den Steg und sieh nach, ob sich Schatten-Späher vor dem Südtor sammeln!',
+          },
+        ];
+        actionButtonLabel = 'Kapitel 1 abschließen & Kapitel 2 starten [F]';
+        actionType = 'advance_story';
+      }
+    }
+    // 3. Meisterschmied Torben — Klingen-Upgrade nach Kapitel 2!
+    else if (npc.id === 'blacksmith_torben') {
+      if (this.upgrades.smithForgedBlade) {
+        lines = [
+          {
+            speaker: 'Meisterschmied Torben',
+            role: 'Waffenschmied',
+            text: 'Deine Schattenstahl-Klinge glänzt tadellos! Zeig Schatten-Kommandant Vael da oben auf der Zitadelle, was echte Schmiedekunst ist!',
+          },
+        ];
+      } else if (this.upgrades.smithAvailable) {
+        lines = [
+          {
+            speaker: 'Meisterschmied Torben',
+            role: 'Waffenschmied',
+            text: 'Aldric hat mir von deinem Sieg über die Schatten-Späher erzählt! Ich habe aus gehärtetem Zitadellen-Eisen eine neue Klinge für dich bereitgelegt.',
+          },
+          {
+            speaker: 'Meisterschmied Torben',
+            role: 'Waffenschmied',
+            text: 'Mit diesem Upgrade erhältst du dauerhaft +12 Angriffskraft und +35 maximale Lebenspunkte!',
+          },
+        ];
+        actionButtonLabel = 'Schattenstahl-Klinge schmieden (+12 ANG, +35 HP) [F]';
+        actionType = 'upgrade_smith';
       }
     }
 
@@ -543,8 +1286,8 @@ export class SchattenritterEngine {
       accentColor: npc.accentColor,
       lines,
       lineIndex: 0,
-      canAcceptQuest,
-      canCompleteQuest,
+      actionButtonLabel,
+      actionType,
     };
 
     this.emitHUD();
@@ -555,40 +1298,69 @@ export class SchattenritterEngine {
     if (this.activeDialogue.lineIndex < this.activeDialogue.lines.length - 1) {
       this.activeDialogue = { ...this.activeDialogue, lineIndex: this.activeDialogue.lineIndex + 1 };
       this.emitHUD();
-    } else if (this.activeDialogue.canAcceptQuest) {
-      this.acceptQuest();
-    } else if (this.activeDialogue.canCompleteQuest) {
-      this.completeQuest();
+    } else if (this.activeDialogue.actionType && this.activeDialogue.actionType !== 'none') {
+      this.handleDialogueAction();
     } else {
       this.closeDialogue();
     }
   }
 
-  public acceptQuest(): void {
-    this.quest = {
-      ...this.quest,
-      status: 'active',
-      objective: 'Besiege 5 Schatten-Plünderer vor dem Stadttor',
-      current: Math.min(this.quest.target, this.defeatedCount),
-    };
-    if (this.quest.current >= this.quest.target) {
-      this.quest.status = 'ready_to_turn_in';
-      this.quest.objective = 'Kehre zu Gildenführer Aldric zurück';
-    }
-    this.showToast('Quest angenommen: Erste Bewährungsprobe');
-    this.closeDialogue();
-  }
+  public handleDialogueAction(): void {
+    if (!this.activeDialogue) return;
+    const action = this.activeDialogue.actionType;
 
-  public completeQuest(): void {
-    this.quest = {
-      ...this.quest,
-      status: 'completed',
-      objective: 'Quest abgeschlossen — Beschütze Sonnenfeste!',
-    };
-    this.grantXP(140);
-    this.hp = this.maxHp;
-    this.shadowEnergy = this.maxShadowEnergy;
-    this.showToast('Quest abgeschlossen! +140 EP & Vollständige Heilung');
+    if (action === 'advance_story') {
+      switch (this.storyStep) {
+        case 'ch1_talk_aldric':
+          this.storyStep = 'ch1_patrol_bridges';
+          this.showToast('Kapitel 1 gestartet: Überquere 2 Kanalbrücken!');
+          break;
+        case 'ch1_talk_captain':
+          this.storyStep = 'ch2_investigate_harbor';
+          this.grantXP(90);
+          this.hp = this.maxHp;
+          this.showToast('Kapitel 1 abgeschlossen (+90 EP)! Kapitel 2: Schatten am Kanal');
+          break;
+        case 'ch2_investigate_harbor':
+          this.storyStep = 'ch2_defeat_scouts';
+          this.showToast('Spuren entdeckt! Besiege 5 Schatten-Späher vor dem Südtor.');
+          break;
+        case 'ch2_report_aldric':
+          this.storyStep = 'ch3_climb_citadel';
+          this.upgrades.smithAvailable = true;
+          this.upgrades.guildAvailable = true;
+          this.grantXP(180);
+          this.hp = this.maxHp;
+          this.shadowEnergy = this.maxShadowEnergy;
+          this.showToast('Kapitel 2 abgeschlossen (+180 EP)! Schmied- & Gilden-Upgrades verfügbar!');
+          break;
+        case 'ch3_victory_return':
+          this.storyStep = 'campaign_completed';
+          this.grantXP(250);
+          this.hp = this.maxHp;
+          this.shadowEnergy = this.maxShadowEnergy;
+          this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 5.2, 0xfacc15);
+          this.showToast('KAMPAGNE ABGESCHLOSSEN! Neuer Titel: Schattenritter von Sonnenfeste!');
+          break;
+        default:
+          break;
+      }
+    } else if (action === 'upgrade_smith' && !this.upgrades.smithForgedBlade) {
+      this.upgrades.smithForgedBlade = true;
+      this.attackPower += 12;
+      this.maxHp += 35;
+      this.hp = this.maxHp;
+      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 3.6, 0xf97316);
+      this.showToast('Schattenstahl-Klinge geschmiedet! +12 Angriff & +35 Max HP');
+    } else if (action === 'upgrade_guild' && !this.upgrades.guildShadowBlessing) {
+      this.upgrades.guildShadowBlessing = true;
+      this.maxShadowEnergy += 30;
+      this.shadowEnergy = this.maxShadowEnergy;
+      this.attackPower += 6;
+      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 3.6, 0xa855f7);
+      this.showToast('Schatten-Segen erhalten! +30 Max Schatten-Energie & +6 Angriff');
+    }
+
     this.closeDialogue();
   }
 
@@ -604,19 +1376,22 @@ export class SchattenritterEngine {
       this.level += 1;
       this.maxHp += 25;
       this.hp = this.maxHp;
+      this.attackPower += 4;
+      this.maxShadowEnergy += 10;
+      this.shadowEnergy = this.maxShadowEnergy;
       this.xpToNext = Math.round(this.xpToNext * 1.35);
-      this.showToast(`LEVEL UP! Du bist jetzt Stufe ${this.level}`);
-      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.15), 3.6, 0xfacc15);
+      this.showToast(`LEVEL UP! Stufe ${this.level} (+25 HP, +4 ANG, +10 Energie)`);
+      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.15), 3.8, 0xfacc15);
     }
   }
 
   private showToast(msg: string): void {
     this.toastMessage = msg;
-    this.toastTimer = 3.2;
+    this.toastTimer = 3.5;
   }
 
   // -------------------------------------------------------------------------
-  // Haupt-Update-Loop (inkl. 40ms Hit-Stop!)
+  // Haupt-Render-Loop (Direktes MSAA ohne Bloom-Pass!)
   // -------------------------------------------------------------------------
 
   private start(): void {
@@ -628,11 +1403,20 @@ export class SchattenritterEngine {
       const rawDt = Math.min(0.05, Math.max(0.0001, (now - this.lastTimestamp) / 1000));
       this.lastTimestamp = now;
 
-      // Hit-Stop Mini-Freeze (~40ms bei Schwerttreffern für wuchtiges Game-Feel!)
+      // Live FPS berechnen
+      this.fpsFrames += 1;
+      this.fpsAccum += rawDt;
+      if (this.fpsAccum >= 0.4) {
+        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+        this.fpsFrames = 0;
+        this.fpsAccum = 0;
+      }
+
+      // Hit-Stop Mini-Freeze (~40ms bei wuchtigen Treffern)
       let actionDt = rawDt;
       if (this.hitStopTimer > 0) {
         this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
-        actionDt = rawDt * 0.05; // Ultra-kurzer Freeze für spürbare Schlagwucht
+        actionDt = rawDt * 0.05;
       }
 
       const worldDt = actionDt * this.worldTimeScale;
@@ -640,15 +1424,19 @@ export class SchattenritterEngine {
       this.worldElapsed += worldDt;
 
       this.update(rawDt, actionDt, worldDt);
-      this.composer.render();
+      this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
   private update(rawDt: number, actionDt: number, worldDt: number): void {
-    if (this.shadowCooldown > 0) {
-      this.shadowCooldown = Math.max(0, this.shadowCooldown - rawDt);
-    }
+    // Cooldowns & Buffs
+    if (this.shadowCooldown > 0) this.shadowCooldown = Math.max(0, this.shadowCooldown - rawDt);
+    if (this.skillQCooldown > 0) this.skillQCooldown = Math.max(0, this.skillQCooldown - rawDt);
+    if (this.skillECooldown > 0) this.skillECooldown = Math.max(0, this.skillECooldown - rawDt);
+    if (this.skillRCooldown > 0) this.skillRCooldown = Math.max(0, this.skillRCooldown - rawDt);
+    if (this.invulnerableTimer > 0) this.invulnerableTimer = Math.max(0, this.invulnerableTimer - rawDt);
+
     if (this.ambushBuffRemaining > 0) {
       this.ambushBuffRemaining = Math.max(0, this.ambushBuffRemaining - worldDt);
     }
@@ -661,14 +1449,15 @@ export class SchattenritterEngine {
       if (this.toastTimer <= 0) this.toastMessage = null;
     }
 
-    if (!this.isShadowAiming) {
-      this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + rawDt * 8.5);
+    if (!this.isShadowAiming && this.activeSkill !== 'R') {
+      this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + rawDt * 9.5);
     }
     if (this.hp < this.maxHp) {
-      this.hp = Math.min(this.maxHp, this.hp + worldDt * 1.8);
+      this.hp = Math.min(this.maxHp, this.hp + worldDt * 2.2);
     }
 
     this.updatePlayer(actionDt, worldDt);
+    this.updateStoryExplorationTriggers();
 
     if (this.isShadowAiming) {
       this.updateShadowAimRaycast();
@@ -689,6 +1478,10 @@ export class SchattenritterEngine {
       this.world.colliders,
       this.world.getGroundHeight,
       (dmg, knockDir) => {
+        if (this.invulnerableTimer > 0) {
+          this.spawnDamageNumber(this.playerPos.clone().add(new THREE.Vector3(0, 1.7, 0)), 0, false, false, false, 'UNVERWUNDBAR');
+          return;
+        }
         this.hp = Math.max(0, this.hp - dmg);
         this.playerVel.x += knockDir.x * 5.2;
         this.playerVel.z += knockDir.z * 5.2;
@@ -699,9 +1492,10 @@ export class SchattenritterEngine {
         if (this.hp <= 0) {
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
-          this.playerPos.set(0, 0.12, 6);
+          this.playerPos.set(0, 0.2, 18.0);
           this.playerVel.set(0, 0, 0);
-          this.showToast('Du wurdest zum Platz der Sonnenfeste zurückgebracht.');
+          this.activeSkill = null;
+          this.showToast('Du wurdest zum Kathedralenplatz zurückgebracht.');
         }
       }
     );
@@ -709,41 +1503,113 @@ export class SchattenritterEngine {
     this.combat.updateParticles(rawDt, worldDt);
     this.updateWorldAndNPCs(worldDt);
 
-    // Schattenkamera sanft am Spieler mitführen
+    // Schattenkamera flüssig am Spieler mitführen (Texel-Snapping gegen Schattenflimmern)
     const snap = 2.0;
     const sx = Math.round(this.playerPos.x / snap) * snap;
     const sz = Math.round(this.playerPos.z / snap) * snap;
-    this.skyRig.sunLight.target.position.set(sx, 0, sz);
-    this.skyRig.sunLight.position.set(sx + 58, 76, sz + 36);
+    this.skyRig.sunLight.target.position.set(sx, this.playerPos.y, sz);
+    this.skyRig.sunLight.position.set(sx + 62, this.playerPos.y + 68, sz + 42);
     this.skyRig.sunLight.target.updateMatrixWorld();
 
     this.updateCamera(rawDt);
 
     for (let i = this.damageItems.length - 1; i >= 0; i--) {
       this.damageItems[i].age += rawDt;
-      this.damageItems[i].worldPos.y += rawDt * 1.1;
+      this.damageItems[i].worldPos.y += rawDt * 1.12;
       if (this.damageItems[i].age >= this.damageItems[i].lifetime) {
         this.damageItems.splice(i, 1);
       }
     }
 
     this.hudEmitAccumulator += rawDt;
-    if (this.hudEmitAccumulator >= 0.033) {
+    if (this.hudEmitAccumulator >= 0.04) {
       this.hudEmitAccumulator = 0;
       this.emitHUD();
+    }
+  }
+
+  private updateStoryExplorationTriggers(): void {
+    // Kapitel 1: Kanalbrücken-Patrouille
+    if (this.storyStep === 'ch1_patrol_bridges') {
+      for (const bridge of this.world.bridges) {
+        if (this.visitedBridges.has(bridge.id)) continue;
+        const dist = Math.hypot(this.playerPos.x - bridge.center.x, this.playerPos.z - bridge.center.z);
+        if (dist <= bridge.radius) {
+          this.visitedBridges.add(bridge.id);
+          if (this.visitedBridges.size >= 2) {
+            this.storyStep = 'ch1_talk_captain';
+            this.showToast(`Brücke patrouilliert: ${bridge.label} (2/2)! Melde dich bei Hauptmann Henrik am Südtor.`);
+          } else {
+            this.showToast(`Brücke patrouilliert: ${bridge.label} (1/2) — überquere noch eine Brücke!`);
+          }
+          this.emitHUD();
+        }
+      }
+    }
+
+    // Kapitel 3: Ankunft oben auf der Zitadelle
+    if (this.storyStep === 'ch3_climb_citadel') {
+      const distCitadel = Math.hypot(
+        this.playerPos.x - this.world.citadelCourtyardCenter.x,
+        this.playerPos.z - this.world.citadelCourtyardCenter.z
+      );
+      if (distCitadel < 25.0 && this.playerPos.y > 6.5) {
+        this.storyStep = 'ch3_defeat_boss';
+        this.showToast('Zitadelle erreicht! Besiege Schatten-Kommandant Vael!');
+        this.emitHUD();
+      }
     }
   }
 
   private updatePlayer(actionDt: number, worldDt: number): void {
     const dt = this.isShadowAiming ? worldDt : actionDt;
 
+    // Aktive Kampf-Skills (Q / E / R) fortschreiben
+    let skillProgress = 0;
+    if (this.activeSkill) {
+      this.skillTimer = Math.max(0, this.skillTimer - dt);
+      skillProgress = 1 - this.skillTimer / Math.max(0.01, this.skillDuration);
+
+      if (this.activeSkill === 'Q' && !this.skillHitTriggered && skillProgress >= 0.28) {
+        this.skillHitTriggered = true;
+        const hadAmbush = this.ambushBuffRemaining > 0;
+        const hits = this.combat.executeSkillQ_ShadowCleave(
+          this.playerPos,
+          this.playerYaw,
+          this.attackPower,
+          hadAmbush
+        );
+        this.processHitEvents(hits, hadAmbush, true, 'SCHATTENHIEB!');
+      } else if (this.activeSkill === 'R') {
+        const expectedTicks = Math.min(5, Math.floor(skillProgress * 5) + 1);
+        while (this.tempestTickCount < expectedTicks) {
+          const idx = this.tempestTickCount;
+          this.tempestTickCount += 1;
+          this.player.triggerSlashArc('skillR', this.playerPos, this.playerYaw + idx * 1.25, true);
+          const hits = this.combat.executeSkillR_ShadowTempestTick(this.playerPos, this.attackPower, idx);
+          this.processHitEvents(hits, false, true, idx === 4 ? 'DOMÄNE DER SCHATTEN!' : undefined);
+        }
+      }
+
+      if (this.skillTimer <= 0) {
+        this.activeSkill = null;
+      }
+    }
+
+    // 3-Hit-Klingen-Kombo fortschreiben
     let isAttacking = false;
     let attackProgress = 0;
 
-    if (this.attackTimer > 0) {
+    if (this.attackTimer > 0 && !this.activeSkill) {
       isAttacking = true;
       this.attackTimer = Math.max(0, this.attackTimer - dt);
       attackProgress = 1 - this.attackTimer / this.attackDuration;
+
+      if (!this.attackArcTriggered && attackProgress >= 0.2) {
+        this.attackArcTriggered = true;
+        const kind = this.comboStep === 1 ? 'combo1' : this.comboStep === 2 ? 'combo2' : 'combo3';
+        this.player.triggerSlashArc(kind, this.playerPos, this.playerYaw, this.ambushBuffRemaining > 0);
+      }
 
       if (!this.attackHitTriggered && attackProgress >= 0.34) {
         this.attackHitTriggered = true;
@@ -752,43 +1618,10 @@ export class SchattenritterEngine {
           this.playerPos,
           this.playerYaw,
           this.comboStep,
+          this.attackPower,
           hadAmbush
         );
-
-        if (hits.length > 0) {
-          // 40ms Hit-Stop (Mini-Freeze) + dezentes Camera-Shake!
-          this.hitStopTimer = this.comboStep === 3 || hadAmbush ? 0.056 : 0.04;
-          this.cameraShake = this.comboStep === 3 || hadAmbush ? 0.19 : 0.085;
-
-          if (hadAmbush) {
-            this.ambushBuffRemaining = 0;
-          }
-          this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + hits.length * 6);
-
-          for (const h of hits) {
-            this.spawnDamageNumber(
-              h.worldPosition,
-              h.damage,
-              h.isCrit,
-              h.isAmbush,
-              false,
-              h.isAmbush ? 'KRITISCHER HINTERHALT!' : undefined
-            );
-
-            if (h.killed) {
-              this.defeatedCount += 1;
-              this.grantXP(36);
-              if (this.quest.status === 'active') {
-                this.quest.current = Math.min(this.quest.target, this.quest.current + 1);
-                if (this.quest.current >= this.quest.target) {
-                  this.quest.status = 'ready_to_turn_in';
-                  this.quest.objective = 'Kehre zu Gildenführer Aldric zurück';
-                  this.showToast('Alle 5 Schatten-Plünderer besiegt! Kehre zu Aldric zurück.');
-                }
-              }
-            }
-          }
-        }
+        this.processHitEvents(hits, hadAmbush, false);
       }
 
       if (this.attackTimer <= 0) {
@@ -800,9 +1633,10 @@ export class SchattenritterEngine {
       }
     }
 
+    // Realistisches Physik-Movement (Beschleunigung, Auslaufschritt, Kurvenneigung, Walk/Run/Sprint!)
     let moveX = 0;
     let moveZ = 0;
-    if (!this.activeDialogue && !this.isShadowAiming) {
+    if (!this.activeDialogue && !this.questLogOpen && !this.isShadowAiming) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
@@ -810,10 +1644,19 @@ export class SchattenritterEngine {
     }
 
     const hasMoveInput = moveX !== 0 || moveZ !== 0;
-    const runSpeed = 8.4;
-    let speedNorm = 0;
+    const holdWalk = this.keys.has('AltLeft') || this.keys.has('AltRight');
+    const canSteer = !isAttacking && (this.activeSkill === null || this.activeSkill === 'R');
 
-    if (hasMoveInput && !isAttacking) {
+    if (hasMoveInput && canSteer && !holdWalk && this.activeSkill !== 'R') {
+      this.runHoldDuration = Math.min(2.0, this.runHoldDuration + dt);
+    } else if (!hasMoveInput || holdWalk) {
+      this.runHoldDuration = Math.max(0, this.runHoldDuration - dt * 3.5);
+    }
+
+    const isSprinting = this.runHoldDuration > 0.85 && !holdWalk && this.activeSkill === null;
+    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 9.6 : 7.0;
+
+    if (hasMoveInput && canSteer) {
       const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
       const camRight = this.tmpVecB.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).normalize();
 
@@ -822,22 +1665,40 @@ export class SchattenritterEngine {
         .addScaledVector(camRight, moveX)
         .normalize();
 
-      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, desiredDir.x * runSpeed, Math.min(1, dt * 14));
-      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, desiredDir.z * runSpeed, Math.min(1, dt * 14));
+      // Sanfte physikalische Beschleunigung statt Ruck-Start
+      const accel = this.isGrounded ? 15.5 : 6.0;
+      const targetVx = desiredDir.x * maxSpeed;
+      const targetVz = desiredDir.z * maxSpeed;
+      const blend = 1 - Math.exp(-dt * accel);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, targetVx, blend);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, targetVz, blend);
 
-      this.playerYaw = Math.atan2(desiredDir.x, desiredDir.z);
-      speedNorm = Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / runSpeed);
+      const desiredYaw = Math.atan2(desiredDir.x, desiredDir.z);
+      let yawDelta = ((desiredYaw - this.playerYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      // Kurvenneigung aus Drehgeschwindigkeit berechnen
+      const targetLean = THREE.MathUtils.clamp(yawDelta * 0.55, -0.32, 0.32);
+      this.turnLean = THREE.MathUtils.lerp(this.turnLean, targetLean, Math.min(1, dt * 11));
+      this.playerYaw = desiredYaw;
     } else {
-      const damping = isAttacking ? 8.0 : 12.0;
-      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, Math.min(1, dt * damping));
-      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, Math.min(1, dt * damping));
-      speedNorm = Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / runSpeed);
+      // Natürlicher Auslaufschritt beim Abbremsen
+      const decel = isAttacking || this.activeSkill ? 7.8 : this.isGrounded ? 10.8 : 2.6;
+      const blend = 1 - Math.exp(-dt * decel);
+      this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, blend);
+      this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, blend);
+      this.turnLean = THREE.MathUtils.lerp(this.turnLean, 0, Math.min(1, dt * 10));
     }
 
-    this.playerVel.y -= 24.5 * dt;
+    const actualGroundSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const speedNorm = Math.min(1, actualGroundSpeed / 9.4);
 
-    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -105, 105);
-    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -35.2, 105);
+    // Gravitation & Lande-Abfedern (Landing Squash)
+    this.wasGrounded = this.isGrounded;
+    const prevVy = this.playerVel.y;
+    this.playerVel.y -= 25.5 * dt;
+
+    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -148, 148);
+    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -154, 146);
 
     const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
     nextX = resolved.x;
@@ -846,7 +1707,10 @@ export class SchattenritterEngine {
     const groundY = this.world.getGroundHeight(nextX, nextZ);
     let nextY = this.playerPos.y + this.playerVel.y * dt;
 
-    if (nextY <= groundY + 0.02 && this.playerVel.y <= 0) {
+    if (nextY <= groundY + 0.025 && this.playerVel.y <= 0) {
+      if (!this.wasGrounded && prevVy < -3.8) {
+        this.landingSquash = Math.min(1.0, Math.abs(prevVy) / 13.0);
+      }
       nextY = groundY;
       this.playerVel.y = 0;
       this.isGrounded = true;
@@ -854,32 +1718,58 @@ export class SchattenritterEngine {
       this.isGrounded = false;
     }
 
+    if (this.landingSquash > 0.001) {
+      this.landingSquash = Math.max(0, this.landingSquash - dt * 4.4);
+    }
+
     this.playerPos.set(nextX, nextY, nextZ);
     this.player.root.position.copy(this.playerPos);
 
     this.targetQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
-    this.playerQuat.slerp(this.targetQuat, Math.min(1, actionDt * (isAttacking ? 20 : 12)));
+    this.playerQuat.slerp(this.targetQuat, Math.min(1, actionDt * (isAttacking || this.activeSkill ? 20 : 12)));
     this.player.root.quaternion.copy(this.playerQuat);
 
+    // Action-State bestimmen (inkl. walk / run / sprint & Q / E / R!)
     let actionState: CharacterActionState = 'idle';
     if (this.isShadowAiming) {
       actionState = 'shadowAim';
+      this.moveMode = 'idle';
+    } else if (this.activeSkill === 'Q') {
+      actionState = 'skillQ';
+    } else if (this.activeSkill === 'E') {
+      actionState = 'skillE';
+    } else if (this.activeSkill === 'R') {
+      actionState = 'skillR';
     } else if (isAttacking) {
       actionState = this.comboStep === 1 ? 'attack1' : this.comboStep === 2 ? 'attack2' : 'attack3';
     } else if (!this.isGrounded) {
       actionState = 'jump';
-    } else if (speedNorm > 0.08) {
-      actionState = 'run';
+    } else if (actualGroundSpeed > 0.35) {
+      if (actualGroundSpeed < 4.1) {
+        actionState = 'walk';
+        this.moveMode = 'walk';
+      } else if (actualGroundSpeed > 8.1) {
+        actionState = 'sprint';
+        this.moveMode = 'sprint';
+      } else {
+        actionState = 'run';
+        this.moveMode = 'run';
+      }
+    } else {
+      this.moveMode = 'idle';
     }
 
     this.player.update({
       dt,
       elapsed: this.worldElapsed,
       moveSpeedNormalized: speedNorm,
+      actualGroundSpeed,
+      turnLean: this.turnLean,
+      landingSquash: this.landingSquash,
       isGrounded: this.isGrounded,
       verticalVelocity: this.playerVel.y,
       actionState,
-      attackProgress,
+      attackProgress: this.activeSkill ? skillProgress : attackProgress,
       comboStep: Math.max(1, this.comboStep),
       isShadowAiming: this.isShadowAiming,
       hasAmbushBuff: this.ambushBuffRemaining > 0,
@@ -921,14 +1811,14 @@ export class SchattenritterEngine {
   }
 
   // -------------------------------------------------------------------------
-  // Welt-, Natur- & NPC-Update
+  // Welt-, Kanal-, Wegpunkt- & Distanz-gedrosselte VRM-NPC-Updates!
   // -------------------------------------------------------------------------
 
   private updateWorldAndNPCs(worldDt: number): void {
     this.skyRig.updateSky(this.worldElapsed);
     this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt);
 
-    // Banner wehen AUSSCHLIESSLICH nach außen weg von den Burgmauern/Türmen (niemals nach innen!)
+    // Banner wehen ausschließlich nach außen weg von Mauern/Türmen
     for (const banner of this.world.animatedObjects.banners) {
       const gust =
         0.5 +
@@ -943,11 +1833,41 @@ export class SchattenritterEngine {
     if (qd) {
       qd.rotation.y += worldDt * 2.2;
       qd.position.y = 2.52 + Math.sin(this.worldElapsed * 3.0) * 0.15;
-      qd.visible = this.quest.status !== 'completed';
+      const aldricHasAction =
+        this.storyStep === 'ch1_talk_aldric' ||
+        this.storyStep === 'ch2_report_aldric' ||
+        this.storyStep === 'ch3_victory_return' ||
+        (this.upgrades.guildAvailable && !this.upgrades.guildShadowBlessing);
+      qd.visible = aldricHasAction;
+    }
+
+    // Hafensteg-Kristallspuren animieren (besonders sichtbar in Kapitel 2)
+    this.world.harborClue.group.visible = stepIndex(this.storyStep) <= stepIndex('ch2_investigate_harbor');
+    if (this.world.harborClue.group.visible) {
+      this.world.harborClue.group.rotation.y += worldDt * 0.85;
+    }
+    this.nearHarborClue =
+      this.storyStep === 'ch2_investigate_harbor' &&
+      this.playerPos.distanceTo(this.world.harborClue.position) < 4.2;
+
+    // 3D-Story-Wegpunkt-Strahl aktualisieren
+    const objectivePos = this.getCurrentObjectiveWorldPos();
+    if (objectivePos && this.storyStep !== 'campaign_completed') {
+      const distToObj = Math.hypot(this.playerPos.x - objectivePos.x, this.playerPos.z - objectivePos.z);
+      this.waypointGroup.visible = distToObj > 5.0;
+      this.waypointGroup.position.copy(objectivePos);
+      this.waypointRing.rotation.z += worldDt * 1.4;
+      const pulse = 1 + Math.sin(this.worldElapsed * 4.0) * 0.12;
+      this.waypointRing.scale.setScalar(pulse);
+      const isVioletTarget = this.storyStep === 'ch2_investigate_harbor' || this.storyStep === 'ch3_defeat_boss';
+      this.waypointBeamMat.color.setHex(isVioletTarget ? 0xc084fc : 0xfbbf24);
+    } else {
+      this.waypointGroup.visible = false;
     }
 
     let closestNPC: NPCData | null = null;
-    let closestDistSq = 3.4 * 3.4;
+    let closestDistSq = 3.6 * 3.6;
+    const distantInterval = this.graphicsQuality === 'low' ? 1 / 12 : 1 / 18;
 
     for (const npc of this.world.npcs) {
       const distSq = this.playerPos.distanceToSquared(npc.position);
@@ -975,7 +1895,7 @@ export class SchattenritterEngine {
 
           const targetYaw = Math.atan2(dx, dz);
           npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, targetYaw, Math.min(1, worldDt * 6));
-          npcMoveNorm = 0.55;
+          npcMoveNorm = 0.52;
         } else {
           npc.patrolWait += worldDt;
           if (npc.patrolWait > 2.4) {
@@ -984,16 +1904,13 @@ export class SchattenritterEngine {
           }
         }
       } else {
-        // Schmied bleibt am Amboss ausgerichtet, außer man spricht direkt mit ihm
-        const turnTowardPlayer =
-          isTalkingToThisNPC || (npc.poseStyle !== 'blacksmith_work' && distSq < 18);
+        const turnTowardPlayer = isTalkingToThisNPC || (npc.poseStyle !== 'blacksmith_work' && distSq < 18);
         const desiredYaw = turnTowardPlayer
           ? Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z)
           : npc.baseYaw;
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      // Sanfter Blickkontakt mit dem Spieler, wenn man vorbeigeht
       if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
         const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
         let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -1003,8 +1920,22 @@ export class SchattenritterEngine {
         }
       }
 
-      const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-      npc.animator?.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 44 * 44);
+      // Laptop-Performance: <25m volle FPS + SpringBones, 25..70m 15–18 FPS, >70m 8 FPS ohne SpringBones!
+      if (npc.animator) {
+        const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
+        if (distSq < 25 * 25) {
+          npc.animAccum = 0;
+          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, false);
+        } else {
+          npc.animAccum += worldDt;
+          const interval = distSq > 70 * 70 ? 1 / 8 : distantInterval;
+          if (npc.animAccum >= interval) {
+            const stepDt = npc.animAccum;
+            npc.animAccum = 0;
+            npc.animator.update(stepDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, true);
+          }
+        }
+      }
     }
 
     this.nearbyNPC = closestNPC;
@@ -1020,9 +1951,9 @@ export class SchattenritterEngine {
     this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, smooth);
     this.camDist = THREE.MathUtils.lerp(this.camDist, this.targetCamDist, 1 - Math.exp(-rawDt * 10));
 
-    const desiredFov = this.isShadowAiming ? 53 : 58;
+    const desiredFov = this.isShadowAiming ? 53 : this.activeSkill === 'R' ? 64 : this.moveMode === 'sprint' ? 61.5 : 58;
     if (Math.abs(this.currentFov - desiredFov) > 0.05) {
-      this.currentFov = THREE.MathUtils.lerp(this.currentFov, desiredFov, Math.min(1, rawDt * 8));
+      this.currentFov = THREE.MathUtils.lerp(this.currentFov, desiredFov, Math.min(1, rawDt * 7.5));
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
@@ -1080,34 +2011,55 @@ export class SchattenritterEngine {
     isCrit: boolean,
     isAmbush: boolean,
     isPlayerHit = false,
-    label?: string
+    label?: string,
+    isSkill = false
   ): void {
     this.damageItems.push({
       id: this.nextDamageId++,
       amount,
       worldPos: worldPos.clone(),
       age: 0,
-      lifetime: 0.95,
+      lifetime: 0.98,
       isCrit,
       isAmbush,
+      isSkill,
       isPlayerHit,
       label,
     });
   }
 
   private emitHUD(): void {
-    let nearbyNPCInfo: NearbyNPCInfo | null = null;
-    if (this.nearbyNPC && !this.activeDialogue && !this.isShadowAiming) {
-      const p = this.projectToScreen(this.nearbyNPC.position.clone().add(new THREE.Vector3(0, 2.05, 0)));
-      if (p.visible) {
-        nearbyNPCInfo = {
-          id: this.nearbyNPC.id,
-          name: this.nearbyNPC.name,
-          role: this.nearbyNPC.role,
-          isQuestGiver: Boolean(this.nearbyNPC.isQuestGiver),
-          screenX: p.x,
-          screenY: p.y,
-        };
+    // Interaktions-Prompt ([F] Sprechen oder [F] Untersuchen)
+    let nearbyInteract: NearbyInteractInfo | null = null;
+    if (!this.activeDialogue && !this.questLogOpen && !this.isShadowAiming) {
+      if (this.nearHarborClue) {
+        const p = this.projectToScreen(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
+        if (p.visible) {
+          nearbyInteract = {
+            id: this.world.harborClue.id,
+            name: this.world.harborClue.label,
+            actionVerb: 'Untersuchen',
+            isStoryTarget: true,
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
+      } else if (this.nearbyNPC) {
+        const p = this.projectToScreen(this.nearbyNPC.position.clone().add(new THREE.Vector3(0, 2.08, 0)));
+        if (p.visible) {
+          const storyNPC = this.getStoryTargetNPCId();
+          const isUpgradeNPC =
+            (this.nearbyNPC.id === 'blacksmith_torben' && this.upgrades.smithAvailable && !this.upgrades.smithForgedBlade) ||
+            (this.nearbyNPC.id === 'quest_guide' && this.upgrades.guildAvailable && !this.upgrades.guildShadowBlessing);
+          nearbyInteract = {
+            id: this.nearbyNPC.id,
+            name: this.nearbyNPC.name,
+            actionVerb: isUpgradeNPC ? 'Upgrade / Sprechen' : 'Sprechen',
+            isStoryTarget: this.nearbyNPC.id === storyNPC || isUpgradeNPC,
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
       }
     }
 
@@ -1115,20 +2067,21 @@ export class SchattenritterEngine {
     for (const enemy of this.combat.enemies) {
       if (enemy.state === 'dead') continue;
       const dist = enemy.position.distanceTo(this.playerPos);
-      if (dist > 24) continue;
-      if (enemy.hp === enemy.maxHp && enemy.state === 'patrol' && dist > 15) continue;
+      if (dist > 28) continue;
+      if (!enemy.isBoss && enemy.hp === enemy.maxHp && enemy.state === 'patrol' && dist > 16) continue;
 
-      const p = this.projectToScreen(enemy.position.clone().add(new THREE.Vector3(0, 2.15, 0)));
+      const p = this.projectToScreen(enemy.position.clone().add(new THREE.Vector3(0, enemy.isBoss ? 2.55 : 2.15, 0)));
       if (!p.visible) continue;
 
       enemyMarkers.push({
         id: enemy.id,
         name: enemy.name,
-        hp: enemy.hp,
+        hp: Math.ceil(enemy.hp),
         maxHp: enemy.maxHp,
         screenX: p.x,
         screenY: p.y,
         isTelegraphing: enemy.state === 'windup',
+        isBoss: enemy.isBoss,
         distance: dist,
       });
     }
@@ -1144,38 +2097,92 @@ export class SchattenritterEngine {
         screenY: p.y,
         isCrit: item.isCrit,
         isAmbush: item.isAmbush,
+        isSkill: item.isSkill,
         isPlayerHit: item.isPlayerHit,
         label: item.label,
       });
     }
 
+    const skills: SkillSlotHUD[] = [
+      {
+        key: 'Q',
+        name: 'Schattenhieb',
+        cooldown: this.skillQCooldown,
+        maxCooldown: this.skillQMaxCooldown,
+        energyCost: this.skillQCost,
+        ready: this.skillQCooldown <= 0.01 && this.shadowEnergy >= this.skillQCost,
+        active: this.activeSkill === 'Q',
+      },
+      {
+        key: 'E',
+        name: 'Schattenvorstoß',
+        cooldown: this.skillECooldown,
+        maxCooldown: this.skillEMaxCooldown,
+        energyCost: this.skillECost,
+        ready: this.skillECooldown <= 0.01 && this.shadowEnergy >= this.skillECost,
+        active: this.activeSkill === 'E',
+      },
+      {
+        key: 'R',
+        name: 'Domäne der Schatten',
+        cooldown: this.skillRCooldown,
+        maxCooldown: this.skillRMaxCooldown,
+        energyCost: this.skillRCost,
+        ready: this.skillRCooldown <= 0.01 && this.shadowEnergy >= this.skillRCost,
+        active: this.activeSkill === 'R',
+      },
+      {
+        key: 'SHIFT',
+        name: 'Schatten-Teleport',
+        cooldown: this.shadowCooldown,
+        maxCooldown: this.shadowMaxCooldown,
+        energyCost: this.shadowCost,
+        ready: this.shadowCooldown <= 0.01 && this.shadowEnergy >= this.shadowCost,
+        active: this.isShadowAiming,
+      },
+    ];
+
+    const playerTitle =
+      this.storyStep === 'campaign_completed'
+        ? 'Schattenritter von Sonnenfeste'
+        : this.upgrades.smithForgedBlade
+          ? 'Schattenstahl-Knappe'
+          : 'Junger Knappe';
+
     this.onHUDUpdate({
       playerName: 'Kael',
-      playerTitle: 'Junger Knappe',
+      playerTitle,
       level: this.level,
       xp: this.xp,
       xpToNext: this.xpToNext,
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
+      attackPower: this.attackPower,
       shadowEnergy: Math.round(this.shadowEnergy),
       maxShadowEnergy: this.maxShadowEnergy,
       comboStep: this.comboStep,
-      shadowTeleportCooldown: this.shadowCooldown,
-      shadowTeleportMaxCooldown: this.shadowMaxCooldown,
+      skills,
       shadowTeleportMaxRange: this.shadowMaxRange,
       isShadowAiming: this.isShadowAiming,
       shadowTargetValid: this.shadowTargetValid,
       shadowTargetDistance: this.shadowTargetDist,
       ambushBuffRemaining: this.ambushBuffRemaining,
+      isInvulnerable: this.invulnerableTimer > 0,
       worldTimeScale: this.worldTimeScale,
-      quest: { ...this.quest },
-      nearbyNPC: nearbyNPCInfo,
+      moveMode: this.moveMode,
+      quest: this.buildQuestState(),
+      questLogOpen: this.questLogOpen,
+      upgrades: { ...this.upgrades },
+      nearbyInteract,
       activeDialogue: this.activeDialogue ? { ...this.activeDialogue } : null,
+      activeBoss: this.combat.getActiveBossHUD(this.playerPos),
       damageNumbers,
       enemyMarkers,
       isPointerLocked: this.isPointerLocked,
       modelSource: this.player.modelSource,
       modelName: this.player.modelName,
+      graphicsQuality: this.graphicsQuality,
+      fps: this.currentFps,
       defeatedCount: this.defeatedCount,
       toastMessage: this.toastMessage,
     });

@@ -1,8 +1,5 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { GraphicsQuality } from './types';
 
 export interface AnimeToonOptions {
   color?: THREE.ColorRepresentation;
@@ -30,6 +27,7 @@ export interface SkyAndLightingRig {
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   skyMesh: THREE.Mesh;
+  fog: THREE.FogExp2;
   updateSky: (time: number) => void;
 }
 
@@ -77,6 +75,7 @@ export interface ClothingTextureOptions {
 
 let cachedGradientTexture: THREE.DataTexture | null = null;
 let cachedWhiteTexture: THREE.DataTexture | null = null;
+let cachedGlowTexture: THREE.CanvasTexture | null = null;
 
 function getWhiteTexture(): THREE.DataTexture {
   if (cachedWhiteTexture) return cachedWhiteTexture;
@@ -95,16 +94,11 @@ export function getAnimeToonGradientMap(): THREE.DataTexture {
   if (cachedGradientTexture) return cachedGradientTexture;
 
   const data = new Uint8Array([
-    // Stufe 1: Kühler blaugrauer Schatten
-    88, 102, 136, 255,
-    // Stufe 2: Kühler Halbschatten
-    126, 138, 166, 255,
-    // Stufe 3: Natürlicher Mittelton
-    176, 182, 194, 255,
-    // Stufe 4: Klares Sonnenlicht
-    230, 228, 224, 255,
-    // Stufe 5: Helles Highlight
-    255, 254, 248, 255,
+    92, 106, 140, 255,
+    132, 144, 172, 255,
+    182, 186, 196, 255,
+    234, 230, 222, 255,
+    255, 253, 245, 255,
   ]);
 
   const texture = new THREE.DataTexture(data, 5, 1, THREE.RGBAFormat);
@@ -119,10 +113,34 @@ export function getAnimeToonGradientMap(): THREE.DataTexture {
 }
 
 /**
+ * Leichtgewichtige radiale Glow-Textur (ersetzt schwere mehrstufige Bloom-Passes
+ * für Feuerschalen, Laternen, Kathedralenfenster und Schatten-Magie bei <0.1ms GPU-Kosten).
+ */
+export function getSoftGlowTexture(): THREE.CanvasTexture {
+  if (cachedGlowTexture) return cachedGlowTexture;
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.28, 'rgba(255,244,210,0.65)');
+  grad.addColorStop(0.62, 'rgba(255,210,140,0.18)');
+  grad.addColorStop(1, 'rgba(255,180,100,0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedGlowTexture = tex;
+  return tex;
+}
+
+/**
  * Wiederverwendbare Anime-Cel-Shading Material-Factory mit:
- * - 5-stufigem kühlen Cel-Ramp
- * - Tangent-Space Normal-Map & prozeduraler Roughness-Glanz-Modulation
- * - NaN-sicherem warmen Rim-Light an den Silhouettenkanten
+ * - 5-stufigem Cel-Ramp
+ * - Tangent-Space Normal-Map & Roughness-Glanz-Modulation
+ * - NaN-sicherem warmen goldenen Nachmittags-Rim-Light
  */
 export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.MeshToonMaterial {
   const {
@@ -136,7 +154,7 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     roughness = 0.72,
     emissive = 0x000000,
     emissiveIntensity = 1.0,
-    rimColor = 0xffe4b8,
+    rimColor = 0xffe2ad,
     rimStrength = 0.34,
     rimPower = 3.2,
     rimThreshold = 0.36,
@@ -186,7 +204,6 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     shader.uniforms.uRoughness = u.uRoughness;
     shader.uniforms.uRoughnessMap = u.uRoughnessMap;
 
-    // 1. Volle RGB-Farbe der GradientMap (kühler blaugrauer Schatten) + Uniforms
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <gradientmap_pars_fragment>',
       `
@@ -213,7 +230,6 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
       `
     );
 
-    // 2. NaN-sicheres Rim-Light + Roughness-abhängiger Sonnen-Glanzakzent
     shader.fragmentShader = shader.fragmentShader.replace(
       'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
       `
@@ -230,12 +246,11 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
       float rimBand = smoothstep( uRimThreshold, uRimThreshold + 0.30, pow( rimNdotV, uRimPower ) );
       vec3 rimLight = uRimColor * rimBand * uRimStrength * (0.65 + 0.65 * smoothness);
 
-      // Dezenter stilisierter Glanzreflex auf glatteren Flächen (Eisen, Leder, polierter Stein)
-      vec3 pseudoLightDir = normalize( vec3( 0.48, 0.76, 0.44 ) );
+      vec3 pseudoLightDir = normalize( vec3( 0.54, 0.68, 0.42 ) );
       vec3 halfDir = normalize( pseudoLightDir + rimViewDir );
       float specDot = clamp( dot( rimNormal, halfDir ), 0.0001, 1.0 );
       float specBand = smoothstep( 0.86, 0.94, pow( specDot, mix( 6.0, 28.0, smoothness ) ) );
-      vec3 specHighlight = vec3( 1.0, 0.96, 0.86 ) * specBand * smoothness * 0.24;
+      vec3 specHighlight = vec3( 1.0, 0.95, 0.82 ) * specBand * smoothness * 0.24;
 
       vec3 outgoingLight = max(
         reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance + rimLight + specHighlight,
@@ -248,9 +263,6 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
   return mat;
 }
 
-/**
- * Erzeugt ein feines dunkles Cel-Shading-Outline-Material (Inverted Hull).
- */
 export function createOutlineMaterial(color: THREE.ColorRepresentation = 0x1e1922): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color,
@@ -259,121 +271,133 @@ export function createOutlineMaterial(color: THREE.ColorRepresentation = 0x1e192
 }
 
 /**
- * Konfiguriert den WebGLRenderer für gestochen scharfes Anime-Rendering.
+ * Konfiguriert den WebGLRenderer für hohe Laptop-FPS + scharfes Hardware-MSAA:
+ * - Kein schwerer Multi-Pass EffectComposer/Bloom -> direktes MSAA-Rendering!
+ * - PixelRatio standardmäßig begrenzt auf <= 1.25 (Medium), umschaltbar via Low/Medium/High.
  */
-export function createConfiguredRenderer(canvas: HTMLCanvasElement, width: number, height: number): THREE.WebGLRenderer {
+export function createConfiguredRenderer(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  quality: GraphicsQuality = 'medium'
+): THREE.WebGLRenderer {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const maxPR = quality === 'low' ? 1.0 : quality === 'high' ? 1.5 : 1.25;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
   renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   return renderer;
 }
 
-/**
- * Erzeugt EffectComposer mit sehr dezentem UnrealBloomPass
- * (nur für echte Lichtquellen wie Laternen, Quest-Diamant & Trefferfunken).
- */
-export function createPostProcessing(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
-  camera: THREE.PerspectiveCamera,
-  width: number,
-  height: number
-): { composer: EffectComposer; bloomPass: UnrealBloomPass } {
-  const composer = new EffectComposer(renderer);
-  composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  composer.setSize(width, height);
-
-  const renderPass = new RenderPass(scene, camera);
-  composer.addPass(renderPass);
-
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(width, height),
-    0.30, // dezente, elegante Stärke
-    0.40, // weicher Radius
-    1.12  // HDR-Threshold -> nur echte Lichtquellen glühen, Anime-Gesichter & Kleidung bleiben gestochen scharf
-  );
-  composer.addPass(bloomPass);
-
-  const outputPass = new OutputPass();
-  composer.addPass(outputPass);
-
-  return { composer, bloomPass };
+export function getQualityMaxPixelRatio(quality: GraphicsQuality): number {
+  if (quality === 'low') return 1.0;
+  if (quality === 'high') return 1.5;
+  return 1.25;
 }
 
-/**
- * Aktualisiert Renderer, Composer und Kamera sauber bei window.resize.
- */
-export function handleViewportResize(
+export function applyGraphicsQualityPreset(
   renderer: THREE.WebGLRenderer,
-  composer: EffectComposer,
-  bloomPass: UnrealBloomPass,
   camera: THREE.PerspectiveCamera,
+  skyRig: SkyAndLightingRig,
   width: number,
-  height: number
+  height: number,
+  quality: GraphicsQuality
 ): void {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
-  const pr = Math.min(window.devicePixelRatio, 2);
+  const maxPR = getQualityMaxPixelRatio(quality);
 
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
+  renderer.setSize(safeW, safeH, false);
+
+  // Sichtweite & Tiefennebel je Preset
+  camera.far = quality === 'low' ? 260 : quality === 'high' ? 480 : 370;
   camera.aspect = safeW / safeH;
   camera.updateProjectionMatrix();
 
+  skyRig.fog.density = quality === 'low' ? 0.0033 : quality === 'high' ? 0.0018 : 0.0023;
+
+  // ShadowMap-Auflösung (1024 für Low/Medium, 2048 für High) + Shadow-Radius
+  const targetShadowSize = quality === 'high' ? 2048 : 1024;
+  const shadowSpan = quality === 'low' ? 54 : quality === 'high' ? 88 : 68;
+  const sun = skyRig.sunLight;
+  if (sun.shadow.mapSize.width !== targetShadowSize) {
+    sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
+  sun.shadow.camera.left = -shadowSpan;
+  sun.shadow.camera.right = shadowSpan;
+  sun.shadow.camera.top = shadowSpan;
+  sun.shadow.camera.bottom = -shadowSpan;
+  sun.shadow.camera.updateProjectionMatrix();
+}
+
+export function handleViewportResize(
+  renderer: THREE.WebGLRenderer,
+  camera: THREE.PerspectiveCamera,
+  width: number,
+  height: number,
+  quality: GraphicsQuality
+): void {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const pr = Math.min(window.devicePixelRatio || 1, getQualityMaxPixelRatio(quality));
+  camera.aspect = safeW / safeH;
+  camera.updateProjectionMatrix();
   renderer.setPixelRatio(pr);
   renderer.setSize(safeW, safeH, false);
-
-  composer.setPixelRatio(pr);
-  composer.setSize(safeW, safeH);
-  bloomPass.setSize(safeW, safeH);
 }
 
 /**
- * Richtet warmes goldenes Sonnenlicht, kühle bläuliche Schatten (HemisphereLight),
- * dezenten Tiefennebel und einen weichen Himmel mit hoch liegenden Wolken ein.
+ * Warmes goldenes Nachmittagslicht, kühle bläuliche Schatten (HemisphereLight),
+ * dezenter Tiefennebel und weiter Himmel mit sanften Wolken.
  */
 export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
-  scene.fog = new THREE.FogExp2(0xc7dff2, 0.0025);
+  const fog = new THREE.FogExp2(0xd6e3ee, 0.0023);
+  scene.fog = fog;
 
-  const sunDirection = new THREE.Vector3(58, 76, 36);
-  const sunLight = new THREE.DirectionalLight(0xfff0cf, 2.35);
+  // Warmes goldenes Nachmittags-Sonnenlicht (tiefere schräge Strahlen für dramatische Kathedralen-Schatten!)
+  const sunDirection = new THREE.Vector3(72, 68, 48);
+  const sunLight = new THREE.DirectionalLight(0xffe6ba, 2.42);
   sunLight.position.copy(sunDirection);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 2048;
-  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.mapSize.width = 1024;
+  sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 230;
-  sunLight.shadow.camera.left = -65;
-  sunLight.shadow.camera.right = 65;
-  sunLight.shadow.camera.top = 65;
-  sunLight.shadow.camera.bottom = -65;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.camera.far = 260;
+  sunLight.shadow.camera.left = -68;
+  sunLight.shadow.camera.right = 68;
+  sunLight.shadow.camera.top = 68;
+  sunLight.shadow.camera.bottom = -68;
+  sunLight.shadow.bias = -0.00045;
+  sunLight.shadow.normalBias = 0.03;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Kühles Himmelslicht oben, warmer Wald-/Wiesen-Bounce unten
-  const hemiLight = new THREE.HemisphereLight(0xb8dfff, 0x4f6b49, 0.96);
-  hemiLight.position.set(0, 120, 0);
+  // Kühler blauer Himmels-Fill oben, warmer Gold-/Wiesen-Bounce unten
+  const hemiLight = new THREE.HemisphereLight(0xbcdbff, 0x5c6d4e, 0.98);
+  hemiLight.position.set(0, 140, 0);
   scene.add(hemiLight);
 
   const skyUniforms = {
-    uTopColor: { value: new THREE.Color(0x1b5ec2) },
-    uMidColor: { value: new THREE.Color(0x5fa9ec) },
-    uHorizonColor: { value: new THREE.Color(0xeef5fc) },
-    uSunColor: { value: new THREE.Color(0xfff0c8) },
+    uTopColor: { value: new THREE.Color(0x1b52b4) },
+    uMidColor: { value: new THREE.Color(0x5b9fe4) },
+    uHorizonColor: { value: new THREE.Color(0xf7e7cc) },
+    uSunColor: { value: new THREE.Color(0xffdfa0) },
     uSunDir: { value: sunDirection.clone().normalize() },
     uTime: { value: 0 },
   };
 
-  const skyGeo = new THREE.SphereGeometry(340, 44, 30);
+  const skyGeo = new THREE.SphereGeometry(420, 36, 24);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -415,7 +439,7 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       float fbm(vec2 p) {
         float value = 0.0;
         float amp = 0.52;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
           value += amp * noise(p);
           p = p * 2.05 + vec2(13.7, 7.3);
           amp *= 0.5;
@@ -427,31 +451,27 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
         vec3 dir = normalize(vWorldDir + vec3(0.0, 0.0, 1e-5));
         float h = clamp(dir.y, 0.0, 1.0);
 
-        vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.34, h));
-        sky = mix(sky, uTopColor, smoothstep(0.28, 0.88, h));
+        vec3 sky = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.32, h));
+        sky = mix(sky, uTopColor, smoothstep(0.26, 0.88, h));
 
         float sunDot = clamp(dot(dir, normalize(uSunDir)), 0.0001, 1.0);
-        sky += uSunColor * pow(sunDot, 10.0) * 0.24;
-        sky += vec3(1.0, 0.97, 0.86) * smoothstep(0.996, 0.9994, sunDot) * 0.88;
+        sky += uSunColor * pow(sunDot, 8.0) * 0.30;
+        sky += vec3(1.0, 0.96, 0.84) * smoothstep(0.995, 0.9993, sunDot) * 0.92;
 
-        // Hohe, sanfte Anime-Wolken
         if (dir.y > 0.14) {
-          vec2 cloudUV = dir.xz / (dir.y + 0.34) * 1.42;
-          cloudUV += vec2(uTime * 0.007, uTime * 0.0025);
-
+          vec2 cloudUV = dir.xz / (dir.y + 0.34) * 1.38;
+          cloudUV += vec2(uTime * 0.006, uTime * 0.002);
           float n1 = fbm(cloudUV);
-          float n2 = fbm(cloudUV * 2.15 - vec2(uTime * 0.0035, 0.0));
-          float cloudShape = n1 * 0.7 + n2 * 0.3;
-
-          float cloudMask = smoothstep(0.56, 0.76, cloudShape);
+          float n2 = fbm(cloudUV * 2.1 - vec2(uTime * 0.003, 0.0));
+          float cloudShape = n1 * 0.72 + n2 * 0.28;
+          float cloudMask = smoothstep(0.55, 0.75, cloudShape);
           float heightFade = smoothstep(0.14, 0.34, dir.y) * (1.0 - smoothstep(0.76, 0.98, dir.y) * 0.32);
-          float alpha = cloudMask * heightFade * 0.76;
+          float alpha = cloudMask * heightFade * 0.78;
 
-          vec3 cloudBright = vec3(1.0, 0.99, 0.97);
-          vec3 cloudShadow = vec3(0.74, 0.84, 0.95);
-          float cloudLit = smoothstep(0.56, 0.80, n1 + sunDot * 0.16);
+          vec3 cloudBright = vec3(1.0, 0.97, 0.90);
+          vec3 cloudShadow = vec3(0.74, 0.81, 0.92);
+          float cloudLit = smoothstep(0.54, 0.78, n1 + sunDot * 0.18);
           vec3 cloudCol = mix(cloudShadow, cloudBright, cloudLit);
-
           sky = mix(sky, cloudCol, alpha);
         }
 
@@ -469,10 +489,142 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
     sunLight,
     hemiLight,
     skyMesh,
+    fog,
     updateSky: (time: number) => {
       skyUniforms.uTime.value = time;
     },
   };
+}
+
+/**
+ * Animiertes, leichtgewichtiges Wasser-Material für den konzentrischen Stadtkanal
+ * mit sanften Wellen, goldenem Sonnen-Glitzern und hellem Ufer-Schaumrand.
+ */
+export function createCanalWaterMaterial(
+  innerRadius: number,
+  outerRadius: number
+): { material: THREE.ShaderMaterial; timeUniform: { value: number } } {
+  const timeUniform = { value: 0 };
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: timeUniform,
+      uInnerR: { value: innerRadius },
+      uOuterR: { value: outerRadius },
+      uDeepColor: { value: new THREE.Color(0x1f648e) },
+      uShallowColor: { value: new THREE.Color(0x3ba6c9) },
+      uSunColor: { value: new THREE.Color(0xffe7b3) },
+    },
+    transparent: true,
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      varying float vWave;
+      void main() {
+        vec3 pos = position;
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        float w = sin(wp.x * 0.35 + uTime * 1.9) * cos(wp.z * 0.32 - uTime * 1.5) * 0.08
+                + sin((wp.x + wp.z) * 0.22 + uTime * 2.4) * 0.04;
+        pos.y += w;
+        vWave = w;
+        vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uInnerR;
+      uniform float uOuterR;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uSunColor;
+      varying vec3 vWorldPos;
+      varying float vWave;
+      void main() {
+        float r = length(vWorldPos.xz);
+        float edgeInner = 1.0 - smoothstep(uInnerR, uInnerR + 2.4, r);
+        float edgeOuter = smoothstep(uOuterR - 2.4, uOuterR, r);
+        float shore = clamp(edgeInner + edgeOuter, 0.0, 1.0);
+
+        float ripple1 = sin(vWorldPos.x * 0.9 + uTime * 2.2) * cos(vWorldPos.z * 0.85 - uTime * 1.8);
+        float ripple2 = sin((vWorldPos.x - vWorldPos.z) * 1.4 - uTime * 2.9);
+        float glint = smoothstep(0.66, 0.95, ripple1 * 0.55 + ripple2 * 0.45 + vWave * 2.5);
+
+        vec3 col = mix(uDeepColor, uShallowColor, shore * 0.65 + clamp(vWave * 3.0 + 0.35, 0.0, 0.45));
+        col += uSunColor * glint * 0.46;
+
+        // Zarter animierter Ufer-Schaumrand entlang der Kaimauern
+        float foamLine = smoothstep(0.45, 0.88, shore + sin(r * 2.8 - uTime * 2.4) * 0.12);
+        col = mix(col, vec3(0.92, 0.97, 1.0), foamLine * 0.48);
+
+        gl_FragColor = vec4(col, 0.90);
+      }
+    `,
+  });
+  return { material, timeUniform };
+}
+
+/**
+ * Leuchtende gotische Buntglas-Rosette (512x512) für die zentrale Kathedrale!
+ */
+export function createRoseWindowTexture(): THREE.CanvasTexture {
+  const s = 512;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  const cx = s / 2;
+  const cy = s / 2;
+
+  ctx.fillStyle = '#1b1724';
+  ctx.fillRect(0, 0, s, s);
+
+  const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 236);
+  grad.addColorStop(0, '#fff7cf');
+  grad.addColorStop(0.24, '#f5b83d');
+  grad.addColorStop(0.55, '#c9384a');
+  grad.addColorStop(0.82, '#2d5fb8');
+  grad.addColorStop(1, '#1b1724');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 238, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 12 gotische Maßwerk-Blütenblätter
+  const petals = 12;
+  for (let i = 0; i < petals; i++) {
+    const ang = (i / petals) * Math.PI * 2;
+    const x1 = cx + Math.cos(ang) * 162;
+    const y1 = cy + Math.sin(ang) * 162;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 224, 122, 0.85)' : 'rgba(116, 198, 255, 0.78)';
+    ctx.beginPath();
+    ctx.arc(x1, y1, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1f1a24';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(ang) * 234, cy + Math.sin(ang) * 234);
+    ctx.stroke();
+  }
+
+  for (const r of [64, 128, 206, 234]) {
+    ctx.strokeStyle = r === 234 ? '#d9b153' : '#1f1a24';
+    ctx.lineWidth = r === 234 ? 14 : 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#fff5cc';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 // ---------------------------------------------------------------------------
