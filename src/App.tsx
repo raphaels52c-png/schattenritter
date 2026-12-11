@@ -34,15 +34,18 @@ const INITIAL_HUD: HUDState = {
   quest: {
     stepId: 'ch1_talk_aldric',
     chapter: 1,
-    chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+    chapterTitle: 'Kapitel 1 · Aufbruch nach Sonnenfeste',
     title: 'Ruf der Abenteurer-Gilde',
-    objective: 'Sprich mit Gildenführer Aldric [F] vor dem Dorfbrunnen.',
-    hint: 'Direkt vor dir am Kathedralenplatz (goldener Diamant)',
+    objective: 'Reise zur Hauptstadt und sprich mit Gildenführer Aldric [F] am Großen Marktplatz.',
+    hint: 'Folge der Landstraße nach Norden oder nutze den blauen Wegschrein [T] zur Schnellreise!',
     current: 0,
     target: 1,
     chapters: [],
   },
   questLogOpen: false,
+  fastTravelOpen: false,
+  fastTravelPoints: [],
+  currentRegion: 'Dorf Aschenbach',
   upgrades: {
     smithForgedBlade: false,
     guildShadowBlessing: false,
@@ -56,9 +59,10 @@ const INITIAL_HUD: HUDState = {
   enemyMarkers: [],
   isPointerLocked: false,
   modelSource: 'loading',
-  modelName: 'Lädt Ritter-Knappen...',
+  modelName: 'Lädt Schattenritter...',
   graphicsQuality: 'medium',
   fps: 60,
+  drawCalls: 0,
   defeatedCount: 0,
   toastMessage: null,
 };
@@ -118,6 +122,8 @@ export const App: React.FC = () => {
         onDialogueAction={() => engineRef.current?.handleDialogueAction()}
         onCloseDialogue={() => engineRef.current?.closeDialogue()}
         onToggleQuestLog={(open) => engineRef.current?.toggleQuestLog(open)}
+        onToggleFastTravel={(open) => engineRef.current?.toggleFastTravel(open)}
+        onFastTravelTo={(id) => engineRef.current?.fastTravelTo(id)}
         onSetGraphicsQuality={(quality) => engineRef.current?.setGraphicsQuality(quality)}
         onResumePlay={() => engineRef.current?.requestPointerLock()}
         onUploadModel={(file) => {

@@ -763,8 +763,8 @@ export class CombatAndVFXSystem {
 
       const playerInZone =
         enemy.zone === 'citadel'
-          ? Math.hypot(playerPos.x - this.citadelCenter.x, playerPos.z - this.citadelCenter.z) < 42 && playerPos.y > 14.5
-          : playerPos.z > 224;
+          ? Math.hypot(playerPos.x - this.citadelCenter.x, playerPos.z - this.citadelCenter.z) < 42 && playerPos.y > 16.5
+          : playerPos.z > 400 && playerPos.z < 545;
       const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : 16.0;
       const leashRadius = enemy.isBoss ? 34.0 : 30.0;
       const attackRange = enemy.isBoss ? 3.2 : 2.45;
@@ -981,7 +981,7 @@ export class CombatAndVFXSystem {
       let nextX = enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt;
       let nextZ = enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt;
 
-      // Zonen-spezifische Grenzen (Späher südlich des äußeren Südtors, Boss & Ritter im Inneren Königlichen Burghof!)
+      // Zonen-spezifische Grenzen (Späher vor dem äußeren Südtor, Boss & Ritter auf dem Königlichen Palast-Vorplatz!)
       if (enemy.zone === 'citadel') {
         const dxC = nextX - this.citadelCenter.x;
         const dzC = nextZ - this.citadelCenter.z;
@@ -990,11 +990,11 @@ export class CombatAndVFXSystem {
           nextX = this.citadelCenter.x + (dxC / rC) * this.bossArenaRadius;
           nextZ = this.citadelCenter.z + (dzC / rC) * this.bossArenaRadius;
         }
-        nextX = THREE.MathUtils.clamp(nextX, -24.5, 24.5);
-        nextZ = THREE.MathUtils.clamp(nextZ, 3.5, 40.5);
+        nextX = THREE.MathUtils.clamp(nextX, -28.0, 28.0);
+        nextZ = THREE.MathUtils.clamp(nextZ, 49.0, 71.5);
       } else {
         nextX = THREE.MathUtils.clamp(nextX, -185, 185);
-        nextZ = THREE.MathUtils.clamp(nextZ, 229.0, 325.0);
+        nextZ = THREE.MathUtils.clamp(nextZ, 406.0, 515.0);
       }
 
       const resolved = this.resolveCircleColliders(nextX, enemy.position.y, nextZ, 0.55, colliders);
@@ -1011,12 +1011,12 @@ export class CombatAndVFXSystem {
       }
 
       // Sichtbarkeits- & Schatten-Culling für stabile Laptop-FPS, dabei JEDE Frame flüssige VRM-Animation für sichtbare Gegner!
-      const visRadius = enemy.isBoss ? Math.max(maxVisDist, 115) : maxVisDist;
+      const visRadius = enemy.isBoss ? Math.max(maxVisDist, 125) : maxVisDist;
       const isVisible = distToPlayer < visRadius;
       enemy.group.visible = isVisible;
 
       if (isVisible && enemy.vrmRig) {
-        enemy.vrmRig.setShadowCasting(distToPlayer < 28);
+        enemy.vrmRig.setShadowCasting(this.graphicsQuality !== 'low' && distToPlayer < 26);
         enemy.animAccum = 0;
         enemy.vrmRig.animator.update({
           dt: worldDt,

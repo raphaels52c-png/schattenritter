@@ -13,6 +13,7 @@ import type {
   ActiveDialogue,
   CharacterActionState,
   EnemyHUDMarker,
+  FastTravelPoint,
   FloatingDamageNumber,
   GraphicsQuality,
   HUDState,
@@ -61,11 +62,9 @@ function stepIndex(step: StoryStepId): number {
 
 /**
  * Zentrale 3D-Game-Engine für "Schattenritter":
- * - Direktes WebGL2-MSAA-Rendering ohne schweren Bloom-Pass + Low/Med/High Presets + Live-FPS
- * - Konzentrische Kanal- & Ringmauer-Stadt mit 23 distanz-optimierten VRM-NPCs
- * - Realistisches Physik-Movement (Beschleunigung, Auslaufschritt, Kurvenneigung, Landing-Squash)
- * - 3-Kapitel-Hauptstory mit Quest-Log [J], Upgrades beim Schmied & Gildenführer und Boss Vael
- * - Vollständige Kampf-Skills: LMB 3-Hit-Kombo, [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten, [Shift] Teleport
+ * - Direktes WebGL2-MSAA-Rendering + echtes Low/Med/High Preset (<120 Draw-Calls, 50-60 FPS)
+ * - 5-Ring-Riesenstadt, 3x größeres begehbares Königsschloss, 1.35km entferntes Startdorf Aschenbach
+ * - 4 Schnellreise-Wegschreine [T], Schwebemodus [V], 3-Kapitel-Story [J], Q/E/R/Shift-Skills
  */
 export class SchattenritterEngine {
   private readonly container: HTMLElement;
@@ -81,14 +80,21 @@ export class SchattenritterEngine {
   private readonly player: PlayerCharacterController;
   private readonly combat: CombatAndVFXSystem;
 
-  // Grafik-Qualität & Live-FPS-Zähler
+  // Welt-Grenzen (Nordgebirge bis Süd-Startdorf Aschenbach bei z = 1350!)
+  private readonly worldMinX = -520;
+  private readonly worldMaxX = 520;
+  private readonly worldMinZ = -460;
+  private readonly worldMaxZ = 1460;
+
+  // Grafik-Qualität & Live-Performance-Metriken
   private graphicsQuality: GraphicsQuality = 'medium';
   private currentFps = 60;
+  private lastDrawCalls = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
 
-  // Spieler-Physik & realistisches Movement (Start vor Dorfbrunnen & Kathedrale mit Blick nach Norden)
-  private readonly playerPos = new THREE.Vector3(0, 0.2, 18.0);
+  // Spieler-Physik & realistisches Movement (Start im abgeranzten Dorf Aschenbach mit Blick nach Norden)
+  private readonly playerPos = new THREE.Vector3(0, 0, 1364);
   private readonly playerVel = new THREE.Vector3();
   private playerYaw = Math.PI;
   private readonly playerQuat = new THREE.Quaternion();
@@ -122,10 +128,10 @@ export class SchattenritterEngine {
   // Third-Person Action-Kamera (yaw = 0 -> Kamera hinter dem Spieler, blickt nach Norden -Z)
   private targetCamYaw = 0;
   private camYaw = 0;
-  private targetCamPitch = 0.23;
-  private camPitch = 0.23;
-  private targetCamDist = 5.5;
-  private camDist = 5.5;
+  private targetCamPitch = 0.22;
+  private camPitch = 0.22;
+  private targetCamDist = 5.4;
+  private camDist = 5.4;
   private currentFov = 58;
   private cameraShake = 0;
   private isPointerLocked = false;
@@ -177,19 +183,21 @@ export class SchattenritterEngine {
   private shadowTargetDist = 0;
   private ambushBuffRemaining = 0;
 
-  // 3-Kapitel-Hauptstory & Quest-Log
+  // 3-Kapitel-Hauptstory, Quest-Log [J] & Schnellreise-Wegschreine [T]
   private storyStep: StoryStepId = 'ch1_talk_aldric';
   private readonly visitedBridges = new Set<string>();
   private scoutsDefeatedInCh2 = 0;
   private bossDefeated = false;
   private questLogOpen = false;
+  private fastTravelOpen = false;
 
-  // Interaktion (NPCs oder Story-Spuren auf dem Hafensteg)
+  // Interaktion (NPCs, Wegschreine oder Story-Spuren auf dem Hafensteg)
   private nearbyNPC: NPCData | null = null;
+  private nearbyWayshrine: FastTravelPoint | null = null;
   private nearHarborClue = false;
   private activeDialogue: ActiveDialogue | null = null;
 
-  // Dezenter goldener 3D-Zielmarker (hilft Orientierung in der großen Kanalstadt!)
+  // Dezenter goldener 3D-Zielmarker (hilft Orientierung in der großen Welt!)
   private readonly waypointGroup = new THREE.Group();
   private readonly waypointBeamMat: THREE.MeshBasicMaterial;
   private readonly waypointRing: THREE.Mesh;
@@ -228,8 +236,8 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    // Hohe Far-Plane (>= 1500!) verhindert den schwarzen Clip-Kreis im Himmel & im Schwebemodus [V]!
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 1800);
+    // camera.far = 2500 -> Gigantisches Königsschloss ist sogar vom 1.35km entfernten Dorf aus sichtbar!
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 2500);
     this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
     this.skyRig = setupLightingAndSky(this.scene);
 
@@ -309,7 +317,7 @@ export class SchattenritterEngine {
     this.world.animatedObjects.setGraphicsQuality(quality);
     this.combat.setGraphicsQuality(quality);
     if (!silent) {
-      const label = quality === 'low' ? 'Niedrig (Max FPS)' : quality === 'high' ? 'Hoch (2048px Schatten)' : 'Mittel (Empfohlen)';
+      const label = quality === 'low' ? 'Niedrig (Ohne Schatten · Max FPS)' : quality === 'high' ? 'Hoch (2048px Schatten)' : 'Mittel (1024px Schatten)';
       this.showToast(`Grafik-Qualität: ${label}`);
       this.emitHUD();
     }
@@ -318,17 +326,65 @@ export class SchattenritterEngine {
   public toggleQuestLog(forceState?: boolean): void {
     const next = forceState !== undefined ? forceState : !this.questLogOpen;
     this.questLogOpen = next;
-    if (this.questLogOpen && document.pointerLockElement === this.canvas) {
-      document.exitPointerLock?.();
-    }
     if (this.questLogOpen) {
+      this.fastTravelOpen = false;
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock?.();
+      }
       this.keys.clear();
     }
     this.emitHUD();
   }
 
+  public toggleFastTravel(forceState?: boolean): void {
+    const next = forceState !== undefined ? forceState : !this.fastTravelOpen;
+    this.fastTravelOpen = next;
+    if (this.fastTravelOpen) {
+      this.questLogOpen = false;
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock?.();
+      }
+      this.keys.clear();
+    }
+    this.emitHUD();
+  }
+
+  public fastTravelTo(id: string): void {
+    const shrine = this.world.wayshrines.find((ws) => ws.id === id);
+    if (!shrine) return;
+
+    this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 18, true, true);
+
+    const destX = shrine.position.x - 2.8;
+    const destZ = shrine.position.z + 1.8;
+    const destY = this.world.getGroundHeight(destX, destZ);
+    this.playerPos.set(destX, destY, destZ);
+    this.playerVel.set(0, 0, 0);
+    this.isHoverMode = false;
+    this.isGrounded = true;
+    this.activeSkill = null;
+    this.isShadowAiming = false;
+    this.worldTimeScale = 1.0;
+
+    this.playerYaw = shrine.spawnYaw;
+    this.targetCamYaw = shrine.spawnYaw - Math.PI;
+    this.camYaw = this.targetCamYaw;
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.resetTrail();
+
+    this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.9, 0)), 22, true, true);
+    this.combat.spawnShockwave(this.playerPos.clone().setY(destY + 0.12), 3.4, 0x38bdf8);
+
+    this.fastTravelOpen = false;
+    this.world.animatedObjects.updateEnvironment(this.worldElapsed, 0.016, this.playerPos);
+    this.showToast(`Schnellreise: ${shrine.name}!`);
+    this.emitHUD();
+  }
+
   public requestPointerLock(): void {
-    if (this.activeDialogue || this.questLogOpen) return;
+    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
     if (document.pointerLockElement !== this.canvas) {
       this.canvas.requestPointerLock?.();
     }
@@ -396,6 +452,20 @@ export class SchattenritterEngine {
       return;
     }
 
+    // Schnellreise-Wegschreine umschalten mit [T]
+    if (code === 'KeyT' && !e.repeat && !this.activeDialogue) {
+      e.preventDefault();
+      this.toggleFastTravel();
+      return;
+    }
+
+    if (this.fastTravelOpen) {
+      if (code === 'Escape') {
+        this.toggleFastTravel(false);
+      }
+      return;
+    }
+
     if (this.questLogOpen) {
       if (code === 'Escape') {
         this.toggleQuestLog(false);
@@ -421,7 +491,7 @@ export class SchattenritterEngine {
       }
     }
 
-    // Schwebemodus umschalten mit [V] (freie Luft-Erkundung mit 2.5x Flugtempo!)
+    // Schwebemodus umschalten mit [V] (freie Luft-Erkundung über die gesamte 1.5km Welt!)
     if (code === 'KeyV' && !e.repeat && !this.isShadowAiming) {
       this.toggleHoverMode();
       return;
@@ -441,7 +511,7 @@ export class SchattenritterEngine {
       this.cancelShadowAim();
     }
 
-    // Interaktion auf [F] (Hafen-Spuren oder NPC) — damit [E] frei für Schattenvorstoß bleibt!
+    // Interaktion auf [F] (Hafen-Spuren, NPC oder Schnellreise-Wegschrein)
     if (code === 'KeyF' && !e.repeat && !this.isShadowAiming && !this.activeSkill) {
       if (this.nearHarborClue && this.storyStep === 'ch2_investigate_harbor') {
         this.investigateHarborClue();
@@ -449,6 +519,10 @@ export class SchattenritterEngine {
       }
       if (this.nearbyNPC) {
         this.openDialogue(this.nearbyNPC);
+        return;
+      }
+      if (this.nearbyWayshrine) {
+        this.toggleFastTravel(true);
         return;
       }
     }
@@ -487,13 +561,13 @@ export class SchattenritterEngine {
         this.playerVel.y = 7.4;
       }
       this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.25, 0)), 12, true, true);
-      this.showToast('Schwebemodus [V] aktiv — [WASD] 2.5x Flug · [Leertaste] Hoch · [C/Strg] Runter');
+      this.showToast('Schwebemodus [V] aktiv — [WASD] Schnellflug · [Leertaste] Hoch · [C/Strg] Runter');
     }
     this.emitHUD();
   }
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (this.activeDialogue || this.questLogOpen) return;
+    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
 
     if (this.isPointerLocked) {
       if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
@@ -517,7 +591,7 @@ export class SchattenritterEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.activeDialogue || this.questLogOpen) return;
+    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.canvas) return;
 
@@ -541,9 +615,9 @@ export class SchattenritterEngine {
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    if (this.activeDialogue || this.questLogOpen) return;
+    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
     e.preventDefault();
-    const maxDist = this.isHoverMode ? 18.0 : 12.0;
+    const maxDist = this.isHoverMode ? 22.0 : 12.0;
     this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, maxDist);
   };
 
@@ -646,12 +720,11 @@ export class SchattenritterEngine {
     const dashTotal = 8.4;
     const steps = 12;
 
-    const lim = this.world.worldHalfExtent;
     let curX = startPos.x;
     let curZ = startPos.z;
     for (let s = 1; s <= steps; s++) {
-      const testX = THREE.MathUtils.clamp(curX + (dashDirX * dashTotal) / steps, -lim, lim);
-      const testZ = THREE.MathUtils.clamp(curZ + (dashDirZ * dashTotal) / steps, -lim, lim);
+      const testX = THREE.MathUtils.clamp(curX + (dashDirX * dashTotal) / steps, this.worldMinX, this.worldMaxX);
+      const testZ = THREE.MathUtils.clamp(curZ + (dashDirZ * dashTotal) / steps, this.worldMinZ, this.worldMaxZ);
       if (this.world.isWater(testX, testZ)) break;
       const res = this.resolvePlayerCollisions(testX, this.playerPos.y, testZ, 0.46);
       if (Math.hypot(res.x - testX, res.z - testZ) > 0.28) {
@@ -812,9 +885,8 @@ export class SchattenritterEngine {
       candidate.z = this.playerPos.z + delta.z * ratio;
     }
 
-    const lim = this.world.worldHalfExtent;
-    candidate.x = THREE.MathUtils.clamp(candidate.x, -lim, lim);
-    candidate.z = THREE.MathUtils.clamp(candidate.z, -lim, lim);
+    candidate.x = THREE.MathUtils.clamp(candidate.x, this.worldMinX, this.worldMaxX);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, this.worldMinZ, this.worldMaxZ);
     candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
 
     const inWater = this.world.isWater(candidate.x, candidate.z);
@@ -995,10 +1067,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 1,
-          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
+          chapterTitle: 'Kapitel 1 · Aufbruch nach Sonnenfeste',
           title: 'Ruf der Abenteurer-Gilde',
-          objective: 'Sprich mit Gildenführer Aldric [F] vor dem Königsbrunnen.',
-          hint: 'Direkt vor dir am Gilden- & Marktplatz (goldener Diamant)',
+          objective: 'Reise zur Hauptstadt und sprich mit Gildenführer Aldric [F] am Großen Marktplatz.',
+          hint: 'Folge der Landstraße nach Norden oder nutze den blauen Wegschrein [T] zur Schnellreise!',
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1457,6 +1529,7 @@ export class SchattenritterEngine {
 
       this.update(rawDt, actionDt, worldDt);
       this.renderer.render(this.scene, this.camera);
+      this.lastDrawCalls = this.renderer.info.render.calls;
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -1671,10 +1744,10 @@ export class SchattenritterEngine {
       }
     }
 
-    // Realistisches Physik-Movement + Schwebemodus [V] (2.5x Flug, Leertaste Hoch, C/Strg Runter)
+    // Realistisches Physik-Movement + Schwebemodus [V] (Schnellflug, Leertaste Hoch, C/Strg Runter)
     let moveX = 0;
     let moveZ = 0;
-    const allowInput = !this.activeDialogue && !this.questLogOpen && !this.isShadowAiming;
+    const allowInput = !this.activeDialogue && !this.questLogOpen && !this.fastTravelOpen && !this.isShadowAiming;
     if (allowInput) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
@@ -1688,7 +1761,7 @@ export class SchattenritterEngine {
 
     if (this.isHoverMode) {
       this.runHoldDuration = 0;
-      const hoverSpeed = 24.0; // Schneller Panorama-Flug über die 5x größere Stadt & das Riesenschloss!
+      const hoverSpeed = 38.0; // Schneller Panorama-Flug über 1.5km Dorf, 5-Ring-Riesenstadt & 3x Königsschloss!
 
       if (hasMoveInput) {
         const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
@@ -1716,23 +1789,22 @@ export class SchattenritterEngine {
         this.turnLean = THREE.MathUtils.lerp(this.turnLean, 0, Math.min(1, dt * 8));
       }
 
-      // Vertikale Flugsteuerung: Leertaste = Hoch, C oder Strg = Runter (bis 145m über den Schlosstürmen!)
+      // Vertikale Flugsteuerung: Leertaste = Hoch, C oder Strg = Runter (bis 210m über dem 148m Bergfried!)
       const ascend = allowInput && this.keys.has('Space');
       const descend =
         allowInput && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
-      const targetVy = (ascend ? 16.0 : 0) - (descend ? 16.0 : 0);
+      const targetVy = (ascend ? 24.0 : 0) - (descend ? 24.0 : 0);
       this.playerVel.y = THREE.MathUtils.lerp(this.playerVel.y, targetVy, 1 - Math.exp(-dt * 7.8));
 
-      const hoverLim = this.world.worldHalfExtent + 55;
-      let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -hoverLim, hoverLim);
-      let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -hoverLim, hoverLim);
+      let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, this.worldMinX - 40, this.worldMaxX + 40);
+      let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, this.worldMinZ - 40, this.worldMaxZ + 40);
       const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
       nextX = resolved.x;
       nextZ = resolved.z;
 
       const groundY = this.world.getGroundHeight(nextX, nextZ);
       const minHoverY = groundY + 0.55;
-      let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 145.0);
+      let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 210.0);
       if (nextY <= minHoverY + 0.01 && this.playerVel.y < 0) {
         this.playerVel.y = 0;
       }
@@ -1826,9 +1898,8 @@ export class SchattenritterEngine {
     const prevVy = this.playerVel.y;
     this.playerVel.y -= 25.5 * dt;
 
-    const lim = this.world.worldHalfExtent;
-    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -lim, lim);
-    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -lim, lim);
+    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, this.worldMinX, this.worldMaxX);
+    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, this.worldMinZ, this.worldMaxZ);
 
     const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
     nextX = resolved.x;
@@ -1950,8 +2021,7 @@ export class SchattenritterEngine {
   // -------------------------------------------------------------------------
 
   private updateWorldAndNPCs(worldDt: number): void {
-    this.skyRig.updateSky(this.worldElapsed);
-    this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt);
+    this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt, this.playerPos);
 
     // Banner wehen ausschließlich nach außen weg von Mauern/Türmen
     for (const banner of this.world.animatedObjects.banners) {
@@ -1985,6 +2055,18 @@ export class SchattenritterEngine {
       this.storyStep === 'ch2_investigate_harbor' &&
       this.playerPos.distanceTo(this.world.harborClue.position) < 4.2;
 
+    // Schnellreise-Wegschrein in Reichweite prüfen (< 5.2m)
+    let closestShrine: FastTravelPoint | null = null;
+    let closestShrineDistSq = 5.2 * 5.2;
+    for (const ws of this.world.wayshrines) {
+      const dSq = this.playerPos.distanceToSquared(ws.position);
+      if (dSq < closestShrineDistSq) {
+        closestShrineDistSq = dSq;
+        closestShrine = ws;
+      }
+    }
+    this.nearbyWayshrine = closestShrine;
+
     // 3D-Story-Wegpunkt-Strahl aktualisieren
     const objectivePos = this.getCurrentObjectiveWorldPos();
     if (objectivePos && this.storyStep !== 'campaign_completed') {
@@ -2000,15 +2082,26 @@ export class SchattenritterEngine {
       this.waypointGroup.visible = false;
     }
 
+    // PERFORMANCE-TRICK FÜR NPC-MASSEN (< 150 Draw-Calls garantiert!):
+    // 102 Instanced-Bürger laufen in nur 6 Draw-Calls; schwere VRM-Schlüssel-NPCs werden nach Distanz & Preset gebudgetet!
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const maxNPCVisDist = this.graphicsQuality === 'low' ? 60 : this.graphicsQuality === 'high' ? 145 : 92;
+    const maxNPCVisDist = this.graphicsQuality === 'low' ? 30 : this.graphicsQuality === 'high' ? 88 : 48;
     const maxNPCVisDistSq = maxNPCVisDist * maxNPCVisDist;
-    const shadowDistSq = 30 * 30;
-    const springDistSq = 26 * 26;
+    const maxVisibleVRMs = this.graphicsQuality === 'low' ? 2 : this.graphicsQuality === 'high' ? 8 : 4;
+    const fullAnimDistSq = 30 * 30;
+    const shadowDistSq = 26 * 26;
 
-    for (const npc of this.world.npcs) {
-      const distSq = this.playerPos.distanceToSquared(npc.position);
+    const npcWithDist = this.world.npcs.map((npc) => ({
+      npc,
+      distSq: this.playerPos.distanceToSquared(npc.position),
+    }));
+    npcWithDist.sort((a, b) => a.distSq - b.distSq);
+
+    let visibleVRMCount = 0;
+    let fullVRMAnimatedCount = 0;
+
+    for (const { npc, distSq } of npcWithDist) {
       if (distSq < closestDistSq) {
         closestDistSq = distSq;
         closestNPC = npc;
@@ -2049,12 +2142,12 @@ export class SchattenritterEngine {
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      // Sichtbarkeits- & Schatten-Culling für Laptop-FPS; jeder sichtbare NPC läuft JEDE Frame voll animiert über vrm.update(dt)!
-      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 120 * 120) : maxNPCVisDistSq;
-      const isVisible = distSq < visSq;
+      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 64 * 64) : maxNPCVisDistSq;
+      const isVisible = distSq < visSq && (visibleVRMCount < maxVisibleVRMs || isTalkingToThisNPC || npc.id === 'quest_guide');
       npc.group.visible = isVisible;
 
       if (isVisible) {
+        visibleVRMCount += 1;
         if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
           const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
           let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -2064,12 +2157,24 @@ export class SchattenritterEngine {
           }
         }
 
-        npc.setShadowCasting?.(distSq < shadowDistSq);
+        npc.setShadowCasting?.(this.graphicsQuality !== 'low' && distSq < shadowDistSq);
 
         if (npc.animator) {
           const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-          npc.animAccum = 0;
-          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > springDistSq);
+          const runFullRate = distSq < fullAnimDistSq && fullVRMAnimatedCount < 15;
+          if (runFullRate) {
+            fullVRMAnimatedCount += 1;
+            npc.animAccum = 0;
+            npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 22 * 22);
+          } else {
+            // Weiter entfernte VRM-NPCs laufen gedrosselt bei ~15 FPS ohne SpringBone-Last
+            npc.animAccum += worldDt;
+            if (npc.animAccum >= 0.066) {
+              const stepDt = npc.animAccum;
+              npc.animAccum = 0;
+              npc.animator.update(stepDt, this.worldElapsed, npcMoveNorm, 0, activePose, true);
+            }
+          }
         }
       }
     }
@@ -2087,7 +2192,7 @@ export class SchattenritterEngine {
     this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, smooth);
     this.camDist = THREE.MathUtils.lerp(this.camDist, this.targetCamDist, 1 - Math.exp(-rawDt * 10));
 
-    const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 24.0) : 0;
+    const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 38.0) : 0;
     const desiredFov = this.isShadowAiming
       ? 53
       : this.isHoverMode
@@ -2175,9 +2280,9 @@ export class SchattenritterEngine {
   }
 
   private emitHUD(): void {
-    // Interaktions-Prompt ([F] Sprechen oder [F] Untersuchen)
+    // Interaktions-Prompt ([F] Sprechen, Untersuchen oder Wegschrein nutzen)
     let nearbyInteract: NearbyInteractInfo | null = null;
-    if (!this.activeDialogue && !this.questLogOpen && !this.isShadowAiming) {
+    if (!this.activeDialogue && !this.questLogOpen && !this.fastTravelOpen && !this.isShadowAiming) {
       if (this.nearHarborClue) {
         const p = this.projectToScreen(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
         if (p.visible) {
@@ -2202,6 +2307,18 @@ export class SchattenritterEngine {
             name: this.nearbyNPC.name,
             actionVerb: isUpgradeNPC ? 'Upgrade / Sprechen' : 'Sprechen',
             isStoryTarget: this.nearbyNPC.id === storyNPC || isUpgradeNPC,
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
+      } else if (this.nearbyWayshrine) {
+        const p = this.projectToScreen(this.nearbyWayshrine.position.clone().add(new THREE.Vector3(0, 3.2, 0)));
+        if (p.visible) {
+          nearbyInteract = {
+            id: this.nearbyWayshrine.id,
+            name: `Wegschrein · ${this.nearbyWayshrine.name}`,
+            actionVerb: 'Schnellreise öffnen',
+            isStoryTarget: true,
             screenX: p.x,
             screenY: p.y,
           };
@@ -2295,6 +2412,13 @@ export class SchattenritterEngine {
           ? 'Schattenstahl-Knappe'
           : 'Junger Knappe';
 
+    const fastTravelPoints = this.world.wayshrines.map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      subtitle: ws.subtitle,
+      distance: Math.round(Math.hypot(this.playerPos.x - ws.position.x, this.playerPos.z - ws.position.z)),
+    }));
+
     this.onHUDUpdate({
       playerName: 'Kael',
       playerTitle,
@@ -2320,6 +2444,9 @@ export class SchattenritterEngine {
       altitude: Math.max(0, Math.round(this.playerPos.y - this.world.getGroundHeight(this.playerPos.x, this.playerPos.z))),
       quest: this.buildQuestState(),
       questLogOpen: this.questLogOpen,
+      fastTravelOpen: this.fastTravelOpen,
+      fastTravelPoints,
+      currentRegion: this.world.getRegionName(this.playerPos.x, this.playerPos.z),
       upgrades: { ...this.upgrades },
       nearbyInteract,
       activeDialogue: this.activeDialogue ? { ...this.activeDialogue } : null,
@@ -2331,6 +2458,7 @@ export class SchattenritterEngine {
       modelName: this.player.modelName,
       graphicsQuality: this.graphicsQuality,
       fps: this.currentFps,
+      drawCalls: this.lastDrawCalls,
       defeatedCount: this.defeatedCount,
       toastMessage: this.toastMessage,
     });

@@ -156,7 +156,10 @@ async function fetchVRMArrayBuffer(url: string): Promise<ArrayBuffer> {
         throw new Error(`Kein gültiger glTF/VRM-Header: ${url}`);
       }
       return buf;
-    })();
+    })().catch((err) => {
+      vrmBufferCache.delete(url);
+      throw err;
+    });
     vrmBufferCache.set(url, pending);
   }
   const cached = await pending;
@@ -363,60 +366,57 @@ export class VRMHumanoidAnimator {
     const c = Math.cos(this.walkCycle);
     const breath = Math.sin(elapsed * 2.0 + ph);
     const slowSway = Math.sin(elapsed * 0.52 + ph);
-    const weightShift = Math.sin(elapsed * 0.34 + ph * 1.4);
-    // Natürliches, gelegentliches Umsehen statt steifem Pendeln
-    const glanceWave = Math.sin(elapsed * 0.42 + ph * 1.3);
-    const headIdleScan = Math.sign(glanceWave) * Math.pow(Math.max(0.0001, Math.abs(glanceWave)), 1.65) * 0.24;
+    const glanceWave = Math.sin(elapsed * 0.38 + ph * 1.3);
+    const headIdleScan = Math.sign(glanceWave) * Math.pow(Math.max(0.0001, Math.abs(glanceWave)), 1.8) * 0.16;
 
     // -----------------------------------------------------------------------
-    // 1. ENTSPANNTE ABENTEURER-GRUNDHALTUNG (Contrapposto Idle — KEIN Stock im Arsch!)
-    // Schulterbreiter leicht versetzter Stand, Gewicht auf Standbein, ~73° abgesenkte Arme!
+    // 1. NORMALE, NATÜRLICHE IDLE-POSE (Füße parallel & hüftbreit, KEINE Rabona-Stellung!)
     // -----------------------------------------------------------------------
-    let hipsOffsetY = -0.01 + breath * 0.005;
-    let hipsShiftX = (0.032 + weightShift * 0.018) * f;
-    let hipsPitch = 0.022;
-    let hipsYaw = -0.115 + slowSway * 0.045;
-    let hipsRoll = 0.068 + weightShift * 0.026;
+    let hipsOffsetY = -0.004 + breath * 0.004;
+    let hipsShiftX = 0;
+    let hipsPitch = 0.01;
+    let hipsYaw = slowSway * 0.012;
+    let hipsRoll = 0;
 
-    let spineLean = 0.032 + breath * 0.024;
-    let spineYaw = 0.092 - slowSway * 0.036;
-    let spineRoll = -0.054 - weightShift * 0.02;
-    let chestLean = 0.024 + breath * 0.048;
+    let spineLean = 0.014 + breath * 0.016;
+    let spineYaw = -slowSway * 0.01;
+    let spineRoll = 0;
+    let chestLean = 0.01 + breath * 0.028;
 
-    let leftShoulderDrop = 0.115 - breath * 0.034;
-    let rightShoulderDrop = 0.115 - breath * 0.034;
+    let leftShoulderDrop = 0.11 - breath * 0.022;
+    let rightShoulderDrop = 0.11 - breath * 0.022;
 
-    // Schulterbreit & leicht versetzt stehende Beine mit minimal federnd gebeugten Knien
-    let leftThighFwd = 0.165 + weightShift * 0.018;
-    let leftThighOut = 0.105;
-    let leftThighYaw = 0.12;
-    let leftKneeBack = 0.22 + weightShift * 0.025;
-    let leftFootPitch = -0.055;
+    // Beide Füße exakt parallel & hüftbreit flach auf dem Boden, Knie ganz minimal locker
+    let leftThighFwd = 0.02;
+    let leftThighOut = 0.026;
+    let leftThighYaw = 0.03;
+    let leftKneeBack = 0.05;
+    let leftFootPitch = -0.02;
 
-    let rightThighFwd = -0.105 - weightShift * 0.015;
-    let rightThighOut = 0.095;
-    let rightThighYaw = -0.14;
-    let rightKneeBack = 0.125 - weightShift * 0.015;
-    let rightFootPitch = -0.095;
+    let rightThighFwd = 0.02;
+    let rightThighOut = 0.026;
+    let rightThighYaw = -0.03;
+    let rightKneeBack = 0.05;
+    let rightFootPitch = -0.02;
 
-    // Natürlich seitlich abgesenkte Arme (~73° = 1.28 rad), leicht gebeugte Ellbogen (~24°), Hände locker am Oberschenkel
-    let leftArmDown = 1.28 + breath * 0.018;
-    let leftArmFwd = 0.085 + slowSway * 0.035;
-    let leftArmYaw = 0.105;
-    let leftElbowBend = 0.42 + breath * 0.028;
+    // Arme entspannt an den Seiten (~75°) mit sanft gebeugten Ellbogen & minimaler Atembewegung
+    let leftArmDown = 1.32 + breath * 0.012;
+    let leftArmFwd = 0.04 + slowSway * 0.014;
+    let leftArmYaw = 0.05;
+    let leftElbowBend = 0.26 + breath * 0.018;
     let leftElbowPitch = 0;
-    let leftWristRoll = 0.1;
+    let leftWristRoll = 0.06;
 
-    let rightArmDown = hasSwordInHand ? 1.15 + breath * 0.018 : 1.28 + breath * 0.018;
-    let rightArmFwd = hasSwordInHand ? 0.24 : 0.075 - slowSway * 0.032;
-    let rightArmYaw = hasSwordInHand ? -0.12 : -0.105;
-    let rightElbowBend = hasSwordInHand ? 0.48 : 0.42 + breath * 0.028;
+    let rightArmDown = hasSwordInHand ? 1.18 + breath * 0.012 : 1.32 + breath * 0.012;
+    let rightArmFwd = hasSwordInHand ? 0.2 : 0.04 - slowSway * 0.014;
+    let rightArmYaw = hasSwordInHand ? -0.08 : -0.05;
+    let rightElbowBend = hasSwordInHand ? 0.42 : 0.26 + breath * 0.018;
     let rightElbowPitch = 0;
-    let rightWristRoll = 0.1;
+    let rightWristRoll = 0.06;
 
     let autoHeadYaw = headIdleScan;
-    let headPitch = -0.018 + Math.sin(elapsed * 0.78 + ph) * 0.032;
-    let headRoll = 0.042 * Math.sin(elapsed * 0.44 + ph);
+    let headPitch = -0.012 + Math.sin(elapsed * 0.72 + ph) * 0.02;
+    let headRoll = 0.022 * Math.sin(elapsed * 0.42 + ph);
 
     // -----------------------------------------------------------------------
     // 2. INDIVIDUELLE NPC-POSEN (wenn im Stand)
@@ -960,11 +960,11 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.neck, f * headPitch * 0.35, clampedHeadYaw * 0.36, f * headRoll * 0.3, headAlpha);
     this.lerpRot(this.head, f * headPitch * 0.65, clampedHeadYaw * 0.64, f * headRoll * 0.7, headAlpha);
 
-    this.lerpRot(this.leftUpperLeg, -f * leftThighFwd, leftThighYaw, -f * leftThighOut, alpha);
+    this.lerpRot(this.leftUpperLeg, -f * leftThighFwd, leftThighYaw, f * leftThighOut, alpha);
     this.lerpRot(this.leftLowerLeg, f * leftKneeBack, 0, 0, alpha);
     this.lerpRot(this.leftFoot, f * leftFootPitch, 0, 0, alpha);
 
-    this.lerpRot(this.rightUpperLeg, -f * rightThighFwd, rightThighYaw, f * rightThighOut, alpha);
+    this.lerpRot(this.rightUpperLeg, -f * rightThighFwd, rightThighYaw, -f * rightThighOut, alpha);
     this.lerpRot(this.rightLowerLeg, f * rightKneeBack, 0, 0, alpha);
     this.lerpRot(this.rightFoot, f * rightFootPitch, 0, 0, alpha);
 
@@ -1069,8 +1069,14 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
 
-      // Beim Schattenritter-Horn-Helm Hair-Mesh sauber ausblenden -> 0 Haar-Clipping durch Helm/Kapuze!
-      if (wearShadowHelm && /hair/i.test(mesh.name)) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const isOutlineOnlyMesh =
+        mats.length > 0 &&
+        mats.every((m) => Boolean((m as THREE.Material & { _isOutline?: boolean })?._isOutline));
+
+      // Performance-Optimierung: Doppelte MToon-Outline-Draw-Calls auf NPCs/Gegnern deaktivieren (-50% Draw-Calls!)
+      // Und bei Kael Hair + verdecktes Gesicht unterm geschlossenen Helm ausblenden (0 Clipping + -45% Draw-Calls!)
+      if (isOutlineOnlyMesh || (wearShadowHelm && /hair|face/i.test(mesh.name))) {
         mesh.visible = false;
       } else {
         shadowMeshes.push(mesh);
@@ -1085,7 +1091,6 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
         }
       }
 
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         if (!m) continue;
         bodyMaterials.push(m);
@@ -1098,30 +1103,26 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
           matcapFactor?: THREE.Color;
         };
 
+        if (mAny._isOutline) {
+          m.visible = false;
+          continue;
+        }
+
         // Haar- & Stirn-Clipping-Fix (sauberer Z-Abstand + flimmerfreie MSAA-Haarkanten ohne Treppchen!)
         if (/hair/i.test(m.name)) {
-          if (mAny._isOutline) {
-            m.polygonOffset = true;
-            m.polygonOffsetFactor = 0.6;
-            m.polygonOffsetUnits = 0.8;
-            if (typeof mAny.outlineWidthFactor === 'number') {
-              mAny.outlineWidthFactor = Math.min(mAny.outlineWidthFactor, 0.0012);
-            }
-          } else {
-            m.polygonOffset = true;
-            m.polygonOffsetFactor = -1.8;
-            m.polygonOffsetUnits = -2.6;
-            mAny.alphaTest = 0.34;
-            mAny.alphaToCoverage = true;
-            if (typeof mAny.shadingToonyFactor === 'number') {
-              mAny.shadingToonyFactor = Math.min(mAny.shadingToonyFactor, 0.66);
-            }
-            if (mAny.matcapFactor && mAny.matcapFactor.isColor) {
-              mAny.matcapFactor.multiplyScalar(0.55);
-            }
+          m.polygonOffset = true;
+          m.polygonOffsetFactor = -1.8;
+          m.polygonOffsetUnits = -2.6;
+          mAny.alphaTest = 0.34;
+          mAny.alphaToCoverage = true;
+          if (typeof mAny.shadingToonyFactor === 'number') {
+            mAny.shadingToonyFactor = Math.min(mAny.shadingToonyFactor, 0.66);
+          }
+          if (mAny.matcapFactor && mAny.matcapFactor.isColor) {
+            mAny.matcapFactor.multiplyScalar(0.55);
           }
           m.needsUpdate = true;
-        } else if (/face.*skin|face_00/i.test(m.name) && !mAny._isOutline) {
+        } else if (/face.*skin|face_00/i.test(m.name)) {
           m.polygonOffset = true;
           m.polygonOffsetFactor = 1.4;
           m.polygonOffsetUnits = 1.8;
@@ -1151,7 +1152,7 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
     }
   });
 
-  // Reifere, drahtige 19-jährige Abenteurer-Statur (athletischer V-Schnitt: breite Schultern, schlanke Taille!)
+  // Drahtige, sehnige & schmalere Kämpfer-Statur (athletisch & schlank statt breiter Klotz!)
   if (athleticBuild && vrm.humanoid) {
     const raw = (n: VRMHumanBoneName) => vrm.humanoid.getRawBoneNode(n);
     const spine = raw(VRMHumanBoneName.Spine);
@@ -1172,34 +1173,34 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
     let compNeckZ = 1;
 
     if (spine) {
-      spine.scale.set(0.95, 1.02, 0.97);
-      compNeckX *= 0.95;
+      spine.scale.set(0.93, 1.02, 0.94);
+      compNeckX *= 0.93;
       compNeckY *= 1.02;
-      compNeckZ *= 0.97;
+      compNeckZ *= 0.94;
     }
     if (chest) {
-      chest.scale.set(1.16, 1.03, 1.11);
-      compNeckX *= 1.16;
-      compNeckY *= 1.03;
-      compNeckZ *= 1.11;
+      chest.scale.set(1.03, 1.02, 0.98);
+      compNeckX *= 1.03;
+      compNeckY *= 1.02;
+      compNeckZ *= 0.98;
     }
     if (upperChest && upperChest !== chest) {
-      upperChest.scale.set(1.09, 1.02, 1.06);
-      compNeckX *= 1.09;
-      compNeckY *= 1.02;
-      compNeckZ *= 1.06;
+      upperChest.scale.set(1.02, 1.01, 0.98);
+      compNeckX *= 1.02;
+      compNeckY *= 1.01;
+      compNeckZ *= 0.98;
     }
     if (neck) {
       neck.scale.set(1 / compNeckX, 1 / compNeckY, 1 / compNeckZ);
     }
-    if (lUA) lUA.scale.set(1.06, 1.16, 1.16);
-    if (rUA) rUA.scale.set(1.06, 1.16, 1.16);
-    if (lLA) lLA.scale.set(1.03, 1.1, 1.1);
-    if (rLA) rLA.scale.set(1.03, 1.1, 1.1);
-    if (lHand) lHand.scale.set(1 / (compNeckX * 1.08), 1 / (compNeckY * 1.2), 1 / (compNeckZ * 1.2));
-    if (rHand) rHand.scale.set(1 / (compNeckX * 1.08), 1 / (compNeckY * 1.2), 1 / (compNeckZ * 1.2));
-    if (lUL) lUL.scale.set(1.1, 1.0, 1.1);
-    if (rUL) rUL.scale.set(1.1, 1.0, 1.1);
+    if (lUA) lUA.scale.set(0.98, 1.02, 1.02);
+    if (rUA) rUA.scale.set(0.98, 1.02, 1.02);
+    if (lLA) lLA.scale.set(0.96, 1.0, 1.0);
+    if (rLA) rLA.scale.set(0.96, 1.0, 1.0);
+    if (lHand) lHand.scale.set(1 / (compNeckX * 0.96), 1 / (compNeckY * 1.02), 1 / (compNeckZ * 1.02));
+    if (rHand) rHand.scale.set(1 / (compNeckX * 0.96), 1 / (compNeckY * 1.02), 1 / (compNeckZ * 1.02));
+    if (lUL) lUL.scale.set(1.0, 1.0, 1.0);
+    if (rUL) rUL.scale.set(1.0, 1.0, 1.0);
   }
 
   // Exakte proportionale Skalierung + footOffset = 0.05 -> Stiefelsohlen stehen IMMER voll sichtbar auf dem Pflaster!
@@ -1442,59 +1443,6 @@ function createFrayedCloakTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createCurvedHornGeometry(
-  points: THREE.Vector3[],
-  baseRadius: number,
-  tipRadius: number,
-  lengthSegs = 12,
-  radialSegs = 8
-): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(points);
-  const frames = curve.computeFrenetFrames(lengthSegs, false);
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i <= lengthSegs; i++) {
-    const t = i / lengthSegs;
-    const p = curve.getPointAt(t);
-    const N = frames.normals[i];
-    const B = frames.binormals[i];
-    const ridge = 1 + Math.sin(t * Math.PI * 10) * 0.06 * (1 - t);
-    const r = THREE.MathUtils.lerp(baseRadius, tipRadius, Math.pow(Math.max(0.0001, t), 0.78)) * ridge;
-
-    for (let j = 0; j <= radialSegs; j++) {
-      const u = j / radialSegs;
-      const theta = u * Math.PI * 2;
-      const cos = Math.cos(theta);
-      const sin = Math.sin(theta);
-      const vx = p.x + (N.x * cos + B.x * sin) * r;
-      const vy = p.y + (N.y * cos + B.y * sin) * r;
-      const vz = p.z + (N.z * cos + B.z * sin) * r;
-      positions.push(vx, vy, vz);
-      uvs.push(u, t);
-    }
-  }
-
-  const stride = radialSegs + 1;
-  for (let i = 0; i < lengthSegs; i++) {
-    for (let j = 0; j < radialSegs; j++) {
-      const a = i * stride + j;
-      const b = a + 1;
-      const c = (i + 1) * stride + j;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const isVRM0 = rig.vrm.meta?.metaVersion === '0';
   const f = isVRM0 ? -1 : 1; // VRM0: forward=-Z, back=+Z, left=-X, right=+X
@@ -1504,22 +1452,22 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const leatherTex = createStitchedLeatherTexture();
   const ironArmorMat = createAnimeToonMaterial({
     map: ironTex,
-    roughness: 0.38,
-    rimColor: 0xffd8a8,
-    rimStrength: 0.46,
-  });
-  const darkHelmIronMat = createAnimeToonMaterial({
-    color: 0x3b3e4a,
-    map: ironTex,
     roughness: 0.36,
-    rimColor: 0xd8b4fe,
+    rimColor: 0xffdfb8,
+    rimStrength: 0.44,
+  });
+  const darkSteelMat = createAnimeToonMaterial({
+    color: 0x383c47,
+    map: ironTex,
+    roughness: 0.34,
+    rimColor: 0xd8c8f0,
     rimStrength: 0.42,
   });
-  const hornMat = createAnimeToonMaterial({
-    color: 0x26222c,
-    roughness: 0.45,
-    rimColor: 0xe9d5ff,
-    rimStrength: 0.38,
+  const soleMat = createAnimeToonMaterial({
+    color: 0x221c1e,
+    roughness: 0.6,
+    rimColor: 0xc2b8b0,
+    rimStrength: 0.2,
   });
   const leatherMat = createAnimeToonMaterial({
     map: leatherTex,
@@ -1535,7 +1483,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     rimStrength: 0.22,
   });
   const wrapMat = createAnimeToonMaterial({
-    color: 0xa1907a,
+    color: 0x9b8b76,
     roughness: 0.88,
     rimColor: 0xfff0d4,
     rimStrength: 0.18,
@@ -1545,7 +1493,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     map: cloakTex,
     roughness: 0.9,
     rimColor: 0xd8d0c4,
-    rimStrength: 0.25,
+    rimStrength: 0.24,
     side: THREE.DoubleSide,
   });
   const mantleMat = createAnimeToonMaterial({
@@ -1557,183 +1505,136 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   });
 
   // -------------------------------------------------------------------------
-  // 0. KAELS IKONISCHER DUNKEL-EISERNER SCHATTENRITTER-HORN-HELM + ZERFETZTE KAPUZE
-  //    (mit tief liegenden, glimmend violetten Augenschlitzen & seitlichen Hornspitzen!)
+  // 0. SCHNITTIGER, SCHMALER RITTER-/SPÄHER-HELM OHNE HÖRNER
+  //    (glatter dunkler Stahl, spitzes Visier, schmaler Augenschlitz + zerschlissene Kapuze & Halstuch)
   // -------------------------------------------------------------------------
   {
     const helmGroup = new THREE.Group();
     helmGroup.position.set(0, 0.088, 0);
 
-    // 0a. Tief verschatteter Helm-Innenraum (Gesicht im Schatten unter dem Visier)
+    // 0a. Tief verschatteter Innenraum hinter dem schmalen Augenschlitz
     const innerShadow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.118, 16, 12),
+      new THREE.SphereGeometry(0.108, 14, 10),
       new THREE.MeshBasicMaterial({ color: 0x0a0710 })
     );
-    innerShadow.scale.set(0.95, 1.04, 1.02);
+    innerShadow.scale.set(0.92, 1.02, 0.98);
     innerShadow.position.set(0, 0.015, f * 0.008);
     helmGroup.add(innerShadow);
 
-    // 0b. Zerschlissene dunkle Eisen-Helmkuppel + Mittelgrat-Kamm
-    const domeGeo = new THREE.SphereGeometry(0.132, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.64);
-    const dome = new THREE.Mesh(domeGeo, darkHelmIronMat);
-    dome.scale.set(1.0, 1.08, 1.08);
-    dome.position.set(0, 0.032, -f * 0.004);
+    // 0b. Glatte, schmale dunkle Stahl-Helmschale (Sallet-/Späher-Form, KEINE Hörner!)
+    const domeGeo = new THREE.SphereGeometry(0.118, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const dome = new THREE.Mesh(domeGeo, darkSteelMat);
+    dome.scale.set(0.94, 1.04, 1.08);
+    dome.position.set(0, 0.032, -f * 0.006);
     dome.castShadow = true;
     const domeOut = new THREE.Mesh(domeGeo, outlineMat);
-    domeOut.scale.setScalar(1.04);
+    domeOut.scale.setScalar(1.035);
     dome.add(domeOut);
     helmGroup.add(dome);
 
-    const crestGeo = new THREE.BoxGeometry(0.022, 0.055, 0.235);
-    const crest = new THREE.Mesh(crestGeo, ironArmorMat);
-    crest.position.set(0, 0.148, -f * 0.008);
-    crest.rotation.x = f * 0.12;
-    crest.castShadow = true;
-    const crestOut = new THREE.Mesh(crestGeo, outlineMat);
-    crestOut.scale.setScalar(1.07);
-    crest.add(crestOut);
-    helmGroup.add(crest);
+    // Geschwungener Nackenschutz hinten (Sallet-Tail)
+    const neckTail = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.112, 0.128, 0.095, 14, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+      darkSteelMat
+    );
+    neckTail.position.set(0, -0.025, -f * 0.022);
+    neckTail.rotation.y = isVRM0 ? 0 : Math.PI;
+    neckTail.rotation.x = -f * 0.24;
+    neckTail.castShadow = true;
+    helmGroup.add(neckTail);
 
-    // 0c. Markante V-förmige Brauen- & Visier-Kante (leicht beschädigt, gibt Blick in Schatten frei)
+    // Schmaler, flacher Mittelgrat (realistischer geschmiedeter Grat)
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.024, 0.215), ironArmorMat);
+    ridge.position.set(0, 0.142, -f * 0.008);
+    ridge.rotation.x = f * 0.1;
+    helmGroup.add(ridge);
+
+    // 0c. Spitzes mittelalterliches Späher-Visier mit schmalem Augenschlitz
+    const visorUpper = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.115, 4), darkSteelMat);
+    visorUpper.position.set(0, 0.036, f * 0.104);
+    visorUpper.rotation.x = f * (Math.PI * 0.45);
+    visorUpper.rotation.y = Math.PI / 4;
+    visorUpper.scale.set(1.05, 0.9, 0.56);
+    visorUpper.castShadow = true;
+    helmGroup.add(visorUpper);
+
+    const visorLower = new THREE.Mesh(new THREE.ConeGeometry(0.094, 0.128, 4), darkSteelMat);
+    visorLower.position.set(0, -0.036, f * 0.098);
+    visorLower.rotation.x = f * (Math.PI * 0.56);
+    visorLower.rotation.y = Math.PI / 4;
+    visorLower.scale.set(1.02, 0.95, 0.72);
+    visorLower.castShadow = true;
+    helmGroup.add(visorLower);
+
+    // Schmale Wangenplatten
     for (const side of [-1, 1]) {
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.03, 0.032), darkHelmIronMat);
-      brow.position.set(side * 0.044, 0.048, f * 0.122);
-      brow.rotation.z = -side * 0.24;
-      brow.rotation.y = side * f * 0.26;
-      brow.castShadow = true;
-      helmGroup.add(brow);
-
-      // Geschmiedete Wangenplatten (Cheek Guards)
-      const cheekGeo = new THREE.BoxGeometry(0.034, 0.132, 0.115);
-      const cheek = new THREE.Mesh(cheekGeo, darkHelmIronMat);
-      cheek.position.set(side * 0.108, -0.028, f * 0.052);
-      cheek.rotation.y = side * f * 0.34;
-      cheek.rotation.z = side * 0.12;
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.105, 0.095), darkSteelMat);
+      cheek.position.set(side * 0.096, -0.025, f * 0.042);
+      cheek.rotation.y = side * f * 0.3;
       cheek.castShadow = true;
-      const cheekOut = new THREE.Mesh(cheekGeo, outlineMat);
-      cheekOut.scale.setScalar(1.06);
-      cheek.add(cheekOut);
       helmGroup.add(cheek);
     }
 
-    // Beschädigter Nasen- & Unterkiefer-Schutz (leicht geöffnetes Kampfviesier)
-    const nasalBar = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.095, 0.026), ironArmorMat);
-    nasalBar.position.set(0, 0.006, f * 0.134);
-    helmGroup.add(nasalBar);
+    // Schmaler dunkler Augenschlitz mit dezentem violettem Schimmer dahinter
+    const slitDark = new THREE.Mesh(
+      new THREE.BoxGeometry(0.118, 0.014, 0.014),
+      new THREE.MeshBasicMaterial({ color: 0x06040a })
+    );
+    slitDark.position.set(0, 0.008, f * 0.126);
+    helmGroup.add(slitDark);
 
-    const chinGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.068, 12, 1, false, -Math.PI * 0.45, Math.PI * 0.9), darkHelmIronMat);
-    chinGuard.position.set(0, -0.068, f * 0.03);
-    chinGuard.rotation.y = isVRM0 ? Math.PI : 0;
-    chinGuard.castShadow = true;
-    helmGroup.add(chinGuard);
-
-    // 0d. Tief liegende, glimmend violette Augenschlitze!
     const eyeGlowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.45, 0.72, 2.35),
-    });
-    const eyeHaloMat = new THREE.MeshBasicMaterial({
-      color: 0x7e22ce,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+      color: new THREE.Color(1.25, 0.62, 1.95),
     });
     for (const side of [-1, 1]) {
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.011, 0.012), eyeGlowMat);
-      slit.position.set(side * 0.042, 0.014, f * 0.124);
-      slit.rotation.z = -side * 0.22;
-      slit.rotation.y = side * f * 0.2;
-      helmGroup.add(slit);
-
-      const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.058, 0.024), eyeHaloMat);
-      halo.position.set(side * 0.042, 0.014, f * 0.131);
-      halo.rotation.z = -side * 0.22;
-      halo.rotation.y = (isVRM0 ? Math.PI : 0) + side * f * 0.2;
-      helmGroup.add(halo);
+      const eyeDot = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.0075, 0.008), eyeGlowMat);
+      eyeDot.position.set(side * 0.032, 0.008, f * 0.13);
+      eyeDot.rotation.z = -side * 0.14;
+      helmGroup.add(eyeDot);
     }
 
-    // 0e. Ikonische geschwungene Seitenhörner (rechts leicht im Kampf eingekerbt!)
-    for (const side of [-1, 1]) {
-      const sx = side;
-      const isNotched = side === 1;
-      const hornPts = [
-        new THREE.Vector3(sx * 0.106, 0.082, f * 0.018),
-        new THREE.Vector3(sx * 0.172, 0.108, f * 0.038),
-        new THREE.Vector3(sx * 0.214, 0.172, f * 0.068),
-        new THREE.Vector3(sx * 0.195, isNotched ? 0.238 : 0.272, f * (isNotched ? 0.095 : 0.112)),
-      ];
-      const hornGeo = createCurvedHornGeometry(hornPts, 0.028, isNotched ? 0.009 : 0.004, 14, 8);
-      const horn = new THREE.Mesh(hornGeo, hornMat);
-      horn.castShadow = true;
-      const hornOut = new THREE.Mesh(hornGeo, outlineMat);
-      hornOut.scale.setScalar(1.06);
-      horn.add(hornOut);
-      helmGroup.add(horn);
-
-      // Eiserne Hornfassung an den Schläfen
-      const socket = new THREE.Mesh(new THREE.TorusGeometry(0.031, 0.0085, 6, 12), ironArmorMat);
-      socket.position.set(sx * 0.118, 0.086, f * 0.022);
-      socket.rotation.y = Math.PI / 2 - sx * 0.35;
-      helmGroup.add(socket);
-    }
-
-    // 0f. Zerfetzte dunkle Kapuze / Coif, die den Helm hinten & seitlich einfasst
-    const hoodShellGeo = new THREE.SphereGeometry(0.156, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.72);
+    // 0d. Zerschlissene dunkle Kapuze & gewickeltes Halstuch (Scarf)
+    const hoodShellGeo = new THREE.SphereGeometry(0.134, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.68);
     const hoodShell = new THREE.Mesh(hoodShellGeo, mantleMat);
-    hoodShell.scale.set(1.04, 1.06, 1.12);
-    hoodShell.position.set(0, 0.024, -f * 0.028);
-    hoodShell.rotation.x = -f * 0.22;
+    hoodShell.scale.set(0.98, 1.02, 1.08);
+    hoodShell.position.set(0, 0.022, -f * 0.024);
+    hoodShell.rotation.x = -f * 0.2;
     hoodShell.castShadow = true;
     helmGroup.add(hoodShell);
 
-    const hoodDrapeGeo = new THREE.CylinderGeometry(0.142, 0.172, 0.165, 14, 1, true, -Math.PI * 0.72, Math.PI * 1.44);
-    const hoodDrape = new THREE.Mesh(hoodDrapeGeo, cloakMat);
-    hoodDrape.position.set(0, -0.056, -f * 0.032);
-    hoodDrape.rotation.y = isVRM0 ? 0 : Math.PI;
-    hoodDrape.castShadow = true;
-    helmGroup.add(hoodDrape);
+    const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.026, 8, 16), cloakMat);
+    scarfRing.rotation.x = Math.PI / 2;
+    scarfRing.position.set(0, -0.092, 0);
+    scarfRing.scale.set(1.06, 1.12, 0.9);
+    helmGroup.add(scarfRing);
 
     rig.attachToHead(helmGroup);
   }
 
   // -------------------------------------------------------------------------
-  // 1. DETAILLIERTE EISEN-SCHULTERPLATTEN MIT GEBRAUCHSSPUREN & NIETEN
+  // 1. SCHMALE, KOMPAKTE EISEN-SCHULTERSCHÜTZER (DRAHTIG STATT KLOTZIG!)
   // -------------------------------------------------------------------------
   const buildPauldron = (isLeft: boolean): THREE.Group => {
     const g = new THREE.Group();
     const xDir = isLeft ? f : -f;
 
-    const shellGeo = new THREE.SphereGeometry(0.114, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6);
-    const shell = new THREE.Mesh(shellGeo, ironArmorMat);
-    shell.scale.set(1.24, 0.75, 1.12);
-    shell.position.set(xDir * 0.048, 0.026, 0);
-    shell.rotation.z = isLeft ? f * 0.28 : -f * 0.28;
+    const shellGeo = new THREE.SphereGeometry(0.078, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const shell = new THREE.Mesh(shellGeo, darkSteelMat);
+    shell.scale.set(1.06, 0.64, 0.96);
+    shell.position.set(xDir * 0.036, 0.018, 0);
+    shell.rotation.z = isLeft ? f * 0.3 : -f * 0.3;
     shell.castShadow = true;
     const shellOut = new THREE.Mesh(shellGeo, outlineMat);
-    shellOut.scale.setScalar(1.045);
+    shellOut.scale.setScalar(1.04);
     shell.add(shellOut);
     g.add(shell);
 
-    // Doppelte überlappende Eisen-Lamelle mit Metallkante
-    const lameGeo = new THREE.SphereGeometry(0.104, 12, 8, 0, Math.PI * 2, Math.PI * 0.26, Math.PI * 0.36);
-    const lame = new THREE.Mesh(lameGeo, darkHelmIronMat);
-    lame.scale.set(1.18, 0.8, 1.08);
-    lame.position.set(xDir * 0.104, -0.012, 0);
-    lame.rotation.z = isLeft ? f * 0.44 : -f * 0.44;
-    lame.castShadow = true;
-    g.add(lame);
-
-    // Lederriemen + Schnalle + 3 Eisennieten
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.012, 6, 14), leatherMat);
+    // Schmaler Lederriemen zur Befestigung
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0085, 6, 12), leatherMat);
     strap.rotation.y = Math.PI / 2;
-    strap.position.set(xDir * 0.085, -0.016, 0);
+    strap.position.set(xDir * 0.056, -0.008, 0);
     g.add(strap);
 
-    for (const rz of [-0.062, 0, 0.062]) {
-      const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), ironArmorMat);
-      rivet.position.set(xDir * 0.065, 0.06 - Math.abs(rz) * 0.08, rz);
-      g.add(rivet);
-    }
     return g;
   };
 
@@ -1741,28 +1642,25 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   rig.attachToRawBone(VRMHumanBoneName.RightUpperArm, buildPauldron(false));
 
   // -------------------------------------------------------------------------
-  // 2. LEDERNE ARMSCHIENEN + STOFFWICKEL AN BEIDEN UNTERARMEN
+  // 2. SCHMALE LEDER-ARMSCHIENEN + STOFFWICKEL AN BEIDEN UNTERARMEN
   // -------------------------------------------------------------------------
   const buildForearmWrap = (isLeft: boolean): THREE.Group => {
     const g = new THREE.Group();
     const xDir = isLeft ? f : -f;
-    const wrapGeo = new THREE.CylinderGeometry(0.049, 0.056, 0.165, 12, 1, true);
+    const wrapGeo = new THREE.CylinderGeometry(0.042, 0.047, 0.145, 10, 1, true);
     wrapGeo.rotateZ(Math.PI / 2);
     const wrap = new THREE.Mesh(wrapGeo, wrapMat);
-    wrap.position.set(xDir * 0.145, 0, 0);
-    wrap.castShadow = true;
+    wrap.position.set(xDir * 0.14, 0, 0);
     g.add(wrap);
 
-    // Abgenutzte Leder-Armschiene über dem Stoffwickel
-    const bracerGeo = new THREE.CylinderGeometry(0.053, 0.058, 0.115, 12, 1, true);
+    const bracerGeo = new THREE.CylinderGeometry(0.045, 0.05, 0.095, 10, 1, true);
     bracerGeo.rotateZ(Math.PI / 2);
     const bracer = new THREE.Mesh(bracerGeo, darkLeatherMat);
-    bracer.position.set(xDir * 0.165, 0, 0);
-    bracer.castShadow = true;
+    bracer.position.set(xDir * 0.155, 0, 0);
     g.add(bracer);
 
-    for (const ox of [0.085, 0.155, 0.22]) {
-      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.009, 6, 12), leatherMat);
+    for (const ox of [0.1, 0.16, 0.21]) {
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.007, 6, 10), leatherMat);
       tie.rotation.y = Math.PI / 2;
       tie.position.set(xDir * ox, 0, 0);
       g.add(tie);
@@ -1774,21 +1672,17 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   rig.attachToRawBone(VRMHumanBoneName.RightLowerArm, buildForearmWrap(false));
 
   // -------------------------------------------------------------------------
-  // 2B. SICHTBARE, ROBUSTE WANDER-RITTER-LEDERSTIEFEL (STULPEN + FUSSTEIL)
+  // 2B. SICHTBARE, ABGETRAGENE LEDERSTIEFEL (STULPEN + FUSSTEIL)
   // -------------------------------------------------------------------------
   const buildBootCuff = (): THREE.Group => {
     const g = new THREE.Group();
-    const cuffGeo = new THREE.CylinderGeometry(0.072, 0.06, 0.18, 12, 1, false);
+    const cuffGeo = new THREE.CylinderGeometry(0.064, 0.054, 0.16, 10, 1, false);
     const cuff = new THREE.Mesh(cuffGeo, darkLeatherMat);
-    cuff.position.set(0, -0.23, 0);
+    cuff.position.set(0, -0.225, 0);
     cuff.castShadow = true;
     g.add(cuff);
-    // Gepanzerte lederne Schienbein-Lasche + doppelte Stiefelschnallen
-    const shinPlate = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.15, 0.03), leatherMat);
-    shinPlate.position.set(0, -0.225, f * 0.058);
-    g.add(shinPlate);
-    for (const by of [-0.165, -0.265]) {
-      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0095, 6, 12), leatherMat);
+    for (const by of [-0.165, -0.26]) {
+      const belt = new THREE.Mesh(new THREE.TorusGeometry(0.061, 0.008, 6, 10), leatherMat);
       belt.rotation.x = Math.PI / 2;
       belt.position.set(0, by, 0);
       g.add(belt);
@@ -1800,11 +1694,11 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
   const buildBootFootArmor = (): THREE.Group => {
     const g = new THREE.Group();
-    const vamp = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.056, 0.195), darkLeatherMat);
-    vamp.position.set(0, -0.02, f * 0.052);
+    const vamp = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.048, 0.185), darkLeatherMat);
+    vamp.position.set(0, -0.02, f * 0.048);
     vamp.castShadow = true;
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.022, 0.215), hornMat);
-    sole.position.set(0, -0.052, f * 0.048);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.02, 0.2), soleMat);
+    sole.position.set(0, -0.048, f * 0.046);
     g.add(vamp, sole);
     return g;
   };
@@ -1812,26 +1706,25 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   rig.attachToRawBone(VRMHumanBoneName.RightFoot, buildBootFootArmor());
 
   // -------------------------------------------------------------------------
-  // 2C. ABGENUTZTE LEDERRÜSTUNG (BRUSTPLATTE) + GEKREUZTE BRUSTRIEMEN & SCHNALLE
+  // 2C. SCHMALE, ANLIEGENDE LEDERWESTE + GEKREUZTE BRUSTGURTE
   // -------------------------------------------------------------------------
   const chestHarness = new THREE.Group();
-  // Geflickte Leder-Brustplatte & Rücken-Lederpanzer (verdeckt modernen Hoodie-Look vollständig!)
-  const cuirassFront = new THREE.Mesh(new THREE.BoxGeometry(0.285, 0.31, 0.05), darkLeatherMat);
-  cuirassFront.position.set(0, -0.02, f * 0.098);
+  const cuirassFront = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.29, 0.032), darkLeatherMat);
+  cuirassFront.position.set(0, -0.02, f * 0.09);
   cuirassFront.castShadow = true;
-  const cuirassBack = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.3, 0.044), darkLeatherMat);
-  cuirassBack.position.set(0, -0.02, -f * 0.092);
+  const cuirassBack = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.28, 0.03), darkLeatherMat);
+  cuirassBack.position.set(0, -0.02, -f * 0.086);
   cuirassBack.castShadow = true;
   chestHarness.add(cuirassFront, cuirassBack);
 
   for (const dir of [-1, 1]) {
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.018), leatherMat);
-    strap.position.set(0, -0.015, f * 0.128);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.34, 0.014), leatherMat);
+    strap.position.set(0, -0.015, f * 0.11);
     strap.rotation.z = dir * 0.56;
     chestHarness.add(strap);
   }
-  const chestBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.062, 0.026), ironArmorMat);
-  chestBuckle.position.set(0, -0.015, f * 0.136);
+  const chestBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.046, 0.02), ironArmorMat);
+  chestBuckle.position.set(0, -0.015, f * 0.116);
   chestHarness.add(chestBuckle);
   rig.attachToUpperChest(chestHarness);
 

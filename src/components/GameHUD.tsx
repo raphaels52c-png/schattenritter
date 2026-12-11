@@ -1,24 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  BookOpen,
-  CheckCircle2,
-  Circle,
-  Compass,
-  Crosshair,
-  Crown,
-  Diamond,
-  Flame,
-  Gauge,
-  Hammer,
-  Lock,
-  Shield,
-  Sparkles,
-  Swords,
-  Upload,
-  Wind,
-  X,
-  Zap,
-} from 'lucide-react';
 import type { GraphicsQuality, HUDState, SkillSlotHUD } from '../game/types';
 
 interface GameHUDProps {
@@ -28,16 +8,62 @@ interface GameHUDProps {
   onDialogueAction: () => void;
   onCloseDialogue: () => void;
   onToggleQuestLog: (open?: boolean) => void;
+  onToggleFastTravel: (open?: boolean) => void;
+  onFastTravelTo: (id: string) => void;
   onSetGraphicsQuality: (quality: GraphicsQuality) => void;
   onResumePlay: () => void;
   onUploadModel: (file: File) => void;
 }
 
-const QUALITY_OPTIONS: { id: GraphicsQuality; label: string }[] = [
-  { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Med' },
-  { id: 'high', label: 'High' },
+const QUALITY_OPTIONS: { value: GraphicsQuality; label: string }[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Med' },
+  { value: 'high', label: 'High' },
 ];
+
+const ROMAN_COMBO = ['I', 'II', 'III'] as const;
+
+const CornerFiligree: React.FC<{ color?: string }> = ({ color = 'border-amber-400/70' }) => (
+  <>
+    <span className={`pointer-events-none absolute -top-px -left-px h-2.5 w-2.5 border-t-2 border-l-2 ${color}`} />
+    <span className={`pointer-events-none absolute -top-px -right-px h-2.5 w-2.5 border-t-2 border-r-2 ${color}`} />
+    <span className={`pointer-events-none absolute -bottom-px -left-px h-2.5 w-2.5 border-b-2 border-l-2 ${color}`} />
+    <span className={`pointer-events-none absolute -bottom-px -right-px h-2.5 w-2.5 border-b-2 border-r-2 ${color}`} />
+  </>
+);
+
+const SkillRuneIcon: React.FC<{ skillKey: SkillSlotHUD['key'] }> = ({ skillKey }) => {
+  if (skillKey === 'Q') {
+    return (
+      <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M4 19c4-7 10-12 16-14-3 6-7 11-14 14z" />
+        <path d="M5 6c5 1 9 4 12 9" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (skillKey === 'E') {
+    return (
+      <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M4 12h15m-5-5 5 5-5 5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M4 8h6M4 16h6" strokeLinecap="round" opacity="0.65" />
+      </svg>
+    );
+  }
+  if (skillKey === 'R') {
+    return (
+      <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="12" cy="12" r="7.5" strokeDasharray="3 2" />
+        <path d="M12 3v18M3 12h18M6.5 6.5l11 11M17.5 6.5l-11 11" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <path d="M12 3 5 12l7 9 7-9-7-9Z" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="2.5" fill="currentColor" />
+    </svg>
+  );
+};
 
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
@@ -46,409 +72,366 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onDialogueAction,
   onCloseDialogue,
   onToggleQuestLog,
+  onToggleFastTravel,
+  onFastTravelTo,
   onSetGraphicsQuality,
   onResumePlay,
   onUploadModel,
 }) => {
+  const [typedText, setTypedText] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const currentDialogueLine = hud.activeDialogue
-    ? hud.activeDialogue.lines[hud.activeDialogue.lineIndex]
-    : null;
-  const fullText = currentDialogueLine?.text ?? '';
-  const [typedCount, setTypedCount] = useState(0);
+  const currentDialogueLine = hud.activeDialogue ? hud.activeDialogue.lines[hud.activeDialogue.lineIndex] : null;
+  const fullDialogueText = currentDialogueLine?.text ?? '';
 
   useEffect(() => {
-    setTypedCount(0);
-    if (!fullText) return;
-    const interval = window.setInterval(() => {
-      setTypedCount((prev) => {
-        if (prev >= fullText.length) {
-          window.clearInterval(interval);
-          return prev;
-        }
-        return prev + 1;
-      });
-    }, 16);
-    return () => window.clearInterval(interval);
-  }, [fullText, hud.activeDialogue?.npcId, hud.activeDialogue?.lineIndex]);
-
-  const isTypingFinished = typedCount >= fullText.length;
-  const isLastLine = hud.activeDialogue
-    ? hud.activeDialogue.lineIndex >= hud.activeDialogue.lines.length - 1
-    : false;
+    if (!fullDialogueText) {
+      setTypedText('');
+      return;
+    }
+    setTypedText('');
+    let idx = 0;
+    const timer = window.setInterval(() => {
+      idx += 2;
+      if (idx >= fullDialogueText.length) {
+        setTypedText(fullDialogueText);
+        window.clearInterval(timer);
+      } else {
+        setTypedText(fullDialogueText.slice(0, idx));
+      }
+    }, 15);
+    return () => window.clearInterval(timer);
+  }, [fullDialogueText, hud.activeDialogue?.npcId, hud.activeDialogue?.lineIndex]);
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const energyPct = Math.max(0, Math.min(100, (hud.shadowEnergy / Math.max(1, hud.maxShadowEnergy)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
+  const isDialogueDoneTyping = typedText.length >= fullDialogueText.length;
+  const isLastDialogueLine = hud.activeDialogue
+    ? hud.activeDialogue.lineIndex >= hud.activeDialogue.lines.length - 1
+    : false;
 
-  const renderSkillIcon = (slot: SkillSlotHUD) => {
-    const colorClass = slot.active
-      ? 'text-fuchsia-200'
-      : slot.key === 'R'
-        ? 'text-fuchsia-300'
-        : slot.key === 'SHIFT'
-          ? 'text-purple-300'
-          : slot.key === 'E'
-            ? 'text-sky-300'
-            : 'text-violet-200';
-    if (slot.key === 'Q') return <Swords className={`h-5 w-5 ${colorClass}`} />;
-    if (slot.key === 'E') return <Wind className={`h-5 w-5 ${colorClass}`} />;
-    if (slot.key === 'R') return <Sparkles className={`h-5 w-5 ${colorClass}`} />;
-    return <Zap className={`h-5 w-5 ${colorClass}`} />;
+  const fpsColor = hud.fps >= 48 ? 'text-emerald-300' : hud.fps >= 30 ? 'text-amber-300' : 'text-rose-400';
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onUploadModel(file);
+      e.target.value = '';
+    }
   };
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden select-none">
-      {/* DRAG & DROP OVERLAY FÜR EIGENE .VRM / .GLB CHARAKTERMODELLE */}
+    <div className="pointer-events-none fixed inset-0 z-10 select-none overflow-hidden text-amber-50">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".vrm,.glb,.gltf"
+        className="hidden"
+        onChange={handleFileChange}
+      />
+
+      {/* Schatten-Teleportation Vignette (nur aktiv bei Shift-Zeitlupe) */}
+      {hud.isShadowAiming && (
+        <div
+          className="shadow-vignette-pulse absolute inset-0 transition-opacity duration-200"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(12, 8, 22, 0.04) 36%, rgba(44, 16, 76, 0.45) 75%, rgba(8, 4, 16, 0.86) 100%)',
+          }}
+        />
+      )}
+
+      {/* Drag & Drop 3D-Modell Overlay */}
       {isDraggingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md">
-          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-amber-300/75 bg-slate-900/85 px-10 py-8 shadow-[0_0_50px_rgba(251,191,36,0.25)]">
-            <Upload className="h-10 w-10 text-amber-300 animate-bounce" />
-            <div className="font-display text-lg font-bold tracking-wide text-amber-100">
-              3D-Charakter loslassen (.vrm oder .glb)
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/85 backdrop-blur-sm">
+          <div className="rpg-parchment relative px-12 py-9 text-center">
+            <CornerFiligree color="border-amber-300" />
+            <div className="font-display text-2xl font-bold tracking-widest text-amber-200">
+              3D-CHARAKTER LOSLASSEN
             </div>
-            <p className="text-xs text-slate-300">
-              VRoid Studio .vrm- &amp; .glb-Dateien werden automatisch skaliert, geriggt &amp; animiert.
+            <p className="font-medieval mt-2 text-lg italic text-amber-100/80">
+              Unterstützt VRoid .vrm & .glb Modelle mit Cel-Shading & Skelett-Animation
             </p>
           </div>
         </div>
       )}
 
-      {/* 1. ATMOSPHÄRISCHE SCHATTEN-VIGNETTE IM TELEPORT-ZEITLUPEN-MODUS */}
-      <div
-        className={`fixed inset-0 transition-opacity duration-200 ${
-          hud.isShadowAiming ? 'opacity-100 shadow-vignette-pulse' : 'opacity-0'
-        }`}
-        style={{
-          background:
-            'radial-gradient(circle at center, rgba(18, 8, 34, 0.06) 36%, rgba(44, 12, 82, 0.45) 74%, rgba(6, 3, 14, 0.92) 100%)',
-        }}
-      />
-
-      {/* 2. OBEN MITTE: BOSS-LEBENSBALKEN (SCHATTEN-KOMMANDANT VAEL) ODER ZEITLUPEN-BANNER */}
-      {hud.isShadowAiming ? (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
-          <div className="flex items-center gap-2 rounded-full border border-purple-400/50 bg-slate-950/80 px-4 py-1.5 backdrop-blur-md shadow-[0_0_25px_rgba(168,85,247,0.45)]">
-            <Sparkles className="h-4 w-4 text-purple-300 animate-spin" />
-            <span className="font-display text-xs font-bold tracking-[0.2em] text-purple-100 uppercase">
-              Schatten-Sicht · 0.1x Zeitlupe
-            </span>
-            <span className="rounded bg-purple-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-purple-200">
-              {hud.shadowTargetDistance.toFixed(1)}m / {hud.shadowTeleportMaxRange}m
-            </span>
-          </div>
-          <div className="rounded-full bg-slate-950/75 px-3 py-0.5 text-[11px] text-purple-200/90 backdrop-blur-sm border border-purple-400/20">
-            <span className="font-semibold text-white">Linksklick</span> Teleportieren &nbsp;|&nbsp;{' '}
-            <span className="font-semibold text-white">Rechtsklick / Shift / ESC</span> Abbrechen
-          </div>
-        </div>
-      ) : hud.activeBoss ? (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 w-[min(460px,46vw)] rounded-2xl border border-fuchsia-400/40 bg-slate-950/82 px-5 py-3 backdrop-blur-md shadow-[0_10px_36px_rgba(0,0,0,0.65)]">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Crown className="h-4 w-4 text-fuchsia-300" />
-              <span className="font-display text-sm font-bold tracking-wider text-fuchsia-100">
-                {hud.activeBoss.name}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {hud.activeBoss.isTelegraphing && (
-                <span className="rounded bg-rose-500/90 px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-white animate-pulse">
-                  SCHATTEN-ANGRIFF!
-                </span>
-              )}
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                  hud.activeBoss.phase === 2
-                    ? 'border border-fuchsia-400/60 bg-fuchsia-600/35 text-fuchsia-100'
-                    : 'border border-purple-400/40 bg-purple-900/50 text-purple-200'
-                }`}
-              >
-                Phase {hud.activeBoss.phase}
-              </span>
-            </div>
-          </div>
-          <div className="h-3 w-full overflow-hidden rounded-full border border-fuchsia-300/25 bg-slate-900/95">
-            <div
-              className={`h-full rounded-full transition-all duration-150 ${
-                hud.activeBoss.phase === 2
-                  ? 'bg-gradient-to-r from-rose-600 via-fuchsia-500 to-purple-300'
-                  : 'bg-gradient-to-r from-purple-700 via-fuchsia-600 to-rose-400'
-              }`}
-              style={{ width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / Math.max(1, hud.activeBoss.maxHp)) * 100))}%` }}
-            />
-          </div>
-          <div className="mt-1 flex items-center justify-between text-[10px] text-slate-300">
-            <span>{hud.activeBoss.title}</span>
-            <span className="font-mono font-bold text-fuchsia-200">
-              {hud.activeBoss.hp} / {hud.activeBoss.maxHp} HP
-            </span>
-          </div>
-        </div>
-      ) : hud.isHoverMode ? (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
-          <div className="flex items-center gap-2 rounded-full border border-sky-400/50 bg-slate-950/78 px-4 py-1.5 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.32)]">
-            <Wind className="h-4 w-4 text-sky-300 animate-pulse" />
-            <span className="font-display text-xs font-bold tracking-[0.18em] text-sky-100 uppercase">
-              Schwebemodus · Freier Flug
-            </span>
-            <span className="rounded bg-sky-500/25 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-200">
-              Höhe {hud.altitude}m
-            </span>
-          </div>
-          <div className="rounded-full border border-sky-300/20 bg-slate-950/72 px-3.5 py-0.5 text-[11px] text-slate-200/95 backdrop-blur-sm">
-            <span className="font-semibold text-amber-200">WASD</span> 2.5x Flug &nbsp;|&nbsp;{' '}
-            <span className="font-semibold text-sky-200">Leertaste</span> Hoch &nbsp;|&nbsp;{' '}
-            <span className="font-semibold text-sky-200">C / Strg</span> Runter &nbsp;|&nbsp;{' '}
-            <span className="font-semibold text-white">V</span> Landen
-          </div>
-        </div>
-      ) : null}
-
-      {/* 3. GEGNER-HP-BALKEN (3D -> 2D PROJIZIERT) */}
+      {/* Gegner-HP-Balken über normalen Gegnern */}
       {hud.enemyMarkers.map((enemy) => {
-        if (enemy.isBoss) return null; // Boss hat eigenen großen Balken oben Mitte
-        const pct = Math.max(0, Math.min(100, (enemy.hp / Math.max(1, enemy.maxHp)) * 100));
+        if (enemy.isBoss) return null;
+        const pct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
         return (
           <div
             key={enemy.id}
-            className="fixed -translate-x-1/2 -translate-y-full flex flex-col items-center gap-0.5"
-            style={{ left: enemy.screenX, top: enemy.screenY }}
+            className="absolute -translate-x-1/2 -translate-y-full"
+            style={{ left: `${enemy.screenX}px`, top: `${enemy.screenY}px` }}
           >
-            <div className="flex items-center gap-1">
-              {enemy.isTelegraphing && (
-                <span className="rounded bg-rose-500 px-1 text-[10px] font-extrabold text-white animate-pulse shadow-[0_0_10px_rgba(244,63,94,0.9)]">
-                  !
-                </span>
-              )}
-              <span className="text-[11px] font-semibold tracking-wide text-slate-100 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-                {enemy.name}
-              </span>
-            </div>
-            <div className="h-1.5 w-24 overflow-hidden rounded-full border border-white/20 bg-slate-950/80 shadow-md">
-              <div
-                className={`h-full transition-all duration-100 ${
+            <div className="flex flex-col items-center">
+              <span
+                className={`font-display mb-1 px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
                   enemy.isTelegraphing
-                    ? 'bg-gradient-to-r from-rose-500 to-amber-400'
-                    : 'bg-gradient-to-r from-rose-600 to-rose-400'
+                    ? 'border border-amber-300 bg-red-900/95 text-amber-100'
+                    : 'border border-amber-600/50 bg-stone-950/90 text-amber-100'
                 }`}
-                style={{ width: `${pct}%` }}
-              />
+              >
+                {enemy.isTelegraphing ? '⚔ ANGRIFF!' : enemy.name}
+              </span>
+              <div className="rpg-bronze-bar h-2 w-24 overflow-hidden">
+                <div className="rpg-hp-fill h-full transition-all duration-150" style={{ width: `${pct}%` }} />
+              </div>
             </div>
           </div>
         );
       })}
 
-      {/* 4. SCHWEBENDE SCHADENSZAHLEN */}
-      {hud.damageNumbers.map((d) => (
+      {/* Schwebende Schadenszahlen */}
+      {hud.damageNumbers.map((dmg) => (
         <div
-          key={d.id}
-          className="fixed animate-float-damage flex flex-col items-center"
-          style={{ left: d.screenX, top: d.screenY }}
+          key={dmg.id}
+          className="animate-float-damage absolute"
+          style={{ left: `${dmg.screenX}px`, top: `${dmg.screenY}px` }}
         >
-          {d.label && (
-            <span className="mb-0.5 whitespace-nowrap rounded bg-purple-950/85 px-1.5 py-0.5 text-[10px] font-extrabold tracking-widest text-purple-200 border border-purple-400/50 shadow-[0_0_12px_rgba(168,85,247,0.8)]">
-              {d.label}
-            </span>
-          )}
-          {d.amount > 0 && (
-            <span
-              className={`font-display font-extrabold drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
-                d.isPlayerHit
-                  ? 'text-lg text-rose-400'
-                  : d.isAmbush
-                    ? 'text-3xl text-fuchsia-300'
-                    : d.isSkill
-                      ? 'text-2xl text-violet-200'
-                      : d.isCrit
-                        ? 'text-2xl text-amber-300'
-                        : 'text-lg text-white'
-              }`}
-            >
-              {d.isPlayerHit ? `-${d.amount}` : d.amount}
-            </span>
-          )}
+          <div className="flex flex-col items-center">
+            {dmg.label && (
+              <span className="font-display mb-0.5 border border-amber-400/70 bg-stone-950/90 px-2 py-0.5 text-[9px] font-bold tracking-[0.18em] text-amber-200 uppercase">
+                {dmg.label}
+              </span>
+            )}
+            {dmg.amount > 0 && (
+              <span
+                className={`font-display font-black drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
+                  dmg.isPlayerHit
+                    ? 'text-xl text-rose-400'
+                    : dmg.isAmbush
+                      ? 'text-3xl text-fuchsia-300'
+                      : dmg.isSkill
+                        ? 'text-2xl text-violet-200'
+                        : dmg.isCrit
+                          ? 'text-2xl text-amber-300'
+                          : 'text-xl text-amber-50'
+                }`}
+              >
+                {dmg.isPlayerHit ? `-${dmg.amount}` : dmg.amount}
+              </span>
+            )}
+          </div>
         </div>
       ))}
 
-      {/* 5. SCHWEBENDES INTERAKTIONS-PROMPT ([F] SPRECHEN / UNTERSUCHEN) */}
-      {hud.nearbyInteract && !hud.activeDialogue && !hud.questLogOpen && !hud.isShadowAiming && (
-        <div
-          className="fixed -translate-x-1/2 -translate-y-full flex flex-col items-center gap-1 transition-all duration-75"
-          style={{ left: hud.nearbyInteract.screenX, top: hud.nearbyInteract.screenY }}
-        >
+      {/* ===================================================================
+          OBEN LINKS: GESCHMIEDETES MITTELALTERLICHES WAPPEN- & STATUS-HUD
+          =================================================================== */}
+      <div className="absolute top-4 left-4 flex items-start gap-3">
+        {/* Geschmiedetes Bronze-Gold Wappen-Medaillon mit Level */}
+        <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center">
           <div
-            className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 backdrop-blur-md shadow-[0_4px_20px_rgba(0,0,0,0.65)] ${
-              hud.nearbyInteract.isStoryTarget
-                ? 'border-amber-300/75 bg-slate-950/88 shadow-[0_0_20px_rgba(251,191,36,0.35)]'
-                : 'border-amber-300/40 bg-slate-950/80'
-            }`}
+            className="flex h-[74px] w-[74px] flex-col items-center justify-center rounded-full border-2 border-amber-400/80 bg-gradient-to-b from-stone-800 via-stone-950 to-black shadow-[0_0_22px_rgba(0,0,0,0.88),inset_0_2px_10px_rgba(251,191,36,0.28)]"
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded bg-amber-400 text-[11px] font-extrabold text-slate-950 shadow">
-              F
+            <span className="font-display text-[9px] font-semibold tracking-[0.22em] text-amber-400/90 uppercase">
+              Stufe
             </span>
-            <span className="text-xs font-semibold text-amber-50">
-              {hud.nearbyInteract.actionVerb}{' '}
-              <span className="text-amber-300/95">· {hud.nearbyInteract.name}</span>
+            <span className="font-display -mt-0.5 text-2xl leading-none font-bold text-amber-100 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+              {hud.level}
             </span>
           </div>
+          {/* Goldene Diamant-Nieten am Medaillon */}
+          <span className="absolute -top-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border border-amber-200 bg-amber-500" />
+          <span className="absolute -bottom-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border border-amber-200 bg-amber-500" />
         </div>
-      )}
 
-      {/* 6. OBEN LINKS: CHARAKTER-STATUS, ANGRIFFSKRAFT & .VRM/.GLB UPLOAD */}
-      <div className="fixed top-4 left-4 flex flex-col gap-2">
-        <div className="w-76 rounded-2xl border border-amber-200/20 bg-slate-950/68 p-3.5 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-purple-400/45 bg-gradient-to-br from-purple-700/80 to-slate-900 shadow-[0_0_15px_rgba(147,51,234,0.4)]">
-                <Shield className="h-4 w-4 text-purple-200" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <h1 className="font-display text-sm font-bold tracking-wider text-amber-50">
-                    {hud.playerName}
-                  </h1>
-                  <span className="rounded border border-emerald-400/40 bg-emerald-500/20 px-1.5 py-0.2 text-[9px] font-semibold uppercase text-emerald-200">
-                    {hud.modelSource === 'loading'
-                      ? 'LÄDT'
-                      : hud.modelSource === 'vrm'
-                        ? 'VRM'
-                        : hud.modelSource === 'custom'
-                          ? 'CUSTOM'
-                          : 'GLB'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-300/85">
-                  <span className="font-semibold text-amber-300">Lv. {hud.level}</span>
-                  <span>·</span>
-                  <span className="text-orange-200 font-semibold">{hud.attackPower} ANG</span>
-                  <span>·</span>
-                  <span className="truncate max-w-[115px]">{hud.playerTitle}</span>
-                </div>
-              </div>
-            </div>
+        {/* Verzierte Bronze-/Gold-Statusleiste */}
+        <div className="rpg-panel relative w-[290px] px-3.5 py-2.5">
+          <CornerFiligree color="border-amber-400/80" />
 
-            <div className="pointer-events-auto">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".vrm,.glb"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onUploadModel(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                title="Eigenes VRoid .vrm- oder .glb-Charaktermodell laden"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1 rounded-lg border border-amber-300/30 bg-slate-900/80 px-2 py-1 text-[10px] font-semibold text-amber-100 hover:border-amber-300 hover:bg-slate-800 transition cursor-pointer"
-              >
-                <Upload className="h-3 w-3 text-amber-300" />
-                <span>.vrm</span>
-              </button>
+          {/* Name, Titel & Angriff */}
+          <div className="flex items-baseline justify-between border-b border-amber-500/25 pb-1">
+            <div className="flex items-baseline gap-2">
+              <span className="font-display text-base font-bold tracking-wider text-amber-100">
+                {hud.playerName}
+              </span>
+              <span className="font-medieval text-sm italic text-amber-300/85">
+                {hud.playerTitle}
+              </span>
             </div>
+            <span className="font-display text-[11px] font-bold tracking-wider text-amber-300">
+              ⚔ {hud.attackPower}
+            </span>
           </div>
 
-          {/* HP-Balken */}
-          <div className="mb-2">
-            <div className="mb-0.5 flex items-center justify-between text-[11px]">
-              <span className="font-semibold tracking-wide text-rose-200/90">HP</span>
-              <span className="font-mono font-semibold text-slate-100">
+          {/* Blutroter HP-Balken mit metallischem Rahmen */}
+          <div className="mt-2">
+            <div className="mb-0.5 flex items-center justify-between text-[10px]">
+              <span className="font-display font-semibold tracking-[0.16em] text-rose-200/90 uppercase">
+                Lebenskraft
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-amber-50">
                 {hud.hp} / {hud.maxHp}
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900/90 border border-white/10">
+            <div className="rpg-bronze-bar relative h-3 w-full overflow-hidden">
+              <div className="rpg-hp-fill h-full transition-all duration-200" style={{ width: `${hpPct}%` }} />
               <div
-                className="h-full rounded-full bg-gradient-to-r from-rose-600 via-rose-500 to-amber-300 transition-all duration-150"
-                style={{ width: `${hpPct}%` }}
+                className="pointer-events-none absolute inset-0 opacity-25"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(90deg, transparent, transparent 22px, rgba(0,0,0,0.65) 22px, rgba(0,0,0,0.65) 23px)',
+                }}
               />
             </div>
           </div>
 
-          {/* Schatten-Energie-Balken */}
-          <div className="mb-2">
-            <div className="mb-0.5 flex items-center justify-between text-[11px]">
-              <span className="font-semibold tracking-wide text-purple-200/90">Schatten-Energie</span>
-              <span className="font-mono font-semibold text-purple-100">
+          {/* Dunkelviolett-Blauer Schatten-Energie-Balken mit silbernem Rahmen */}
+          <div className="mt-1.5">
+            <div className="mb-0.5 flex items-center justify-between text-[10px]">
+              <span className="font-display font-semibold tracking-[0.16em] text-violet-200/90 uppercase">
+                Schatten-Energie
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-violet-100">
                 {hud.shadowEnergy} / {hud.maxShadowEnergy}
               </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900/90 border border-purple-300/15">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-purple-500 to-fuchsia-400 transition-all duration-100"
-                style={{ width: `${energyPct}%` }}
-              />
+            <div className="rpg-silver-bar relative h-2.5 w-full overflow-hidden">
+              <div className="rpg-shadow-fill h-full transition-all duration-150" style={{ width: `${energyPct}%` }} />
             </div>
           </div>
 
-          {/* EP-Streifen */}
-          <div className="flex items-center gap-2">
-            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-900/80">
+          {/* Schmale goldene EP-Leiste direkt darunter */}
+          <div className="mt-1.5 flex items-center gap-2">
+            <span className="font-display text-[9px] font-bold tracking-widest text-amber-400">EP</span>
+            <div className="h-1.5 flex-1 overflow-hidden border border-amber-600/50 bg-black/80">
               <div
-                className="h-full bg-gradient-to-r from-amber-400 to-yellow-200 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-amber-700 via-amber-400 to-yellow-200 transition-all duration-300"
                 style={{ width: `${xpPct}%` }}
               />
             </div>
-            <span className="text-[9px] font-mono text-amber-200/80">
-              EP {hud.xp}/{hud.xpToNext}
+            <span className="font-mono text-[9px] text-amber-200/80">
+              {hud.xp}/{hud.xpToNext}
             </span>
+          </div>
+
+          {/* Aktive Buffs & kompakter .VRM-Upload-Siegel-Button */}
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-amber-500/20 pt-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {hud.ambushBuffRemaining > 0 && (
+                <span className="border border-fuchsia-400/70 bg-fuchsia-950/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-fuchsia-200">
+                  HINTERHALT {hud.ambushBuffRemaining.toFixed(1)}s
+                </span>
+              )}
+              {hud.isHoverMode && (
+                <span className="border border-sky-400/70 bg-sky-950/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-sky-200">
+                  SCHWEBEN · {hud.altitude}m
+                </span>
+              )}
+              {!hud.ambushBuffRemaining && !hud.isHoverMode && (
+                <span className="font-medieval truncate text-xs italic text-amber-200/70">
+                  {hud.upgrades.smithForgedBlade ? '⚔ Schattenstahl-Klinge' : '⚔ Schartiges Eisenschwert'}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="pointer-events-auto cursor-pointer border border-amber-500/50 bg-stone-900/90 px-2 py-0.5 font-display text-[9px] font-semibold tracking-wider text-amber-200 transition hover:border-amber-300 hover:bg-amber-950/80"
+              title="Eigenes VRoid .vrm oder .glb Charaktermodell laden"
+            >
+              .VRM
+            </button>
           </div>
         </div>
+      </div>
 
-        {/* Aktive Buffs (Hinterhalt & Unverwundbarkeit) */}
-        {hud.ambushBuffRemaining > 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-fuchsia-400/55 bg-purple-950/85 px-3 py-1.5 backdrop-blur-md shadow-[0_0_20px_rgba(192,132,252,0.5)]">
-            <Flame className="h-4 w-4 text-fuchsia-300 animate-pulse" />
-            <div className="flex flex-col">
-              <span className="text-[11px] font-bold tracking-wider text-fuchsia-100 uppercase">
-                Schatten-Hinterhalt aktiv
-              </span>
-              <span className="text-[10px] text-purple-200/90">
-                Nächster Hieb kritisch ({hud.ambushBuffRemaining.toFixed(1)}s)
-              </span>
+      {/* ===================================================================
+          OBEN MITTE: ORTSNAME (CINZEL) + BOSS-VAEL / SCHATTEN-ZIEL-BANNER
+          =================================================================== */}
+      <div className="pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
+        {/* Aktuelle Region im echten Mittelalter-RPG-Stil */}
+        <div className="flex items-center gap-3 px-4 py-1">
+          <span className="h-px w-10 bg-gradient-to-r from-transparent to-amber-400/80" />
+          <span className="h-1.5 w-1.5 rotate-45 bg-amber-300/90" />
+          <span className="font-display text-xs font-bold tracking-[0.26em] text-amber-100 uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+            {hud.currentRegion}
+          </span>
+          <span className="h-1.5 w-1.5 rotate-45 bg-amber-300/90" />
+          <span className="h-px w-10 bg-gradient-to-l from-transparent to-amber-400/80" />
+        </div>
+
+        {/* Boss-Lebensbalken (Schatten-Kommandant Vael) */}
+        {hud.activeBoss && (
+          <div className="rpg-panel relative w-[460px] max-w-[90vw] px-5 py-3">
+            <CornerFiligree color="border-red-400/80" />
+            <div className="mb-1 flex items-baseline justify-between">
+              <div>
+                <div className="font-display text-[10px] font-bold tracking-[0.22em] text-amber-300 uppercase">
+                  {hud.activeBoss.title} · Phase {hud.activeBoss.phase === 2 ? 'II' : 'I'}
+                </div>
+                <div className="font-display text-base font-bold tracking-wider text-amber-50">
+                  {hud.activeBoss.name}
+                </div>
+              </div>
+              <div className="font-mono text-xs font-bold text-rose-200">
+                {hud.activeBoss.hp} / {hud.activeBoss.maxHp}
+              </div>
             </div>
+            <div className="rpg-bronze-bar h-3.5 w-full overflow-hidden">
+              <div
+                className="rpg-hp-fill h-full transition-all duration-150"
+                style={{ width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%` }}
+              />
+            </div>
+            {hud.activeBoss.isTelegraphing && (
+              <div className="font-display mt-1 text-center text-[10px] font-bold tracking-[0.22em] text-amber-300 uppercase">
+                ⚠ Schatten-Angriff naht — Ausweichen mit [Shift] oder [E]
+              </div>
+            )}
           </div>
         )}
-        {hud.isInvulnerable && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-300/60 bg-indigo-950/85 px-3 py-1.5 backdrop-blur-md shadow-[0_0_20px_rgba(168,85,247,0.55)]">
-            <Sparkles className="h-4 w-4 text-amber-300 animate-spin" />
-            <span className="text-[11px] font-bold tracking-wider text-amber-100 uppercase">
-              Domäne der Schatten · Unverwundbar
-            </span>
+
+        {/* Schatten-Teleportation Ziel-Banner */}
+        {hud.isShadowAiming && (
+          <div className="rpg-panel relative px-5 py-2 text-center">
+            <CornerFiligree color="border-violet-400" />
+            <div className="font-display text-xs font-bold tracking-[0.22em] text-violet-200 uppercase">
+              Schatten-Sicht · Zeitlupe 0.1×
+            </div>
+            <div className="mt-0.5 text-[11px] text-amber-100/90">
+              {hud.shadowTargetValid
+                ? `Ziel: ${hud.shadowTargetDistance.toFixed(1)}m / ${hud.shadowTeleportMaxRange}m · Linksklick: Teleport · Rechtsklick: Abbruch`
+                : 'Ziel blockiert oder im Wasser — anderen Punkt wählen'}
+            </div>
           </div>
         )}
       </div>
 
-      {/* 7. OBEN RECHTS: GRAFIK-SCHALTER (LOW / MED / HIGH) + FPS + KLICKBARES STORY-QUEST-PANEL */}
-      <div className="fixed top-4 right-4 flex w-80 flex-col gap-2">
-        {/* Grafik-Preset & Live-FPS-Anzeige */}
-        <div className="pointer-events-auto flex items-center justify-between rounded-xl border border-white/15 bg-slate-950/72 px-3 py-1.5 backdrop-blur-md shadow-lg">
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <Gauge
-              className={`h-3.5 w-3.5 ${
-                hud.fps >= 45 ? 'text-emerald-400' : hud.fps >= 28 ? 'text-amber-300' : 'text-rose-400'
-              }`}
-            />
-            <span className="font-mono font-bold text-slate-100">{hud.fps} FPS</span>
+      {/* ===================================================================
+          OBEN RECHTS: PERFORMANCE-LEISTE, SCHNELLREISE [T] & PERGAMENT-QUEST-BANNER
+          =================================================================== */}
+      <div className="absolute top-4 right-4 flex flex-col items-end gap-2">
+        {/* Hammered-Iron Performance- & Schnellreise-Leiste */}
+        <div className="rpg-panel pointer-events-auto relative flex items-center gap-2 px-2.5 py-1.5">
+          <CornerFiligree color="border-amber-500/60" />
+
+          {/* Live FPS & Draw-Calls */}
+          <div className="flex items-center gap-1.5 border-r border-amber-500/25 pr-2 font-mono text-[10px]">
+            <span className={`font-bold ${fpsColor}`}>{hud.fps} FPS</span>
+            <span className="text-stone-400">·</span>
+            <span className="text-amber-200/80" title="Aktive WebGL Draw-Calls">
+              {hud.drawCalls} DC
+            </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <span className="mr-1 text-[10px] font-medium text-slate-400">Grafik:</span>
+          {/* Echter Low / Med / High Schalter */}
+          <div className="flex items-center gap-0.5">
             {QUALITY_OPTIONS.map((opt) => {
-              const active = hud.graphicsQuality === opt.id;
+              const active = hud.graphicsQuality === opt.value;
               return (
                 <button
-                  key={opt.id}
+                  key={opt.value}
                   type="button"
-                  onClick={() => onSetGraphicsQuality(opt.id)}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                  onClick={() => onSetGraphicsQuality(opt.value)}
+                  className={`cursor-pointer px-2 py-0.5 font-display text-[10px] font-bold tracking-wider uppercase transition ${
                     active
-                      ? 'bg-amber-400 text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.45)]'
-                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white'
+                      ? 'border border-amber-300/80 bg-amber-700/80 text-amber-50 shadow-[0_0_8px_rgba(251,191,36,0.3)]'
+                      : 'border border-transparent text-stone-300 hover:border-amber-600/40 hover:text-amber-100'
                   }`}
                 >
                   {opt.label}
@@ -456,479 +439,446 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               );
             })}
           </div>
+
+          {/* Schnellreise-Button [T] */}
+          <button
+            type="button"
+            onClick={() => onToggleFastTravel()}
+            className="ml-1 flex cursor-pointer items-center gap-1 border border-sky-400/70 bg-gradient-to-b from-sky-900/90 to-slate-950 px-2.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-sky-100 uppercase shadow-[0_0_12px_rgba(56,189,248,0.28)] transition hover:border-sky-300 hover:brightness-110"
+            title="Schnellreise-Wegschreine öffnen [T]"
+          >
+            <span>✦</span>
+            <span>Reise [T]</span>
+          </button>
         </div>
 
-        {/* Aktive Story-Kampagne (Klick öffnet Quest-Log [J]) */}
+        {/* Edles Pergament-/Schiefer-Quest-Banner mit Kompass-Symbol */}
         <button
           type="button"
-          onClick={() => onToggleQuestLog(true)}
-          className="pointer-events-auto text-left rounded-2xl border border-amber-300/30 bg-slate-950/70 p-3.5 backdrop-blur-md shadow-[0_8px_32px_rgba(0,0,0,0.45)] hover:border-amber-300/60 hover:bg-slate-950/82 transition cursor-pointer"
+          onClick={() => onToggleQuestLog()}
+          className="rpg-parchment pointer-events-auto relative w-[305px] cursor-pointer px-4 py-3 text-left transition hover:border-amber-300/90"
         >
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Diamond className="h-3.5 w-3.5 fill-amber-400 text-amber-300" />
-              <span className="text-[10px] font-bold tracking-[0.15em] text-amber-300 uppercase">
+          <CornerFiligree color="border-amber-400/80" />
+
+          <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 pb-1.5">
+            <div className="flex items-center gap-2">
+              {/* Kompass-Symbol */}
+              <svg className="h-4 w-4 shrink-0 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="9" />
+                <polygon points="12,5 14.5,12 12,19 9.5,12" fill="currentColor" opacity="0.8" />
+              </svg>
+              <span className="font-display text-[10px] font-bold tracking-[0.16em] text-amber-300 uppercase">
                 {hud.quest.chapterTitle}
               </span>
             </div>
-            <span className="flex items-center gap-1 rounded-md border border-amber-300/35 bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-              <BookOpen className="h-2.5 w-2.5" />
-              [J] Log
+            <span className="border border-amber-500/50 bg-stone-950/90 px-1.5 py-0.5 font-display text-[9px] font-bold text-amber-200">
+              [J]
             </span>
           </div>
 
-          <div className="font-display text-sm font-bold text-slate-50">{hud.quest.title}</div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-200">{hud.quest.objective}</p>
+          <div className="font-display mt-2 text-sm font-bold tracking-wide text-amber-50">
+            {hud.quest.title}
+          </div>
+          <p className="font-medieval mt-0.5 text-[15px] leading-snug text-amber-100/90">
+            {hud.quest.objective}
+          </p>
+          <p className="mt-1 text-[11px] leading-snug text-amber-300/75">
+            {hud.quest.hint}
+          </p>
 
           {hud.quest.target > 1 && (
-            <div className="mt-2.5">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="text-slate-300">{hud.quest.progressLabel ?? 'Fortschritt'}</span>
-                <span className="font-mono font-bold text-amber-300">
+            <div className="mt-2">
+              <div className="mb-0.5 flex items-center justify-between text-[10px] text-amber-200/85">
+                <span className="font-display tracking-wider uppercase">{hud.quest.progressLabel ?? 'Fortschritt'}</span>
+                <span className="font-mono font-bold">
                   {hud.quest.current} / {hud.quest.target}
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/90 border border-white/10">
+              <div className="h-1.5 w-full overflow-hidden border border-amber-600/50 bg-black/80">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-amber-600 to-yellow-300 transition-all duration-300"
                   style={{ width: `${Math.min(100, (hud.quest.current / Math.max(1, hud.quest.target)) * 100)}%` }}
                 />
               </div>
             </div>
           )}
-
-          <div className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-400">
-            <Compass className="h-3 w-3 shrink-0 text-amber-300/80" />
-            <span className="truncate">{hud.quest.hint}</span>
-          </div>
         </button>
-
-        {/* Upgrade-Hinweis nach Kapitel 2 */}
-        {((hud.upgrades.smithAvailable && !hud.upgrades.smithForgedBlade) ||
-          (hud.upgrades.guildAvailable && !hud.upgrades.guildShadowBlessing)) && (
-          <div className="flex items-center gap-2 rounded-xl border border-orange-400/45 bg-orange-950/75 px-3 py-1.5 text-[11px] text-orange-100 backdrop-blur-md">
-            <Hammer className="h-3.5 w-3.5 shrink-0 text-orange-300" />
-            <span>Upgrades bereit bei Schmied Torben &amp; Aldric!</span>
-          </div>
-        )}
       </div>
 
-      {/* 8. MITTE: DEZENTES FADENKREUZ */}
-      {!hud.activeDialogue && !hud.questLogOpen && (
-        <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-          {hud.isShadowAiming ? (
-            <div className="relative flex items-center justify-center">
-              <Crosshair
-                className={`h-8 w-8 transition-transform duration-150 ${
-                  hud.shadowTargetValid
-                    ? 'text-purple-300 scale-110 drop-shadow-[0_0_12px_rgba(192,132,252,0.95)]'
-                    : 'text-rose-400 scale-95 drop-shadow-[0_0_10px_rgba(244,63,94,0.85)]'
-                }`}
-              />
-              <div className="absolute h-2 w-2 rounded-full bg-fuchsia-300 shadow-[0_0_8px_#e879f9]" />
-            </div>
-          ) : (
-            <div className="relative flex items-center justify-center opacity-70">
-              <div className="h-1.5 w-1.5 rounded-full bg-white shadow-[0_0_6px_rgba(0,0,0,0.9)]" />
-              <div className="absolute h-4 w-4 rounded-full border border-white/35" />
-            </div>
-          )}
+      {/* ===================================================================
+          MITTE: DEZENTES FADENKREUZ & SCHWEBENDER INTERAKTIONS-PROMPT [F]
+          =================================================================== */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+        <div
+          className={`flex items-center justify-center rounded-full border transition-all duration-150 ${
+            hud.isShadowAiming
+              ? hud.shadowTargetValid
+                ? 'h-6 w-6 border-violet-300 bg-violet-500/20 shadow-[0_0_16px_rgba(168,85,247,0.9)]'
+                : 'h-6 w-6 border-rose-400 bg-rose-500/20'
+              : 'h-2.5 w-2.5 border-amber-200/75 bg-amber-100/20'
+          }`}
+        >
+          <div className={`h-1 w-1 rounded-full ${hud.isShadowAiming ? 'bg-violet-200' : 'bg-amber-100'}`} />
         </div>
-      )}
+      </div>
 
-      {/* 9. TOAST-BENACHRICHTIGUNG */}
-      {hud.toastMessage && (
-        <div className="fixed top-28 left-1/2 -translate-x-1/2 rounded-full border border-amber-300/45 bg-slate-950/85 px-5 py-2 text-xs font-semibold tracking-wide text-amber-100 backdrop-blur-md shadow-[0_6px_28px_rgba(0,0,0,0.6)]">
-          {hud.toastMessage}
-        </div>
-      )}
-
-      {/* 10. UNTEN RECHTS: VOLLSTÄNDIGE KAMPF-SKILL-LEISTE (Q, E, R, SHIFT) + KOMBO + STEUERUNG */}
-      <div className="fixed right-4 bottom-4 flex flex-col items-end gap-2.5">
-        <div className="flex items-end gap-3">
-          {/* 3-Hit-Klingen-Kombo */}
-          <div className="flex flex-col items-end gap-1 rounded-2xl border border-amber-200/20 bg-slate-950/68 px-3 py-2 backdrop-blur-md">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-widest text-slate-300 uppercase">
-              <Swords className="h-3.5 w-3.5 text-amber-300" />
-              <span>Kombo</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {[1, 2, 3].map((step) => {
-                const active = hud.comboStep >= step;
-                return (
-                  <div
-                    key={step}
-                    className={`flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-bold transition-all duration-150 ${
-                      active
-                        ? step === 3
-                          ? 'border-fuchsia-300 bg-fuchsia-500/40 text-white scale-110 shadow-[0_0_12px_rgba(217,70,239,0.85)]'
-                          : 'border-purple-300 bg-purple-500/35 text-white scale-105 shadow-[0_0_10px_rgba(168,85,247,0.7)]'
-                        : 'border-white/15 bg-slate-900/70 text-slate-500'
-                    }`}
-                  >
-                    {step}
-                  </div>
-                );
-              })}
+      {hud.nearbyInteract && !hud.activeDialogue && !hud.questLogOpen && !hud.fastTravelOpen && (
+        <div
+          className="absolute -translate-x-1/2 -translate-y-full"
+          style={{ left: `${hud.nearbyInteract.screenX}px`, top: `${hud.nearbyInteract.screenY - 12}px` }}
+        >
+          <div className="rpg-parchment relative flex items-center gap-2.5 px-3.5 py-1.5">
+            <CornerFiligree color={hud.nearbyInteract.isStoryTarget ? 'border-amber-300' : 'border-amber-500/70'} />
+            <span className="flex h-6 w-6 items-center justify-center border border-amber-300 bg-amber-700/90 font-display text-xs font-bold text-amber-50">
+              F
+            </span>
+            <div className="leading-tight">
+              <div className="font-display text-xs font-bold tracking-wide text-amber-100">
+                {hud.nearbyInteract.name}
+              </div>
+              <div className="font-medieval text-xs italic text-amber-300/90">
+                {hud.nearbyInteract.actionVerb}
+              </div>
             </div>
           </div>
+        </div>
+      )}
 
-          {/* 4 Kampf-Skills: [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten, [SHIFT] Teleport */}
-          <div className="flex items-end gap-2.5">
-            {hud.skills.map((slot) => {
-              const isUltimate = slot.key === 'R';
-              const r = 24;
-              const circ = 2 * Math.PI * r;
-              const ratio = slot.cooldown / Math.max(0.01, slot.maxCooldown);
-              const dashOffset = circ * (1 - ratio);
-              const notEnoughEnergy = hud.shadowEnergy < slot.energyCost && slot.cooldown <= 0.01;
-
+      {/* ===================================================================
+          UNTEN RECHTS: STEINERNE/METALLENE RUNEN-SKILL-LEISTE (Q / E / R / SHIFT)
+          =================================================================== */}
+      <div className="absolute right-4 bottom-4 flex flex-col items-end gap-2.5">
+        {/* Römische Schwert-Kombo-Anzeige (I · II · III) */}
+        <div className="rpg-panel flex items-center gap-2 px-3 py-1">
+          <span className="font-display text-[9px] font-bold tracking-[0.2em] text-amber-400/90 uppercase">
+            Klingen-Kombo
+          </span>
+          <div className="flex items-center gap-1.5">
+            {ROMAN_COMBO.map((num, i) => {
+              const step = i + 1;
+              const active = hud.comboStep >= step;
               return (
-                <div key={slot.key} className="flex flex-col items-center gap-1">
-                  <div
-                    className={`relative flex items-center justify-center rounded-full border-2 backdrop-blur-md transition-all duration-150 ${
-                      isUltimate ? 'h-16 w-16' : 'h-14 w-14'
-                    } ${
-                      slot.active
-                        ? 'border-fuchsia-300 bg-purple-900/85 scale-105 shadow-[0_0_24px_rgba(217,70,239,0.85)]'
-                        : slot.ready
-                          ? isUltimate
-                            ? 'border-fuchsia-400/80 bg-slate-950/80 shadow-[0_0_20px_rgba(192,132,252,0.55)]'
-                            : 'border-purple-400/65 bg-slate-950/78 shadow-[0_0_14px_rgba(147,51,234,0.38)]'
-                          : 'border-slate-600/50 bg-slate-950/82 opacity-75'
-                    }`}
-                  >
-                    <svg className="absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 56 56">
-                      <circle cx="28" cy="28" r={r} fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="3.2" />
-                      {slot.cooldown > 0.01 && (
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r={r}
-                          fill="none"
-                          stroke={isUltimate ? '#f0abfc' : '#c084fc'}
-                          strokeWidth="3.4"
-                          strokeDasharray={circ}
-                          strokeDashoffset={dashOffset}
-                          strokeLinecap="round"
-                        />
-                      )}
-                    </svg>
-
-                    {slot.cooldown > 0.05 ? (
-                      <span className="font-mono text-xs font-bold text-purple-200">{slot.cooldown.toFixed(1)}</span>
-                    ) : (
-                      renderSkillIcon(slot)
-                    )}
-
-                    {/* Energiekosten oben rechts */}
-                    <span
-                      className={`absolute -top-1.5 -right-1 rounded-full border px-1 text-[8px] font-bold ${
-                        notEnoughEnergy
-                          ? 'border-rose-400/60 bg-rose-950 text-rose-200'
-                          : 'border-purple-400/40 bg-slate-950 text-purple-200'
-                      }`}
-                    >
-                      {slot.energyCost}
-                    </span>
-
-                    {/* Tasten-Badge unten */}
-                    <span
-                      className={`absolute -bottom-2 rounded border px-1.5 py-0.2 text-[9px] font-extrabold tracking-wider ${
-                        isUltimate
-                          ? 'border-fuchsia-300/60 bg-fuchsia-950 text-fuchsia-200'
-                          : 'border-purple-300/45 bg-slate-950 text-purple-200'
-                      }`}
-                    >
-                      {slot.key}
-                    </span>
-                  </div>
-                  <span className="mt-1 max-w-[72px] truncate text-center text-[9px] font-semibold tracking-wide text-slate-200/90 drop-shadow">
-                    {slot.name}
-                  </span>
-                </div>
+                <span
+                  key={num}
+                  className={`flex h-5 w-6 items-center justify-center border font-display text-[11px] font-bold transition-all ${
+                    active
+                      ? 'border-amber-300 bg-gradient-to-b from-amber-500/80 to-red-900/90 text-amber-50 shadow-[0_0_10px_rgba(251,191,36,0.5)]'
+                      : 'border-amber-700/40 bg-stone-950/80 text-stone-500'
+                  }`}
+                >
+                  {num}
+                </span>
               );
             })}
           </div>
         </div>
 
-        {/* Kompakte Steuerungs-Leiste */}
-        <div className="rounded-xl border border-white/12 bg-slate-950/65 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-md">
-          <span className="font-semibold text-amber-200">WASD</span> Laufen
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-200">Alt</span> Gehen
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-200">LMB</span> Kombo
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-purple-300">Q / E / R</span> Skills
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-purple-300">Shift</span> Teleport
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className={hud.isHoverMode ? 'font-bold text-sky-300' : 'font-semibold text-sky-200'}>
-            [V] Schweben{hud.isHoverMode ? ' (AN)' : ''}
-          </span>
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-200">F</span> Interagieren
-          <span className="mx-1.5 text-slate-600">|</span>
-          <span className="font-semibold text-amber-200">J</span> Quest-Log
+        {/* 4 Runen-Fassungen: Q, E, R, SHIFT */}
+        <div className="flex items-end gap-3">
+          {hud.skills.map((skill) => {
+            const onCooldown = skill.cooldown > 0.05;
+            const ratio = onCooldown ? Math.min(1, skill.cooldown / Math.max(0.1, skill.maxCooldown)) : 0;
+            const isUlt = skill.key === 'R';
+            const size = isUlt ? 66 : 58;
+            const r = size / 2 - 4;
+            const circ = 2 * Math.PI * r;
+            const strokeDashoffset = circ * (1 - ratio);
+
+            return (
+              <div key={skill.key} className="flex flex-col items-center gap-1">
+                <div
+                  className={`rpg-rune-socket relative flex items-center justify-center rounded-full border-2 transition-all ${
+                    skill.active
+                      ? 'scale-105 border-violet-300 text-violet-100 shadow-[0_0_20px_rgba(168,85,247,0.75)]'
+                      : skill.ready
+                        ? isUlt
+                          ? 'border-amber-300/90 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
+                          : 'border-amber-500/75 text-amber-100'
+                        : 'border-stone-700 text-stone-500 opacity-75'
+                  }`}
+                  style={{ width: `${size}px`, height: `${size}px` }}
+                >
+                  {/* Innerer gravierter Metallring */}
+                  <span className="pointer-events-none absolute inset-1 rounded-full border border-amber-400/25" />
+
+                  <SkillRuneIcon skillKey={skill.key} />
+
+                  {/* Radiales Cooldown-Overlay */}
+                  {onCooldown && (
+                    <>
+                      <div className="absolute inset-0 rounded-full bg-black/65" />
+                      <svg className="absolute inset-0 -rotate-90" width={size} height={size}>
+                        <circle
+                          cx={size / 2}
+                          cy={size / 2}
+                          r={r}
+                          fill="none"
+                          stroke={isUlt ? '#f59e0b' : '#a855f7'}
+                          strokeWidth="3.5"
+                          strokeDasharray={circ}
+                          strokeDashoffset={strokeDashoffset}
+                        />
+                      </svg>
+                      <span className="font-display relative z-10 text-sm font-bold text-amber-100">
+                        {skill.cooldown.toFixed(1)}
+                      </span>
+                    </>
+                  )}
+
+                  {/* Gravierte Tasten-Plakette */}
+                  <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 border border-amber-400/75 bg-stone-950 px-1.5 py-0.5 font-display text-[9px] font-bold tracking-wider text-amber-200">
+                    {skill.key}
+                  </span>
+                </div>
+                <span className="font-display mt-1 text-[9px] font-semibold tracking-wider text-amber-100/80 uppercase">
+                  {skill.name.split(' ')[0]}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Kompakte gravierte Steuerungsleiste */}
+        <div className="rpg-panel px-3 py-1 text-[10px] text-amber-100/75">
+          <span className="font-bold text-amber-300">WASD</span> Laufen ·{' '}
+          <span className="font-bold text-amber-300">Alt</span> Gehen ·{' '}
+          <span className="font-bold text-amber-300">LMB</span> Kombo ·{' '}
+          <span className="font-bold text-violet-300">Q/E/R/Shift</span> Skills ·{' '}
+          <span className="font-bold text-sky-300">V</span> Schweben ·{' '}
+          <span className="font-bold text-sky-300">T</span> Schnellreise ·{' '}
+          <span className="font-bold text-amber-300">F</span> Interagieren ·{' '}
+          <span className="font-bold text-amber-300">J</span> Chronik
         </div>
       </div>
 
-      {/* 11. INTERAKTIVES STORY-QUEST-LOG MODAL ([J] ODER KLICK AUF QUEST-PANEL) */}
-      {hud.questLogOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/72 p-4 backdrop-blur-md">
-          <div className="w-full max-w-4xl rounded-3xl border border-amber-300/35 bg-slate-950/92 p-6 shadow-[0_20px_70px_rgba(0,0,0,0.85)]">
-            <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-3.5">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-300/45 bg-amber-400/15">
-                  <BookOpen className="h-5 w-5 text-amber-300" />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold tracking-wide text-amber-100">
-                    Chronik von Sonnenfeste · Hauptstory
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Folge dem goldenen Lichtstrahl in der Spielwelt für das aktuelle Kapitelziel.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onToggleQuestLog(false)}
-                className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 hover:text-white transition cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-                <span>Schließen [J / ESC]</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-              {/* Linke 2 Spalten: Alle 3 Kapitel */}
-              <div className="flex flex-col gap-3 md:col-span-2">
-                {hud.quest.chapters.map((ch) => (
-                  <div
-                    key={ch.chapter}
-                    className={`rounded-2xl border p-4 transition ${
-                      ch.status === 'active'
-                        ? 'border-amber-300/55 bg-amber-950/20 shadow-[0_0_24px_rgba(251,191,36,0.12)]'
-                        : ch.status === 'completed'
-                          ? 'border-emerald-400/35 bg-emerald-950/15'
-                          : 'border-white/10 bg-slate-900/55 opacity-65'
-                    }`}
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-display text-sm font-bold text-slate-50">{ch.title}</div>
-                        <div className="text-[11px] text-slate-400">{ch.subtitle}</div>
-                      </div>
-                      <span
-                        className={`flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          ch.status === 'completed'
-                            ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                            : ch.status === 'active'
-                              ? 'border border-amber-300/50 bg-amber-400/20 text-amber-200'
-                              : 'border-white/10 bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {ch.status === 'locked' && <Lock className="h-3 w-3" />}
-                        {ch.status === 'completed'
-                          ? 'Abgeschlossen'
-                          : ch.status === 'active'
-                            ? 'Aktiv'
-                            : 'Gesperrt'}
-                      </span>
-                    </div>
-
-                    <ul className="space-y-1.5 text-xs">
-                      {ch.objectives.map((obj, idx) => (
-                        <li
-                          key={idx}
-                          className={`flex items-start gap-2 ${
-                            obj.done ? 'text-emerald-200/90 line-through decoration-emerald-400/60' : 'text-slate-200'
-                          }`}
-                        >
-                          {obj.done ? (
-                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          ) : (
-                            <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300/70" />
-                          )}
-                          <span>{obj.text}</span>
-                        </li>
-                      ))}
-                    </ul>
-
-                    <div className="mt-2.5 border-t border-white/8 pt-2 text-[11px] text-amber-200/85">
-                      Belohnung: <span className="font-semibold text-amber-100">{ch.rewardText}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Rechte Spalte: Statuswerte & Schmied-/Gilden-Upgrades */}
-              <div className="flex flex-col gap-3">
-                <div className="rounded-2xl border border-white/12 bg-slate-900/75 p-4">
-                  <div className="mb-2.5 text-xs font-bold tracking-wider text-amber-300 uppercase">
-                    Kaels Statuswerte
-                  </div>
-                  <div className="space-y-2 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Stufe &amp; Titel</span>
-                      <span className="font-semibold text-slate-100">Lv. {hud.level}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Maximale HP</span>
-                      <span className="font-mono font-bold text-rose-300">{hud.maxHp}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Angriffskraft</span>
-                      <span className="font-mono font-bold text-orange-300">{hud.attackPower} ANG</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Schatten-Energie</span>
-                      <span className="font-mono font-bold text-purple-300">{hud.maxShadowEnergy}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Besiegte Gegner</span>
-                      <span className="font-mono font-bold text-amber-200">{hud.defeatedCount}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-purple-400/25 bg-slate-900/75 p-4">
-                  <div className="mb-2.5 flex items-center gap-1.5 text-xs font-bold tracking-wider text-purple-300 uppercase">
-                    <Hammer className="h-3.5 w-3.5" />
-                    <span>Gilden- &amp; Schmied-Upgrades</span>
-                  </div>
-                  <div className="space-y-2.5 text-xs">
-                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                      <div className="flex items-center justify-between font-semibold text-slate-100">
-                        <span>Schattenstahl-Klinge</span>
-                        <span
-                          className={`text-[10px] ${
-                            hud.upgrades.smithForgedBlade
-                              ? 'text-emerald-300'
-                              : hud.upgrades.smithAvailable
-                                ? 'text-amber-300'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {hud.upgrades.smithForgedBlade
-                            ? 'Geschmiedet'
-                            : hud.upgrades.smithAvailable
-                              ? 'Bereit bei Torben!'
-                              : 'Ab Kap. 2'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">+12 Angriff · +35 Max HP</div>
-                    </div>
-
-                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
-                      <div className="flex items-center justify-between font-semibold text-slate-100">
-                        <span>Schatten-Segen der Gilde</span>
-                        <span
-                          className={`text-[10px] ${
-                            hud.upgrades.guildShadowBlessing
-                              ? 'text-emerald-300'
-                              : hud.upgrades.guildAvailable
-                                ? 'text-purple-300'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {hud.upgrades.guildShadowBlessing
-                            ? 'Aktiv'
-                            : hud.upgrades.guildAvailable
-                              ? 'Bereit bei Aldric!'
-                              : 'Ab Kap. 2'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">+30 Max Energie · +6 Angriff</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* ===================================================================
+          TOAST-MELDUNG (UNTEN MITTE)
+          =================================================================== */}
+      {hud.toastMessage && !hud.activeDialogue && (
+        <div className="rpg-parchment absolute bottom-24 left-1/2 -translate-x-1/2 px-6 py-2 text-center">
+          <CornerFiligree color="border-amber-300/80" />
+          <span className="font-display text-xs font-bold tracking-[0.14em] text-amber-100">
+            {hud.toastMessage}
+          </span>
         </div>
       )}
 
-      {/* 12. ANIME-DIALOGBOX MIT TYPEWRITER-EFFEKT */}
-      {hud.activeDialogue && currentDialogueLine && (
-        <div className="pointer-events-auto fixed inset-x-0 bottom-7 z-30 flex justify-center px-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-amber-300/35 bg-slate-950/90 p-5 backdrop-blur-xl shadow-[0_14px_48px_rgba(0,0,0,0.75)]">
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span
-                  className="h-3 w-3 rounded-full shadow"
-                  style={{ backgroundColor: hud.activeDialogue.accentColor }}
-                />
-                <span className="font-display text-base font-bold tracking-wide text-amber-100">
-                  {currentDialogueLine.speaker}
-                </span>
-                <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] text-slate-300">
-                  {currentDialogueLine.role}
-                </span>
+      {/* Klick-Hinweis wenn Maus frei ist */}
+      {!hud.isPointerLocked && !hud.activeDialogue && !hud.questLogOpen && !hud.fastTravelOpen && (
+        <button
+          type="button"
+          onClick={onResumePlay}
+          className="rpg-panel pointer-events-auto absolute bottom-4 left-4 cursor-pointer px-4 py-2 text-left transition hover:border-amber-300"
+        >
+          <CornerFiligree color="border-amber-500/70" />
+          <div className="font-display text-xs font-bold tracking-wider text-amber-200 uppercase">
+            Ins Bild klicken · Kamera steuern
+          </div>
+          <div className="font-medieval text-sm italic text-amber-100/75">
+            [ESC] Maus freigeben · [T] Wegschrein-Schnellreise · [V] Freiflug
+          </div>
+        </button>
+      )}
+
+      {/* ===================================================================
+          SCHNELLREISE-WEGSCHREIN MODAL ([T] ODER KLICK AUF [REISE T])
+          =================================================================== */}
+      {hud.fastTravelOpen && (
+        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="rpg-parchment relative w-full max-w-xl p-6">
+            <CornerFiligree color="border-amber-300" />
+            <div className="flex items-center justify-between border-b border-amber-500/35 pb-3">
+              <div>
+                <div className="font-display text-[10px] font-bold tracking-[0.26em] text-sky-300 uppercase">
+                  ✦ Wegschreine des Feuerkönigreichs
+                </div>
+                <h2 className="font-display mt-0.5 text-2xl font-bold tracking-wider text-amber-100">
+                  Schnellreise
+                </h2>
               </div>
-              <span className="text-[11px] text-slate-400">
-                {hud.activeDialogue.lineIndex + 1} / {hud.activeDialogue.lines.length}
-              </span>
-            </div>
-
-            <p className="min-h-[3.5rem] text-sm leading-relaxed text-slate-100">
-              {fullText.slice(0, typedCount)}
-              {!isTypingFinished && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-amber-300" />}
-            </p>
-
-            <div className="mt-4 flex items-center justify-between">
               <button
                 type="button"
-                onClick={onCloseDialogue}
-                className="rounded-lg border border-white/15 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+                onClick={() => onToggleFastTravel(false)}
+                className="cursor-pointer border border-amber-500/60 bg-stone-950 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:border-amber-300"
               >
                 Schließen [ESC]
               </button>
+            </div>
 
-              <div className="flex items-center gap-2">
-                {isLastLine && hud.activeDialogue.actionButtonLabel && hud.activeDialogue.actionType !== 'none' ? (
-                  <button
-                    type="button"
-                    onClick={onDialogueAction}
-                    className="rounded-lg border border-amber-300/60 bg-gradient-to-r from-amber-500 to-yellow-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.45)] hover:brightness-110 transition cursor-pointer"
-                  >
-                    {hud.activeDialogue.actionButtonLabel}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!isTypingFinished) {
-                        setTypedCount(fullText.length);
-                      } else {
-                        onAdvanceDialogue();
-                      }
-                    }}
-                    className="rounded-lg border border-amber-300/45 bg-amber-400/20 px-4 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-400/30 transition cursor-pointer"
-                  >
-                    {isLastLine ? 'Verstanden [F]' : 'Weiter [F]'}
-                  </button>
-                )}
-              </div>
+            <p className="font-medieval mt-2.5 text-base italic text-amber-100/80">
+              Wähle einen entdeckten Wegschrein, um dich augenblicklich zwischen dem Startdorf Aschenbach,
+              den Stadttoren, dem Großen Marktplatz und dem begehbaren Königsschloss zu teleportieren.
+            </p>
+
+            <div className="mt-4 grid gap-2.5">
+              {hud.fastTravelPoints.map((pt) => (
+                <button
+                  key={pt.id}
+                  type="button"
+                  onClick={() => onFastTravelTo(pt.id)}
+                  className="group flex cursor-pointer items-center justify-between border border-amber-600/45 bg-stone-950/85 px-4 py-3 text-left transition hover:border-sky-300 hover:bg-sky-950/35"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sky-300 transition group-hover:scale-125">✦</span>
+                      <span className="font-display text-sm font-bold tracking-wider text-amber-100 group-hover:text-sky-100">
+                        {pt.name}
+                      </span>
+                    </div>
+                    <div className="font-medieval mt-0.5 text-sm italic text-amber-200/75">
+                      {pt.subtitle}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end">
+                    <span className="font-mono text-xs font-bold text-sky-300">{pt.distance} m</span>
+                    <span className="font-display mt-0.5 text-[9px] tracking-widest text-amber-300/80 uppercase">
+                      Reisen →
+                    </span>
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* 13. DEZENTER KLICK-ZUM-SPIELEN HINWEIS */}
-      {!hud.isPointerLocked && !hud.activeDialogue && !hud.questLogOpen && (
-        <div className="pointer-events-auto fixed bottom-6 left-1/2 -translate-x-1/2">
-          <button
-            type="button"
-            onClick={onResumePlay}
-            className="flex items-center gap-2.5 rounded-full border border-amber-300/45 bg-slate-950/78 px-5 py-2.5 text-xs font-semibold text-amber-100 backdrop-blur-md shadow-[0_8px_30px_rgba(0,0,0,0.6)] hover:border-amber-300 hover:bg-slate-900/88 transition cursor-pointer"
-          >
-            <span className="h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-            <span>Klicke ins Spielfenster für Maus-Steuerung (ESC gibt Maus frei)</span>
-          </button>
+      {/* ===================================================================
+          MITTELALTERLICHE KAMPAGNEN-CHRONIK / QUEST-LOG ([J])
+          =================================================================== */}
+      {hud.questLogOpen && (
+        <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="rpg-parchment relative max-h-[86vh] w-full max-w-2xl overflow-y-auto p-6">
+            <CornerFiligree color="border-amber-300" />
+            <div className="flex items-center justify-between border-b border-amber-500/35 pb-3">
+              <div>
+                <div className="font-display text-[10px] font-bold tracking-[0.26em] text-amber-300 uppercase">
+                  Chronik von Sonnenfeste
+                </div>
+                <h2 className="font-display mt-0.5 text-2xl font-bold tracking-wider text-amber-100">
+                  Hauptstory & Ritter-Status
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleQuestLog(false)}
+                className="cursor-pointer border border-amber-500/60 bg-stone-950 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:border-amber-300"
+              >
+                Schließen [J]
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
+              <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Stufe / ANG</div>
+                <div className="font-display mt-1 text-lg font-bold text-amber-100">
+                  Lv.{hud.level} · ⚔ {hud.attackPower}
+                </div>
+              </div>
+              <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Besiegt</div>
+                <div className="font-display mt-1 text-lg font-bold text-amber-100">{hud.defeatedCount}</div>
+              </div>
+              <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Upgrades</div>
+                <div className="font-medieval mt-1 text-sm font-semibold text-amber-200">
+                  {hud.upgrades.smithForgedBlade ? '✓ Klinge ' : '○ Klinge '}
+                  {hud.upgrades.guildShadowBlessing ? '✓ Segen' : '○ Segen'}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {hud.quest.chapters.map((ch) => (
+                <div
+                  key={ch.chapter}
+                  className={`border p-4 ${
+                    ch.status === 'active'
+                      ? 'border-amber-400/75 bg-amber-950/20'
+                      : ch.status === 'completed'
+                        ? 'border-emerald-500/45 bg-emerald-950/15'
+                        : 'border-stone-700/60 bg-stone-950/60 opacity-65'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-sm font-bold tracking-wider text-amber-100">
+                      {ch.title}
+                    </span>
+                    <span className="font-display text-[10px] font-bold tracking-widest text-amber-300 uppercase">
+                      {ch.status === 'completed' ? '✓ Vollendet' : ch.status === 'active' ? '✦ Aktiv' : 'Gesperrt'}
+                    </span>
+                  </div>
+                  <div className="font-medieval text-sm italic text-amber-200/75">{ch.subtitle}</div>
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {ch.objectives.map((obj) => (
+                      <li
+                        key={obj.text}
+                        className={obj.done ? 'text-emerald-300 line-through opacity-80' : 'text-amber-50'}
+                      >
+                        {obj.done ? '✓ ' : '▸ '}
+                        {obj.text}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-2 border-t border-amber-500/20 pt-1.5 text-[11px] text-amber-300/90">
+                    Belohnung: {ch.rewardText}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          MITTELALTERLICHE DIALOGBOX (TYPEWRITER)
+          =================================================================== */}
+      {hud.activeDialogue && currentDialogueLine && (
+        <div className="pointer-events-auto absolute right-6 bottom-6 left-6 z-30 mx-auto max-w-3xl">
+          <div className="rpg-parchment relative px-6 py-5">
+            <CornerFiligree color="border-amber-300" />
+            <div className="flex items-center justify-between border-b border-amber-500/30 pb-2">
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-display text-lg font-bold tracking-wider text-amber-200">
+                  {currentDialogueLine.speaker}
+                </span>
+                <span className="font-medieval text-sm italic text-amber-300/80">
+                  — {currentDialogueLine.role}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseDialogue}
+                className="cursor-pointer border border-amber-600/50 bg-stone-950/90 px-2.5 py-0.5 font-display text-[10px] text-amber-200 hover:border-amber-300"
+              >
+                ESC
+              </button>
+            </div>
+
+            <p className="font-medieval mt-3 min-h-[60px] text-xl leading-relaxed text-amber-50">
+              {typedText}
+              {!isDialogueDoneTyping && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-amber-300" />}
+            </p>
+
+            <div className="mt-3 flex items-center justify-end gap-2.5">
+              {isLastDialogueLine && hud.activeDialogue.actionButtonLabel && hud.activeDialogue.actionType !== 'none' ? (
+                <button
+                  type="button"
+                  onClick={onDialogueAction}
+                  className="cursor-pointer border border-amber-300 bg-gradient-to-b from-amber-600 to-amber-800 px-5 py-2 font-display text-xs font-bold tracking-wider text-amber-50 uppercase shadow-[0_0_16px_rgba(245,158,11,0.35)] hover:brightness-110"
+                >
+                  {hud.activeDialogue.actionButtonLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onAdvanceDialogue}
+                  className="cursor-pointer border border-amber-400/80 bg-stone-900 px-5 py-2 font-display text-xs font-bold tracking-wider text-amber-100 uppercase hover:border-amber-200 hover:bg-amber-950/70"
+                >
+                  {isLastDialogueLine ? 'Abschied nehmen [F]' : 'Weiter [F]'}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

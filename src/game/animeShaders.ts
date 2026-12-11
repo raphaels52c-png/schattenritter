@@ -299,8 +299,8 @@ export function createConfiguredRenderer(
 
 export function getQualityMaxPixelRatio(quality: GraphicsQuality): number {
   if (quality === 'low') return 1.0;
-  if (quality === 'high') return 1.5;
-  return 1.25;
+  if (quality === 'high') return 1.45;
+  return 1.15;
 }
 
 export function applyGraphicsQualityPreset(
@@ -318,27 +318,45 @@ export function applyGraphicsQualityPreset(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
   renderer.setSize(safeW, safeH, false);
 
-  // Hohe Sichtweite (>= 1500!) damit im Schwebemodus [V] weder Himmel noch Schloss abgeschnitten werden!
-  camera.far = quality === 'low' ? 1500 : quality === 'high' ? 2200 : 1800;
+  // Volle 2500m Sichtweite auf allen Stufen (für Dorf-zu-Schloss-Weitblick & Schwebemodus [V])
+  camera.far = 2500;
   camera.aspect = safeW / safeH;
   camera.updateProjectionMatrix();
 
-  skyRig.fog.density = quality === 'low' ? 0.0033 : quality === 'high' ? 0.0023 : 0.003;
+  // Weite, stimmungsvolle Abend-Atmosphäre, damit das kolossale Feuerschloss vom Dorf aus am Horizont sichtbar bleibt
+  skyRig.fog.density = quality === 'low' ? 0.00135 : quality === 'high' ? 0.00088 : 0.0011;
 
-  // ShadowMap-Auflösung (1024 für Low/Medium, 2048 für High) + weiter Shadow-Radius für das Riesenschloss
-  const targetShadowSize = quality === 'high' ? 2048 : 1024;
-  const shadowSpan = quality === 'low' ? 76 : quality === 'high' ? 136 : 104;
+  // Echter Laptop-Performance-Schalter:
+  // Low  -> shadowMap KOMPLETT AUS (50–60 FPS Ziel!)
+  // Med  -> 1024px Schatten nur für Spieler & nahe Umgebung (span 52m)
+  // High -> Volle 2048px Schatten (span 120m)
   const sun = skyRig.sunLight;
-  if (sun.shadow.mapSize.width !== targetShadowSize) {
-    sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
+  if (quality === 'low') {
+    renderer.shadowMap.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+    sun.castShadow = false;
+    if (sun.shadow.map) {
+      sun.shadow.map.dispose();
+      sun.shadow.map = null;
+    }
+  } else {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = true;
+    sun.castShadow = true;
+    const targetShadowSize = quality === 'high' ? 2048 : 1024;
+    const shadowSpan = quality === 'high' ? 120 : 52;
+    if (sun.shadow.mapSize.width !== targetShadowSize) {
+      sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    sun.shadow.camera.left = -shadowSpan;
+    sun.shadow.camera.right = shadowSpan;
+    sun.shadow.camera.top = shadowSpan;
+    sun.shadow.camera.bottom = -shadowSpan;
+    sun.shadow.camera.updateProjectionMatrix();
   }
-  sun.shadow.camera.left = -shadowSpan;
-  sun.shadow.camera.right = shadowSpan;
-  sun.shadow.camera.top = shadowSpan;
-  sun.shadow.camera.bottom = -shadowSpan;
-  sun.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.needsUpdate = true;
 }
 
 export function handleViewportResize(
@@ -359,35 +377,35 @@ export function handleViewportResize(
 
 /**
  * Nahtloser Abendhimmel des Feuerkönigreichs (tiefes warmes Orange-Gold am Horizont
- * zu weichem Abendblau oben + hoch liegende Abendwolken), FogExp2('#1a0f1c', 0.003)
- * und kamera-zentrierter Sky-Dome (Radius 1150 < camera.far >= 1500 -> NIE schwarzer Clip-Kreis!).
+ * zu weichem Abendblau oben + hoch liegende Abendwolken), FogExp2('#1a0f1c')
+ * und kamera-zentrierter Sky-Dome (Radius 1950 < camera.far 2500 -> NIE schwarzer Clip-Kreis!).
  */
 export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
-  const fog = new THREE.FogExp2(0x1a0f1c, 0.003);
+  const fog = new THREE.FogExp2(0x1a0f1c, 0.0011);
   scene.fog = fog;
   scene.background = new THREE.Color(0x1a0f1c);
 
-  // Warmes goldenes Sonnenuntergangslicht aus West-Nordwest (wie im Konzeptbild des Feuerkönigreichs!)
+  // Warmes goldenes Sonnenuntergangslicht aus West-Nordwest
   const sunDirection = new THREE.Vector3(-120, 74, -85);
-  const sunLight = new THREE.DirectionalLight(0xffcb88, 2.62);
+  const sunLight = new THREE.DirectionalLight(0xffcb88, 2.58);
   sunLight.position.copy(sunDirection);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 1024;
   sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 420;
-  sunLight.shadow.camera.left = -104;
-  sunLight.shadow.camera.right = 104;
-  sunLight.shadow.camera.top = 104;
-  sunLight.shadow.camera.bottom = -104;
+  sunLight.shadow.camera.left = -52;
+  sunLight.shadow.camera.right = 52;
+  sunLight.shadow.camera.top = 52;
+  sunLight.shadow.camera.bottom = -52;
   sunLight.shadow.bias = -0.00045;
   sunLight.shadow.normalBias = 0.035;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Warmes Abendhimmels-Fill oben, dezenter dunkler Stein-/Erde-Bounce unten (hält Schatten detailreich)
-  const hemiLight = new THREE.HemisphereLight(0xeba88a, 0x423338, 1.12);
-  hemiLight.position.set(0, 220, 0);
+  // Warmes Abendhimmels-Fill oben, dezenter dunkler Stein-/Erde-Bounce unten
+  const hemiLight = new THREE.HemisphereLight(0xeba88a, 0x423338, 1.15);
+  hemiLight.position.set(0, 260, 0);
   scene.add(hemiLight);
 
   const skyUniforms = {
@@ -401,8 +419,8 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
     uTime: { value: 0 },
   };
 
-  // Radius 1150 liegt stets sicher innerhalb camera.far (1500..2200) und wandert mit der Kamera mit!
-  const skyGeo = new THREE.SphereGeometry(1150, 48, 32);
+  // Radius 1950 liegt stets sicher innerhalb camera.far (2500) und wandert mit der Kamera mit!
+  const skyGeo = new THREE.SphereGeometry(1950, 40, 26);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,

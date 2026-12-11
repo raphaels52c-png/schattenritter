@@ -115,6 +115,14 @@ export interface StoryClueObject {
   group: THREE.Group;
 }
 
+export interface FastTravelPoint {
+  id: string;
+  name: string;
+  subtitle: string;
+  position: THREE.Vector3;
+  spawnYaw: number;
+}
+
 export interface WorldData {
   worldGroup: THREE.Group;
   colliders: BoxCollider[];
@@ -124,6 +132,7 @@ export interface WorldData {
   npcs: NPCData[];
   enemySpawns: EnemySpawnPoint[];
   bridges: BridgeZone[];
+  wayshrines: FastTravelPoint[];
   harborClue: StoryClueObject;
   citadelCourtyardCenter: THREE.Vector3;
   playerSpawn: THREE.Vector3;
@@ -133,10 +142,11 @@ export interface WorldData {
     banners: BannerRef[];
     questDiamond?: THREE.Mesh;
     setGraphicsQuality: (quality: GraphicsQuality) => void;
-    updateEnvironment: (elapsedTime: number, dt: number) => void;
+    updateEnvironment: (elapsedTime: number, dt: number, playerPos?: THREE.Vector3) => void;
   };
   getGroundHeight: (x: number, z: number) => number;
   isWater: (x: number, z: number) => boolean;
+  getRegionName: (x: number, z: number) => string;
 }
 
 export type StoryStepId =
@@ -269,6 +279,9 @@ export interface HUDState {
   moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover';
   quest: QuestState;
   questLogOpen: boolean;
+  fastTravelOpen: boolean;
+  fastTravelPoints: { id: string; name: string; subtitle: string; distance: number }[];
+  currentRegion: string;
   upgrades: PlayerUpgrades;
   nearbyInteract: NearbyInteractInfo | null;
   activeDialogue: ActiveDialogue | null;
@@ -280,6 +293,7 @@ export interface HUDState {
   modelName: string;
   graphicsQuality: GraphicsQuality;
   fps: number;
+  drawCalls: number;
   defeatedCount: number;
   toastMessage: string | null;
 }
