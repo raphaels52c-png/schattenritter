@@ -126,6 +126,9 @@ export interface WorldData {
   bridges: BridgeZone[];
   harborClue: StoryClueObject;
   citadelCourtyardCenter: THREE.Vector3;
+  playerSpawn: THREE.Vector3;
+  worldHalfExtent: number;
+  bossArenaRadius: number;
   animatedObjects: {
     banners: BannerRef[];
     questDiamond?: THREE.Mesh;
@@ -133,6 +136,7 @@ export interface WorldData {
     updateEnvironment: (elapsedTime: number, dt: number) => void;
   };
   getGroundHeight: (x: number, z: number) => number;
+  isWater: (x: number, z: number) => boolean;
 }
 
 export type StoryStepId =

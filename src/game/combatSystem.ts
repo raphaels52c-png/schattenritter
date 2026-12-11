@@ -74,12 +74,8 @@ interface PhantomAfterimage {
   lifetime: number;
 }
 
-const CITADEL_CENTER_X = 0;
-const CITADEL_CENTER_Z = -132;
-const CITADEL_PLATEAU_MAX_R = 24.5;
-
 /**
- * Verwaltet taktische Gegner-KI (Kapitel-2-Späher & mehrphasiger Zitadellen-Boss Vael),
+ * Verwaltet taktische Gegner-KI (Kapitel-2-Späher & mehrphasiger Schloss-Boss Vael),
  * Kampf-Skills (3-Hit-Kombo, Q Schattenhieb, E Schattenvorstoß inkl. Nachbildern,
  * R Domäne der Schatten), Schatten-Teleportation & performante Partikel-VFX.
  */
@@ -87,6 +83,8 @@ export class CombatAndVFXSystem {
   public readonly enemies: EnemyEntity[] = [];
 
   private readonly scene: THREE.Scene;
+  private readonly citadelCenter: THREE.Vector3;
+  private readonly bossArenaRadius: number;
   private readonly particleGeo = new THREE.OctahedronGeometry(0.11, 0);
   private readonly particles: Particle[] = [];
   private readonly shockwaves: ShockwaveRing[] = [];
@@ -116,8 +114,15 @@ export class CombatAndVFXSystem {
   private readonly tmpSeg = new THREE.Vector3();
   private readonly tmpToEnemy = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, spawns: EnemySpawnPoint[]) {
+  constructor(
+    scene: THREE.Scene,
+    spawns: EnemySpawnPoint[],
+    citadelCenter: THREE.Vector3,
+    bossArenaRadius = 34.0
+  ) {
     this.scene = scene;
+    this.citadelCenter = citadelCenter.clone();
+    this.bossArenaRadius = bossArenaRadius;
 
     spawns.forEach((sp, index) => {
       const enemy = this.createEnemyEntity(`enemy_${index}`, sp, index);
@@ -360,12 +365,13 @@ export class CombatAndVFXSystem {
     const boss = this.enemies.find((e) => e.isBoss && e.state !== 'dead');
     if (!boss) return null;
     const dist = boss.position.distanceTo(playerPos);
-    const onCitadelApproach = playerPos.z < -94 && playerPos.y > 3.2;
-    if (dist > 44 && !onCitadelApproach) return null;
+    const onRoyalCourtyard =
+      Math.hypot(playerPos.x - this.citadelCenter.x, playerPos.z - this.citadelCenter.z) < 42 && playerPos.y > 14.5;
+    if (dist > 46 && !onRoyalCourtyard) return null;
 
     return {
       name: boss.name,
-      title: boss.bossPhase === 2 ? 'Zorn der Finsternis · Phase II' : 'Herr der besetzten Zitadelle · Phase I',
+      title: boss.bossPhase === 2 ? 'Zorn der Finsternis · Phase II' : 'Usurpator des Feuerschlosses · Phase I',
       hp: Math.ceil(boss.hp),
       maxHp: boss.maxHp,
       phase: boss.bossPhase,
@@ -757,8 +763,8 @@ export class CombatAndVFXSystem {
 
       const playerInZone =
         enemy.zone === 'citadel'
-          ? playerPos.z < -104 && playerPos.y > 5.5
-          : playerPos.z > 83;
+          ? Math.hypot(playerPos.x - this.citadelCenter.x, playerPos.z - this.citadelCenter.z) < 42 && playerPos.y > 14.5
+          : playerPos.z > 224;
       const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : 16.0;
       const leashRadius = enemy.isBoss ? 34.0 : 30.0;
       const attackRange = enemy.isBoss ? 3.2 : 2.45;
@@ -975,18 +981,20 @@ export class CombatAndVFXSystem {
       let nextX = enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt;
       let nextZ = enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt;
 
-      // Zonen-spezifische Grenzen (Späher bleiben südlich vor dem Tor, Zitadellen-Wachen & Boss auf dem Felsplateau!)
+      // Zonen-spezifische Grenzen (Späher südlich des äußeren Südtors, Boss & Ritter im Inneren Königlichen Burghof!)
       if (enemy.zone === 'citadel') {
-        const dxC = nextX - CITADEL_CENTER_X;
-        const dzC = nextZ - CITADEL_CENTER_Z;
+        const dxC = nextX - this.citadelCenter.x;
+        const dzC = nextZ - this.citadelCenter.z;
         const rC = Math.hypot(dxC, dzC);
-        if (rC > CITADEL_PLATEAU_MAX_R) {
-          nextX = CITADEL_CENTER_X + (dxC / rC) * CITADEL_PLATEAU_MAX_R;
-          nextZ = CITADEL_CENTER_Z + (dzC / rC) * CITADEL_PLATEAU_MAX_R;
+        if (rC > this.bossArenaRadius) {
+          nextX = this.citadelCenter.x + (dxC / rC) * this.bossArenaRadius;
+          nextZ = this.citadelCenter.z + (dzC / rC) * this.bossArenaRadius;
         }
+        nextX = THREE.MathUtils.clamp(nextX, -24.5, 24.5);
+        nextZ = THREE.MathUtils.clamp(nextZ, 3.5, 40.5);
       } else {
-        nextX = THREE.MathUtils.clamp(nextX, -128, 128);
-        nextZ = THREE.MathUtils.clamp(nextZ, 86.0, 144.0);
+        nextX = THREE.MathUtils.clamp(nextX, -185, 185);
+        nextZ = THREE.MathUtils.clamp(nextZ, 229.0, 325.0);
       }
 
       const resolved = this.resolveCircleColliders(nextX, enemy.position.y, nextZ, 0.55, colliders);

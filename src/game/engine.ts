@@ -228,8 +228,8 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    // Near-Plane 0.22 verbessert 24-Bit-Tiefenpuffer gegen Haar-/Stirn-Clipping!
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.22, 370);
+    // Hohe Far-Plane (>= 1500!) verhindert den schwarzen Clip-Kreis im Himmel & im Schwebemodus [V]!
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 1800);
     this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
     this.skyRig = setupLightingAndSky(this.scene);
 
@@ -238,13 +238,19 @@ export class SchattenritterEngine {
     this.scene.add(this.world.worldGroup);
 
     this.player = new PlayerCharacterController(this.scene);
+    this.playerPos.copy(this.world.playerSpawn);
     this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
     this.player.root.position.copy(this.playerPos);
     this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.player.root.quaternion.copy(this.playerQuat);
     this.scene.add(this.player.root);
 
-    this.combat = new CombatAndVFXSystem(this.scene, this.world.enemySpawns);
+    this.combat = new CombatAndVFXSystem(
+      this.scene,
+      this.world.enemySpawns,
+      this.world.citadelCourtyardCenter,
+      this.world.bossArenaRadius
+    );
 
     // Dezenter goldener 3D-Story-Wegpunkt (Lichtstrahl + Bodenring)
     this.waypointBeamMat = new THREE.MeshBasicMaterial({
@@ -640,12 +646,13 @@ export class SchattenritterEngine {
     const dashTotal = 8.4;
     const steps = 12;
 
+    const lim = this.world.worldHalfExtent;
     let curX = startPos.x;
     let curZ = startPos.z;
     for (let s = 1; s <= steps; s++) {
-      const testX = THREE.MathUtils.clamp(curX + (dashDirX * dashTotal) / steps, -148, 148);
-      const testZ = THREE.MathUtils.clamp(curZ + (dashDirZ * dashTotal) / steps, -154, 146);
-      if (this.isDeepCanalWater(testX, testZ)) break;
+      const testX = THREE.MathUtils.clamp(curX + (dashDirX * dashTotal) / steps, -lim, lim);
+      const testZ = THREE.MathUtils.clamp(curZ + (dashDirZ * dashTotal) / steps, -lim, lim);
+      if (this.world.isWater(testX, testZ)) break;
       const res = this.resolvePlayerCollisions(testX, this.playerPos.y, testZ, 0.46);
       if (Math.hypot(res.x - testX, res.z - testZ) > 0.28) {
         curX = res.x;
@@ -770,36 +777,6 @@ export class SchattenritterEngine {
     this.emitHUD();
   }
 
-  private isDeepCanalWater(x: number, z: number): boolean {
-    const r = Math.hypot(x, z);
-    // 1. Innerer Stadtkanal (r = 36.2..50.8m)
-    if (r > 36.2 && r < 50.8) {
-      // Die 4 großen Hauptbrücken (N/S/O/W)
-      if (Math.abs(x) < 4.75 || Math.abs(z) < 4.75) return false;
-      // Die 2 Diagonal-Brücken (SW überdachte Handelsbrücke ang = 2.38, SE Hafen-Bogenbrücke ang = 0.94)
-      for (const bAng of [0.94, 2.38]) {
-        const dx = Math.cos(bAng);
-        const dz = Math.sin(bAng);
-        const along = x * dx + z * dz;
-        const perp = Math.abs(-x * dz + z * dx);
-        if (along > 0 && perp < 4.15) return false;
-      }
-      // Südost-Hafensteg (ang ≈ 0.62 rad, r <= 43.2m)
-      const ang = Math.atan2(z, x);
-      if (Math.abs(ang - 0.62) < 0.14 && r <= 43.2) return false;
-      return true;
-    }
-
-    // 2. Äußerer Wassergraben vor der Ringmauer (r = 85.2..91.4m)
-    if (r > 85.2 && r < 91.4) {
-      // Die 4 äußeren Torbrücken
-      if (Math.abs(x) < 4.9 || Math.abs(z) < 4.9) return false;
-      return true;
-    }
-
-    return false;
-  }
-
   private updateShadowAimRaycast(): void {
     const rayNDC = this.isPointerLocked ? new THREE.Vector2(0, 0) : this.mouseNDC;
     this.raycaster.far = Infinity;
@@ -835,11 +812,12 @@ export class SchattenritterEngine {
       candidate.z = this.playerPos.z + delta.z * ratio;
     }
 
-    candidate.x = THREE.MathUtils.clamp(candidate.x, -148, 148);
-    candidate.z = THREE.MathUtils.clamp(candidate.z, -154, 146);
+    const lim = this.world.worldHalfExtent;
+    candidate.x = THREE.MathUtils.clamp(candidate.x, -lim, lim);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, -lim, lim);
     candidate.y = this.world.getGroundHeight(candidate.x, candidate.z);
 
-    const inWater = this.isDeepCanalWater(candidate.x, candidate.z);
+    const inWater = this.world.isWater(candidate.x, candidate.z);
     const insideWall = this.isPointInsideSolidCollider(candidate.x, candidate.y + 0.5, candidate.z, 0.52);
     const valid = !inWater && !insideWall;
 
@@ -997,15 +975,15 @@ export class SchattenritterEngine {
       },
       {
         chapter: 3,
-        title: 'Kapitel 3 · Belagerung der Zitadelle',
-        subtitle: 'Felsenrampe im Norden & Bosskampf gegen Vael',
+        title: 'Kapitel 3 · Belagerung des Feuerschlosses',
+        subtitle: 'Königsbrücke, Große Treppe & Bosskampf gegen Vael',
         status: ch3Done ? 'completed' : ch2Done ? 'active' : 'locked',
         objectives: [
-          { text: 'Erklimme den Felsenweg zur nördlichen Burg-Zitadelle', done: idx > stepIndex('ch3_climb_citadel') },
+          { text: 'Überquere die Königsbrücke und erklimme den Inneren Burghof', done: idx > stepIndex('ch3_climb_citadel') },
           { text: 'Besiege Schatten-Kommandant Vael (Mehrphasen-Boss)', done: this.bossDefeated },
           { text: 'Kehre siegreich zu Gildenführer Aldric zurück', done: ch3Done },
         ],
-        rewardText: '+570 EP · Titel: Schattenritter von Sonnenfeste',
+        rewardText: '+570 EP · Titel: Schattenritter der Feuer-Dynastie',
       },
     ];
 
@@ -1019,8 +997,8 @@ export class SchattenritterEngine {
           chapter: 1,
           chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
           title: 'Ruf der Abenteurer-Gilde',
-          objective: 'Sprich mit Gildenführer Aldric [F] vor dem Dorfbrunnen.',
-          hint: 'Direkt vor dir am Kathedralenplatz (goldener Diamant)',
+          objective: 'Sprich mit Gildenführer Aldric [F] vor dem Königsbrunnen.',
+          hint: 'Direkt vor dir am Gilden- & Marktplatz (goldener Diamant)',
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1032,8 +1010,8 @@ export class SchattenritterEngine {
           chapter: 1,
           chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
           title: 'Wachgang über die Kanäle',
-          objective: 'Überquere 2 der 4 großen Steinbrücken über den Stadtkanal.',
-          hint: 'Süd-, Nord-, Ost- oder Westbrücke entlang der Hauptstraßen',
+          objective: 'Überquere 2 der großen Königs- oder Kanalbrücken der Ringstadt.',
+          hint: 'Königsbrücken zum Schloss oder Brücken über den zweiten Stadtkanal',
           current: Math.min(2, this.visitedBridges.size),
           target: 2,
           progressLabel: 'Brücken patrouilliert',
@@ -1047,7 +1025,7 @@ export class SchattenritterEngine {
           chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
           title: 'Bericht am äußeren Südtor',
           objective: 'Sprich mit Hauptmann Henrik [F] am südlichen Stadttor.',
-          hint: 'Folge der Südbrücke geradeaus bis zur äußeren Ringmauer',
+          hint: 'Folge der südlichen Hauptstraße bis zur äußeren Ringmauer',
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1060,7 +1038,7 @@ export class SchattenritterEngine {
           chapterTitle: 'Kapitel 2 · Schatten am Kanal',
           title: 'Dunkle Spuren am Hafensteg',
           objective: 'Untersuche die violetten Schattenkristalle am Südost-Hafensteg [F].',
-          hint: 'Südöstliches Kanalufer der Inneninsel (bei Hafenmeister Finn)',
+          hint: 'Südöstliches Ufer des Burggrabens (bei Hafenmeister Finn)',
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1087,7 +1065,7 @@ export class SchattenritterEngine {
           chapterTitle: 'Kapitel 2 · Schatten am Kanal',
           title: 'Kriegsrat der Gilde',
           objective: 'Kehre zu Gildenführer Aldric zurück, um Kapitel 2 abzuschließen.',
-          hint: 'Kathedralenplatz · Schaltet Schmied- & Gilden-Upgrades frei!',
+          hint: 'Gilden- & Marktplatz · Schaltet Schmied- & Gilden-Upgrades frei!',
           current: 5,
           target: 5,
           progressLabel: 'Bereit zur Abgabe',
@@ -1098,9 +1076,9 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
-          title: 'Aufstieg zur Fels-Zitadelle',
-          objective: 'Durchquere das Nordtor und erklimme den Felsenweg zur Zitadelle.',
+          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
+          title: 'Aufstieg ins Königliche Feuerschloss',
+          objective: 'Überquere die Südliche Königsbrücke und steige die Große Treppe zum Inneren Burghof hinauf.',
           hint: 'Tipp: Hole dir erst Upgrades bei Schmied Torben & Aldric!',
           current: 0,
           target: 1,
@@ -1111,13 +1089,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
+          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
           title: 'Duell mit Schatten-Kommandant Vael',
-          objective: 'Besiege den mehrphasigen Boss Schatten-Kommandant Vael auf dem Zitadellenhof!',
+          objective: 'Besiege den mehrphasigen Boss Schatten-Kommandant Vael im Inneren Burghof!',
           hint: 'Weiche seiner violetten Schatten-Nova in Phase II mit [Shift] oder [E] aus!',
           current: this.bossDefeated ? 1 : 0,
           target: 1,
-          progressLabel: 'Zitadellen-Boss',
+          progressLabel: 'Schloss-Boss',
           targetWorldPos,
           chapters,
         };
@@ -1125,10 +1103,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung der Zitadelle',
+          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
           title: 'Triumph über die Finsternis',
-          objective: 'Kehre siegreich zu Gildenführer Aldric am Kathedralenplatz zurück.',
-          hint: 'Kathedralenplatz · Erhalte den Titel Schattenritter von Sonnenfeste',
+          objective: 'Kehre siegreich zu Gildenführer Aldric am Marktplatz zurück.',
+          hint: 'Gilden- & Marktplatz · Erhalte den Titel Schattenritter der Feuer-Dynastie',
           current: 1,
           target: 1,
           progressLabel: 'Vael besiegt',
@@ -1546,12 +1524,13 @@ export class SchattenritterEngine {
         if (this.hp <= 0) {
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
-          this.playerPos.set(0, this.world.getGroundHeight(0, 18.0), 18.0);
+          this.playerPos.copy(this.world.playerSpawn);
+          this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
           this.playerVel.set(0, 0, 0);
           this.isHoverMode = false;
           this.isGrounded = true;
           this.activeSkill = null;
-          this.showToast('Du wurdest zum Kathedralenplatz zurückgebracht.');
+          this.showToast('Du wurdest zum Gilden- & Marktplatz zurückgebracht.');
         }
       }
     );
@@ -1559,16 +1538,18 @@ export class SchattenritterEngine {
     this.combat.updateParticles(rawDt, worldDt);
     this.updateWorldAndNPCs(worldDt);
 
-    // Schattenkamera flüssig am Spieler mitführen (Texel-Snapping gegen Schattenflimmern; im Schwebemodus Stadt im Fokus halten)
+    // Schattenkamera flüssig am Spieler mitführen (Abendsonne aus West-Nordwest, Texel-Snapping gegen Flimmern)
     const snap = 2.0;
     const sx = Math.round(this.playerPos.x / snap) * snap;
     const sz = Math.round(this.playerPos.z / snap) * snap;
-    const sy = Math.min(this.playerPos.y, 12.0);
+    const sy = Math.min(this.playerPos.y, 24.0);
     this.skyRig.sunLight.target.position.set(sx, sy, sz);
-    this.skyRig.sunLight.position.set(sx + 62, sy + 68, sz + 42);
+    this.skyRig.sunLight.position.set(sx - 120, sy + 74, sz - 85);
     this.skyRig.sunLight.target.updateMatrixWorld();
 
     this.updateCamera(rawDt);
+    // Sky-Dome JEDE Frame exakt auf die Kamera zentrieren -> NIEMALS schwarzer Clip-Kreis beim Fliegen!
+    this.skyRig.updateSky(this.worldElapsed, this.camera.position);
 
     for (let i = this.damageItems.length - 1; i >= 0; i--) {
       this.damageItems[i].age += rawDt;
@@ -1586,7 +1567,7 @@ export class SchattenritterEngine {
   }
 
   private updateStoryExplorationTriggers(): void {
-    // Kapitel 1: Kanalbrücken-Patrouille
+    // Kapitel 1: Kanal- & Königsbrücken-Patrouille
     if (this.storyStep === 'ch1_patrol_bridges') {
       for (const bridge of this.world.bridges) {
         if (this.visitedBridges.has(bridge.id)) continue;
@@ -1604,15 +1585,15 @@ export class SchattenritterEngine {
       }
     }
 
-    // Kapitel 3: Ankunft oben auf der Zitadelle
+    // Kapitel 3: Ankunft oben im Inneren Burghof des Königlichen Feuerschlosses
     if (this.storyStep === 'ch3_climb_citadel') {
       const distCitadel = Math.hypot(
         this.playerPos.x - this.world.citadelCourtyardCenter.x,
         this.playerPos.z - this.world.citadelCourtyardCenter.z
       );
-      if (distCitadel < 25.0 && this.playerPos.y > 6.5) {
+      if (distCitadel < 32.0 && this.playerPos.y > 15.0) {
         this.storyStep = 'ch3_defeat_boss';
-        this.showToast('Zitadelle erreicht! Besiege Schatten-Kommandant Vael!');
+        this.showToast('Königlicher Burghof erreicht! Besiege Schatten-Kommandant Vael!');
         this.emitHUD();
       }
     }
@@ -1707,7 +1688,7 @@ export class SchattenritterEngine {
 
     if (this.isHoverMode) {
       this.runHoldDuration = 0;
-      const hoverSpeed = 18.5; // ~2.5x normales Lauftempo für freien Stadt-Überblick!
+      const hoverSpeed = 24.0; // Schneller Panorama-Flug über die 5x größere Stadt & das Riesenschloss!
 
       if (hasMoveInput) {
         const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
@@ -1735,22 +1716,23 @@ export class SchattenritterEngine {
         this.turnLean = THREE.MathUtils.lerp(this.turnLean, 0, Math.min(1, dt * 8));
       }
 
-      // Vertikale Flugsteuerung: Leertaste = Hoch, C oder Strg = Runter
+      // Vertikale Flugsteuerung: Leertaste = Hoch, C oder Strg = Runter (bis 145m über den Schlosstürmen!)
       const ascend = allowInput && this.keys.has('Space');
       const descend =
         allowInput && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
-      const targetVy = (ascend ? 12.8 : 0) - (descend ? 12.8 : 0);
+      const targetVy = (ascend ? 16.0 : 0) - (descend ? 16.0 : 0);
       this.playerVel.y = THREE.MathUtils.lerp(this.playerVel.y, targetVy, 1 - Math.exp(-dt * 7.8));
 
-      let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -158, 158);
-      let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -162, 152);
+      const hoverLim = this.world.worldHalfExtent + 55;
+      let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -hoverLim, hoverLim);
+      let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -hoverLim, hoverLim);
       const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
       nextX = resolved.x;
       nextZ = resolved.z;
 
       const groundY = this.world.getGroundHeight(nextX, nextZ);
       const minHoverY = groundY + 0.55;
-      let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 95.0);
+      let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 145.0);
       if (nextY <= minHoverY + 0.01 && this.playerVel.y < 0) {
         this.playerVel.y = 0;
       }
@@ -1844,8 +1826,9 @@ export class SchattenritterEngine {
     const prevVy = this.playerVel.y;
     this.playerVel.y -= 25.5 * dt;
 
-    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -148, 148);
-    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -154, 146);
+    const lim = this.world.worldHalfExtent;
+    let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -lim, lim);
+    let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -lim, lim);
 
     const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
     nextX = resolved.x;
@@ -2019,9 +2002,9 @@ export class SchattenritterEngine {
 
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const maxNPCVisDist = this.graphicsQuality === 'low' ? 48 : this.graphicsQuality === 'high' ? 115 : 74;
+    const maxNPCVisDist = this.graphicsQuality === 'low' ? 60 : this.graphicsQuality === 'high' ? 145 : 92;
     const maxNPCVisDistSq = maxNPCVisDist * maxNPCVisDist;
-    const shadowDistSq = 28 * 28;
+    const shadowDistSq = 30 * 30;
     const springDistSq = 26 * 26;
 
     for (const npc of this.world.npcs) {
@@ -2067,7 +2050,7 @@ export class SchattenritterEngine {
       }
 
       // Sichtbarkeits- & Schatten-Culling für Laptop-FPS; jeder sichtbare NPC läuft JEDE Frame voll animiert über vrm.update(dt)!
-      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 95 * 95) : maxNPCVisDistSq;
+      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 120 * 120) : maxNPCVisDistSq;
       const isVisible = distSq < visSq;
       npc.group.visible = isVisible;
 
@@ -2104,7 +2087,7 @@ export class SchattenritterEngine {
     this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, smooth);
     this.camDist = THREE.MathUtils.lerp(this.camDist, this.targetCamDist, 1 - Math.exp(-rawDt * 10));
 
-    const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 18.5) : 0;
+    const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 24.0) : 0;
     const desiredFov = this.isShadowAiming
       ? 53
       : this.isHoverMode
