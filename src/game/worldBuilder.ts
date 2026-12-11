@@ -520,7 +520,7 @@ export function buildWorld(): WorldData {
     pushInst(instPavingAccents, Math.cos(ang) * 66.0, ISLAND_Y + 0.015, Math.sin(ang) * 66.0, 1.7, 0.05, 1.0, -ang);
   }
 
-  // Kanal-Ufer-Kollisionen (lassen die 4 Brücken und den Südost-Hafensteg frei!)
+  // Kanal-Ufer-Kollisionen (lassen die 4 Hauptbrücken, SW-Holzdachbrücke, SO-Bogenbrücke & SO-Hafensteg frei!)
   const isBridgeAngle = (ang: number): boolean => {
     const a = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     const cardinals = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
@@ -531,36 +531,69 @@ export function buildWorld(): WorldData {
     }
     return false;
   };
+  const isDiagonalBridgeAngle = (ang: number): boolean => {
+    const a = ((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    for (const c of [0.94, 2.38]) {
+      let diff = Math.abs(a - c);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff < 0.14) return true;
+    }
+    return false;
+  };
 
+  // Innere befestigte Kanal-Ringmauer um die Kathedralen-Insel (exakt wie im Konzeptbild!)
   for (let i = 0; i < 48; i++) {
     const ang = (i / 48) * Math.PI * 2;
-    if (isBridgeAngle(ang)) continue;
-    // Südost-Hafensteg-Eingang (ang ≈ 0.62 rad -> x > 0, z > 0) frei lassen!
+    const onMainBridge = isBridgeAngle(ang);
+    const onDiagBridge = isDiagonalBridgeAngle(ang);
     const isHarborOpening = Math.abs(ang - 0.62) < 0.13;
     const midR = (INNER_ISLAND_R + CANAL_OUTER_R) * 0.5;
-    if (!isHarborOpening) {
-      const ix = Math.cos(ang) * (INNER_ISLAND_R + 1.1);
-      const iz = Math.sin(ang) * (INNER_ISLAND_R + 1.1);
-      colliders.push(createBoxCollider(ix, 0.5, iz, 3.2, 2.2, 3.2));
+
+    if (!onMainBridge && !onDiagBridge && !isHarborOpening) {
+      const ix = Math.cos(ang) * (INNER_ISLAND_R - 0.5);
+      const iz = Math.sin(ang) * (INNER_ISLAND_R - 0.5);
+      const segLen = (2 * Math.PI * INNER_ISLAND_R) / 48 + 0.35;
+      pushInst(instWallBlocks, ix, ISLAND_Y + 2.1, iz, 1.45, 4.2, segLen, -ang);
+      pushInst(instMerlons, Math.cos(ang) * (INNER_ISLAND_R + 0.12), ISLAND_Y + 4.55, Math.sin(ang) * (INNER_ISLAND_R + 0.12), 0.58, 0.95, 1.4, -ang);
+      colliders.push(createBoxCollider(ix, 1.6, iz, 2.4, 4.6, 2.4));
     }
-    const ox = Math.cos(ang) * (CANAL_OUTER_R - 1.1);
-    const oz = Math.sin(ang) * (CANAL_OUTER_R - 1.1);
-    colliders.push(createBoxCollider(ox, 0.5, oz, 3.6, 2.2, 3.6));
-    // Sicherheits-Wasserbarriere in Kanalmitte
-    if (!isHarborOpening) {
-      colliders.push(createBoxCollider(Math.cos(ang) * midR, 0.2, Math.sin(ang) * midR, 4.8, 2.2, 4.8));
+
+    if (!onMainBridge && !onDiagBridge) {
+      const ox = Math.cos(ang) * (CANAL_OUTER_R - 1.1);
+      const oz = Math.sin(ang) * (CANAL_OUTER_R - 1.1);
+      colliders.push(createBoxCollider(ox, 0.5, oz, 3.6, 2.2, 3.6));
+      if (!isHarborOpening) {
+        colliders.push(createBoxCollider(Math.cos(ang) * midR, 0.2, Math.sin(ang) * midR, 4.8, 2.2, 4.8));
+      }
     }
   }
 
+  // Kleine innere Eck-Wachtürme & Torhäuser an der inneren Kanalmauer (wie im Konzeptbild!)
+  for (const ang of [0.34, 1.24, 1.9, 2.78, 3.55, 4.35, 5.12, 5.9]) {
+    const tx = Math.cos(ang) * (INNER_ISLAND_R - 0.4);
+    const tz = Math.sin(ang) * (INNER_ISLAND_R - 0.4);
+    const turret = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7.2, 3.4), castleWallMat);
+    turret.position.set(tx, ISLAND_Y + 3.6, tz);
+    turret.rotation.y = -ang;
+    turret.castShadow = true;
+    addEdgeContours(turret, 28);
+    worldGroup.add(turret);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(2.65, 3.4, 4), roofTileMat);
+    cap.rotation.y = -ang + Math.PI / 4;
+    cap.position.set(tx, ISLAND_Y + 8.9, tz);
+    worldGroup.add(cap);
+    colliders.push(createBoxCollider(tx, ISLAND_Y + 3.5, tz, 3.5, 7.2, 3.5));
+  }
+
   // -------------------------------------------------------------------------
-  // 2. MONUMENTALE GOTISCHE KATHEDRALE (ZENTRUM: x = 0, z = -19)
+  // 2. MONUMENTALE GOTISCHE KATHEDRALE (ZENTRUM: x = 0, z = -19.5)
   // -------------------------------------------------------------------------
   {
     const cz = -19.5;
     const cat = new THREE.Group();
     cat.position.set(0, ISLAND_Y, cz);
 
-    // Gestuftes Eingangs-Podest (begehbar über HeightZone)
+    // Gestuftes Eingangs-Podest (begehbar über exakte HeightZone!)
     const podium = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.2, 23.0), castleTrimMat);
     podium.position.set(0, 0.6, 0);
     podium.castShadow = true;
@@ -568,7 +601,7 @@ export function buildWorld(): WorldData {
     addEdgeContours(podium, 26);
     cat.add(podium);
 
-    // 5 breite Eingangsstufen vorne (+Z)
+    // 5 breite Eingangsstufen vorne (+Z -> Welt z = -5.9 .. -8.6)
     for (let s = 0; s < 5; s++) {
       const stepH = (s + 1) * 0.24;
       const step = new THREE.Mesh(new THREE.BoxGeometry(10.5, stepH, 0.72), castleTrimMat);
@@ -576,6 +609,31 @@ export function buildWorld(): WorldData {
       step.receiveShadow = true;
       cat.add(step);
       walkableMeshes.push(step);
+    }
+
+    // EXAKTE HeightZone für die Kathedralen-Freitreppe & Vorpodest (kein Schweben / Durchclippen!)
+    heightZones.push({
+      minX: -5.4,
+      maxX: 5.4,
+      minZ: cz + 9.8,
+      maxZ: cz + 14.1,
+      getHeight: (_x, z) => {
+        const localZ = z - cz;
+        if (localZ <= 10.6) return ISLAND_Y + 1.2;
+        const t = THREE.MathUtils.clamp((14.0 - localZ) / 3.4, 0, 1);
+        return ISLAND_Y + t * 1.2;
+      },
+    });
+
+    // Zwei ikonische lodernde Feuerschalen auf Steinsockeln vor den Kathedralen-Stufen (wie im Konzeptbild!)
+    for (const side of [-1, 1]) {
+      const ped = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.6, 1.7), castleTrimMat);
+      ped.position.set(side * 6.8, ISLAND_Y + 0.8, cz + 14.8);
+      ped.castShadow = true;
+      addEdgeContours(ped, 28);
+      worldGroup.add(ped);
+      colliders.push(createBoxCollider(side * 6.8, ISLAND_Y + 1.1, cz + 14.8, 1.85, 2.4, 1.85));
+      addBurningBrazier(side * 6.8, ISLAND_Y + 1.6, cz + 14.8, 1.15);
     }
 
     // Hohes gotisches Hauptschiff (Nave) + Dach
@@ -638,7 +696,7 @@ export function buildWorld(): WorldData {
     roseHalo.scale.set(9.2, 9.2, 1);
     cat.add(roseHalo);
 
-    // Zwillings-Glockentürme links & rechts der Fassade (h = 34m)
+    // Zwillings-Glockentürme links & rechts der Fassade (h = 39m)
     for (const side of [-1, 1]) {
       const tx = side * 7.8;
       const tz = 7.5;
@@ -660,7 +718,6 @@ export function buildWorld(): WorldData {
       finial.position.set(tx, 39.8, tz);
       cat.add(finial);
 
-      // Goldene hohe gotische Spitzbogenfenster in den Türmen
       for (const wy of [8.2, 16.5, 22.8]) {
         const winFrame = new THREE.Mesh(new THREE.BoxGeometry(1.55, 3.6, 0.28), goldAccentMat);
         winFrame.position.set(tx, wy, tz + 2.28);
@@ -671,23 +728,32 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // Hoher gotischer Mittelturm / Vierungsturm (h = 48m!) mit goldenem Kreuz
-    const centralBase = new THREE.Mesh(new THREE.BoxGeometry(6.2, 14, 6.2), cathedralStoneMat);
+    // Hoher gotischer Mittelturm mit GOLDENER LEUCHT-LATERNE (exakt wie im Konzeptbild!)
+    const centralBase = new THREE.Mesh(new THREE.BoxGeometry(6.6, 13.5, 6.6), cathedralStoneMat);
     centralBase.position.set(0, 27.5, -2.5);
     centralBase.castShadow = true;
     addEdgeContours(centralBase, 26);
     cat.add(centralBase);
 
-    const centralSpire = new THREE.Mesh(new THREE.ConeGeometry(4.2, 16.5, 8), roofSlateMat);
-    centralSpire.position.set(0, 34.5 + 8.25, -2.5);
+    // Leuchtende goldene Vierungs-Laterne im Zentrum des Turms
+    const lanternCore = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 7.6, 8), goldWindowMat);
+    lanternCore.position.set(0, 31.0, -2.5);
+    cat.add(lanternCore);
+    const lanternHalo = new THREE.Sprite(warmGlowSpriteMat);
+    lanternHalo.position.set(0, 31.2, -2.5);
+    lanternHalo.scale.set(14.5, 14.5, 1);
+    cat.add(lanternHalo);
+
+    const centralSpire = new THREE.Mesh(new THREE.ConeGeometry(4.4, 17.5, 8), goldAccentMat);
+    centralSpire.position.set(0, 34.5 + 8.75, -2.5);
     centralSpire.castShadow = true;
     addEdgeContours(centralSpire, 26);
     cat.add(centralSpire);
 
-    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 0.32), goldAccentMat);
-    crossV.position.set(0, 52.0, -2.5);
-    const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.32, 0.32), goldAccentMat);
-    crossH.position.set(0, 52.7, -2.5);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.34, 3.4, 0.34), goldAccentMat);
+    crossV.position.set(0, 53.2, -2.5);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.34, 0.34), goldAccentMat);
+    crossH.position.set(0, 54.0, -2.5);
     cat.add(crossV, crossH);
 
     // Gotische Strebebögen & leuchtende Seitenfenster an beiden Flanken
@@ -713,12 +779,48 @@ export function buildWorld(): WorldData {
 
     worldGroup.add(cat);
     cameraObstacleMeshes.push(nave, podium);
-    colliders.push(createBoxCollider(0, 9, cz - 0.5, 18.2, 18, 21.6));
+    colliders.push(createBoxCollider(0, 9, cz - 0.5, 18.2, 18, 20.6));
     houseFootprints.push({ minX: -12, maxX: 12, minZ: cz - 14, maxZ: cz + 14 });
 
-    // Freistehende gold-rote Kathedralen-Banner an den beiden Fronttürmen!
     addCastleBanner(-7.8, 17.5, cz + 7.5 + 2.3, 1.85, 6.2, 1);
     addCastleBanner(7.8, 17.5, cz + 7.5 + 2.3, 1.85, 6.2, 1);
+  }
+
+  // 2A. NORDWEST-ABTEI / RATHAUS-BURG AUF DER INNENINSEL (wie links neben der Kathedrale im Konzeptbild!)
+  {
+    const ax = -22.5;
+    const az = -20.0;
+    const abbey = new THREE.Group();
+    abbey.position.set(ax, ISLAND_Y, az);
+    abbey.rotation.y = 0.35;
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(12.5, 2.2, 9.6), castleMossyMat);
+    plinth.position.y = 1.1;
+    abbey.add(plinth);
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(11.0, 9.4, 8.0), cathedralStoneMat);
+    hall.position.y = 6.9;
+    hall.castShadow = true;
+    addEdgeContours(hall, 28);
+    abbey.add(hall);
+    const hallRoof = new THREE.Mesh(new THREE.ConeGeometry(7.2, 5.4, 4), roofSlateMat);
+    hallRoof.rotation.y = Math.PI / 4;
+    hallRoof.scale.set(1.25, 1, 0.9);
+    hallRoof.position.y = 14.3;
+    abbey.add(hallRoof);
+    for (const tx of [-4.6, 4.6]) {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(3.2, 15.5, 3.2), cathedralStoneMat);
+      t.position.set(tx, 7.75, 2.4);
+      t.castShadow = true;
+      abbey.add(t);
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(2.5, 6.2, 4), roofSlateMat);
+      sp.rotation.y = Math.PI / 4;
+      sp.position.set(tx, 18.6, 2.4);
+      abbey.add(sp);
+    }
+    worldGroup.add(abbey);
+    cameraObstacleMeshes.push(hall);
+    colliders.push(createBoxCollider(ax, ISLAND_Y + 6, az, 12.6, 14, 10.2));
+    houseFootprints.push({ minX: ax - 8, maxX: ax + 8, minZ: az - 7, maxZ: az + 7 });
   }
 
   // -------------------------------------------------------------------------
@@ -916,10 +1018,123 @@ export function buildWorld(): WorldData {
   buildStoneBridge('bridge_east', 'Ostbrücke', 1, 0);
   buildStoneBridge('bridge_west', 'Westbrücke', -1, 0);
 
+  // Zusätzliche ikonische Diagonal-Brücken aus dem Konzeptbild:
+  // 1) Südwestliche überdachte Fachwerkbrücke (Ponte-Vecchio-Stil!) bei ang = 2.38 rad
+  // 2) Südöstliche Steinbogenbrücke bei ang = 0.94 rad
+  const buildDiagonalBridge = (id: string, label: string, angle: number, covered: boolean) => {
+    const startR = INNER_ISLAND_R - 1.0;
+    const endR = CANAL_OUTER_R + 1.0;
+    const span = endR - startR;
+    const midR = (startR + endR) * 0.5;
+    const width = 7.4;
+    const archRise = 1.35;
+    const dirX = Math.cos(angle);
+    const dirZ = Math.sin(angle);
+    const cx = dirX * midR;
+    const cz = dirZ * midR;
+
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    g.rotation.y = Math.atan2(dirX, dirZ);
+
+    const segs = 8;
+    const segLen = span / segs;
+    for (let i = 0; i < segs; i++) {
+      const t = (i + 0.5) / segs;
+      const deckY = ISLAND_Y + Math.sin(t * Math.PI) * archRise;
+      const lz = -span / 2 + t * span;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.45, segLen + 0.14), plazaStoneMat);
+      slab.position.set(0, deckY - 0.22, lz);
+      slab.receiveShadow = true;
+      slab.castShadow = true;
+      g.add(slab);
+      walkableMeshes.push(slab);
+
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.92, segLen + 0.08), castleTrimMat);
+        rail.position.set(side * (width / 2 - 0.24), deckY + 0.42, lz);
+        g.add(rail);
+      }
+    }
+
+    for (const pz of [-5.2, 0, 5.2]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, 3.2, 1.3), castleMossyMat);
+      pier.position.set(0, WATER_Y + 0.5, pz);
+      g.add(pier);
+    }
+
+    if (covered) {
+      // Überdachte Fachwerk-Galerie mit rotem Ziegeldach über der SW-Brücke!
+      for (const side of [-1, 1]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.8, span - 1.2), plasterOchreMat);
+        wall.position.set(side * (width / 2 - 0.2), ISLAND_Y + archRise + 1.8, 0);
+        wall.castShadow = true;
+        g.add(wall);
+        const slope = new THREE.Mesh(new THREE.BoxGeometry(width * 0.62, 0.24, span + 0.6), roofTileMat);
+        slope.position.set(side * (width * 0.26), ISLAND_Y + archRise + 4.15, 0);
+        slope.rotation.z = -side * 0.52;
+        slope.castShadow = true;
+        g.add(slope);
+      }
+    }
+
+    worldGroup.add(g);
+    bridges.push({ id, label, center: new THREE.Vector3(cx, ISLAND_Y + archRise, cz), radius: 6.5 });
+
+    // Begehbare Diagonal-HeightZone (prüft lokalen Abstand zur Brückenachse!)
+    heightZones.push({
+      minX: Math.min(dirX * startR, dirX * endR) - 4.8,
+      maxX: Math.max(dirX * startR, dirX * endR) + 4.8,
+      minZ: Math.min(dirZ * startR, dirZ * endR) - 4.8,
+      maxZ: Math.max(dirZ * startR, dirZ * endR) + 4.8,
+      getHeight: (x, z) => {
+        const along = x * dirX + z * dirZ;
+        const perp = Math.abs(-x * dirZ + z * dirX);
+        if (perp <= width * 0.56 && along >= startR && along <= endR) {
+          const t = THREE.MathUtils.clamp((along - startR) / span, 0, 1);
+          return ISLAND_Y + Math.sin(t * Math.PI) * archRise;
+        }
+        const r = Math.hypot(x, z);
+        if (r <= INNER_ISLAND_R || r >= CANAL_OUTER_R) return ISLAND_Y;
+        return 0;
+      },
+    });
+  };
+
+  buildDiagonalBridge('bridge_sw_covered', 'Überdachte Handelsbrücke', 2.38, true);
+  buildDiagonalBridge('bridge_se_arched', 'Hafen-Bogenbrücke', 0.94, false);
+
+  // Zusätzliche dekorative Holz-Anlegestege rund um den Kanal (wie im Konzeptbild!)
+  for (const [dockAng, fromOuter] of [
+    [1.82, false],
+    [2.82, true],
+    [3.55, false],
+    [4.28, true],
+    [5.85, false],
+  ] as [number, boolean][]) {
+    const dx = Math.cos(dockAng);
+    const dz = Math.sin(dockAng);
+    const rDock = fromOuter ? CANAL_OUTER_R - 2.6 : INNER_ISLAND_R + 2.6;
+    const dg = new THREE.Group();
+    dg.position.set(dx * rDock, WATER_Y + 0.58, dz * rDock);
+    dg.rotation.y = Math.atan2(dx, dz);
+    const dDeck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.2, 5.6), woodMat);
+    dDeck.receiveShadow = true;
+    dg.add(dDeck);
+    for (const sx of [-1.5, 1.5]) {
+      for (const sz of [-2.2, 2.2]) {
+        const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.8, 6), darkTimberMat);
+        pil.position.set(sx, -0.5, sz);
+        dg.add(pil);
+      }
+    }
+    worldGroup.add(dg);
+  }
+
   // Begehbarer Holz-Hafensteg am südöstlichen Kanalufer (Kapitel-2-Untersuchungsort!)
   let harborClue: StoryClueObject;
   {
-    const ang = 0.62; // Südost (x ≈ +29.5, z ≈ +20.9)
+    const ang = 0.62;
     const dirX = Math.cos(ang);
     const dirZ = Math.sin(ang);
     const pierGroup = new THREE.Group();
@@ -941,7 +1156,6 @@ export function buildWorld(): WorldData {
     pierGroup.add(deck);
     walkableMeshes.push(deck);
 
-    // Holzpfähle ins Wasser
     for (const sx of [-2.2, 2.2]) {
       for (const sz of [-3.6, 0, 3.6]) {
         const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.5, 7), darkTimberMat);
@@ -951,7 +1165,6 @@ export function buildWorld(): WorldData {
     }
     worldGroup.add(pierGroup);
 
-    // Begehbare Höhe auf dem Steg
     heightZones.push({
       minX: Math.min(pierStartX, pierEndX) - 3.6,
       maxX: Math.max(pierStartX, pierEndX) + 3.6,
@@ -965,7 +1178,6 @@ export function buildWorld(): WorldData {
       },
     });
 
-    // Verdächtige Schatten-Spuren (Kapitel-2-Story-Objekt auf dem Hafensteg!)
     const cluePos = new THREE.Vector3(dirX * 39.2, -0.06, dirZ * 39.2);
     const clueGroup = new THREE.Group();
     clueGroup.position.copy(cluePos);
@@ -1006,13 +1218,13 @@ export function buildWorld(): WorldData {
     };
   }
 
-  // 8 vertäute Segel- & Ruderboote auf dem Wasserkanal!
+  // 18 vertäute Segel- & Ruderboote auf dem Wasserkanal (belebtes Kanalbild!)
   const addCanalBoat = (angle: number, radius: number, isSailboat: boolean) => {
     const boat = new THREE.Group();
     const bx = Math.cos(angle) * radius;
     const bz = Math.sin(angle) * radius;
     boat.position.set(bx, WATER_Y + 0.16, bz);
-    boat.rotation.y = -angle; // Tangential entlang des Kanals
+    boat.rotation.y = -angle;
 
     const hullLen = isSailboat ? 5.6 : 3.4;
     const hullW = isSailboat ? 1.85 : 1.25;
@@ -1021,7 +1233,6 @@ export function buildWorld(): WorldData {
     addEdgeContours(hull, 28);
     boat.add(hull);
 
-    // Zugespitzter Bug
     const prow = new THREE.Mesh(new THREE.ConeGeometry(hullW * 0.56, 1.4, 4), darkTimberMat);
     prow.rotation.x = Math.PI / 2;
     prow.rotation.y = Math.PI / 4;
@@ -1054,14 +1265,24 @@ export function buildWorld(): WorldData {
   };
 
   const boatSpecs: [number, number, boolean][] = [
-    [0.36, 43.0, true],
-    [0.92, 44.5, false],
-    [1.22, 42.5, true],
-    [1.95, 43.5, true],
-    [2.52, 44.0, false],
-    [3.52, 43.2, true],
-    [4.22, 44.2, false],
-    [5.22, 43.0, true],
+    [0.24, 43.2, true],
+    [0.44, 46.8, false],
+    [0.76, 44.5, false],
+    [1.18, 42.5, true],
+    [1.36, 46.2, false],
+    [1.82, 43.4, true],
+    [2.05, 46.5, false],
+    [2.64, 43.8, true],
+    [2.84, 46.0, false],
+    [3.38, 43.0, true],
+    [3.65, 45.8, false],
+    [3.92, 42.6, true],
+    [4.24, 45.2, false],
+    [4.46, 42.8, true],
+    [5.04, 43.5, true],
+    [5.35, 46.2, false],
+    [5.68, 42.8, true],
+    [6.02, 45.5, false],
   ];
   for (const [ba, br, isSail] of boatSpecs) addCanalBoat(ba, br, isSail);
 
@@ -1268,6 +1489,248 @@ export function buildWorld(): WorldData {
       sign: spec.sign,
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 4A. DICHTE INSTANCED-ALTSTADTGASSEN (~105 MEHRSTÖCKIGE FACHWERKHÄUSER IN NUR 7 DRAW-CALLS!)
+  // Füllt Inneninsel, doppelten äußeren Stadtring & Vorstädte exakt wie im Konzeptbild!
+  // -------------------------------------------------------------------------
+  {
+    const randCity = seededRand(8842);
+    const iBaseList: THREE.Matrix4[] = [];
+    const iPlasterList: { m: THREE.Matrix4; col: number }[] = [];
+    const iTimberList: THREE.Matrix4[] = [];
+    const iRoofRedList: THREE.Matrix4[] = [];
+    const iRoofSlateList: THREE.Matrix4[] = [];
+    const iWindowList: THREE.Matrix4[] = [];
+    const iChimneyList: THREE.Matrix4[] = [];
+    const iFlowerList: THREE.Matrix4[] = [];
+
+    const wallPalette = [0xf2e8d4, 0xe8d4ab, 0xddd9c8, 0xe6cbb2, 0xcfd6c6];
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+    const tmpE = new THREE.Euler();
+
+    const addPart = (list: THREE.Matrix4[], x: number, y: number, z: number, sx: number, sy: number, sz: number, rx: number, ry: number, rz: number) => {
+      tmpE.set(rx, ry, rz, 'YXZ');
+      tmpQ.setFromEuler(tmpE);
+      tmpP.set(x, y, z);
+      tmpS.set(sx, sy, sz);
+      tmpM.compose(tmpP, tmpQ, tmpS);
+      list.push(tmpM.clone());
+    };
+
+    const isBlockedCitySpot = (x: number, z: number, pad: number): boolean => {
+      // Hauptstraßen (N/S/O/W), Diagonalbrücken-Zufahrten & Hafensteg frei halten!
+      if (Math.abs(x) < 7.4 || Math.abs(z) < 7.4) return true;
+      const ang = ((Math.atan2(z, x) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      if (Math.abs(ang - 0.62) < 0.16 && Math.hypot(x, z) < 56) return true; // Hafensteg-Zufahrt
+      if (Math.abs(ang - 0.94) < 0.14 || Math.abs(ang - 2.38) < 0.14) return true; // Diagonalbrücken-Gassen
+      // Zentraler Kathedralen- & Marktplatz frei halten
+      if (x > -19 && x < 19 && z > -28 && z < 26) return true;
+      // Schmiede frei halten
+      if (Math.hypot(x - 20.8, z - 16.5) < 7.5) return true;
+      // Bestehende Hero-Häuser & Gebäude-Footprints nicht überschneiden
+      for (const fp of houseFootprints) {
+        if (x > fp.minX - pad && x < fp.maxX + pad && z > fp.minZ - pad && z < fp.maxZ + pad) return true;
+      }
+      return false;
+    };
+
+    const placeInstancedHouse = (hx: number, hz: number, yBase: number, w: number, d: number, h: number, rotY: number) => {
+      const baseH = h * 0.36;
+      const upperH = h - baseH;
+      const upperW = w + 0.42;
+      const upperD = d + 0.42;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      const toWorld = (lx: number, ly: number, lz: number): [number, number, number] => [
+        hx + lx * cosR + lz * sinR,
+        yBase + ly,
+        hz - lx * sinR + lz * cosR,
+      ];
+
+      // 1. Steinsockel
+      addPart(iBaseList, hx, yBase + baseH * 0.5, hz, w, baseH, d, 0, rotY, 0);
+      // 2. Vorkragendes verputztes Obergeschoss (mit sanfter Farbvariation!)
+      tmpE.set(0, rotY, 0, 'YXZ');
+      tmpQ.setFromEuler(tmpE);
+      tmpP.set(hx, yBase + baseH + upperH * 0.5, hz);
+      tmpS.set(upperW, upperH, upperD);
+      tmpM.compose(tmpP, tmpQ, tmpS);
+      iPlasterList.push({ m: tmpM.clone(), col: wallPalette[Math.floor(randCity() * wallPalette.length)] });
+
+      // 3. Fachwerk-Gurtbalken (unten & oben)
+      addPart(iTimberList, hx, yBase + baseH + 0.08, hz, upperW + 0.16, 0.24, upperD + 0.16, 0, rotY, 0);
+      addPart(iTimberList, hx, yBase + h - 0.1, hz, upperW + 0.16, 0.24, upperD + 0.16, 0, rotY, 0);
+
+      // 4. Steiles rotes Ziegel- oder Schiefer-Satteldach (2 Dachschrägen)
+      const roofRise = Math.max(2.4, d * 0.48);
+      const halfRun = upperD * 0.5 + 0.65;
+      const slopeLen = Math.hypot(halfRun, roofRise);
+      const slopeAng = Math.atan2(roofRise, halfRun);
+      const roofBucket = randCity() < 0.78 ? iRoofRedList : iRoofSlateList;
+
+      const [rfx, rfy, rfz] = toWorld(0, h + roofRise * 0.48, halfRun * 0.48);
+      addPart(roofBucket, rfx, rfy, rfz, upperW + 0.95, 0.28, slopeLen, slopeAng, rotY, 0);
+      const [rbx, rby, rbz] = toWorld(0, h + roofRise * 0.48, -halfRun * 0.48);
+      addPart(roofBucket, rbx, rby, rbz, upperW + 0.95, 0.28, slopeLen, -slopeAng, rotY, 0);
+
+      // 5. Warme Fenster an Vorder- & Rückseite + Blumenkasten
+      for (const sideZ of [1, -1]) {
+        for (const wx of [-upperW * 0.24, upperW * 0.24]) {
+          const [fx, fy, fz] = toWorld(wx, baseH + upperH * 0.52, sideZ * (upperD * 0.5 + 0.06));
+          addPart(iWindowList, fx, fy, fz, 1.02, 1.18, 0.12, 0, rotY, 0);
+        }
+        const [flx, fly, flz] = toWorld(0, baseH + upperH * 0.25, sideZ * (upperD * 0.5 + 0.2));
+        addPart(iFlowerList, flx, fly, flz, 1.25, 0.28, 0.34, 0, rotY, 0);
+      }
+
+      // 6. Schornstein
+      const [cx, cy, cz] = toWorld(w * 0.28, h + roofRise * 0.68, -d * 0.16);
+      addPart(iChimneyList, cx, cy, cz, 0.85, 2.2, 0.85, 0, rotY, 0);
+
+      const rad = Math.hypot(w, d) * 0.42;
+      colliders.push(createBoxCollider(hx, yBase + h * 0.5, hz, rad * 1.42, h + 1.0, rad * 1.42));
+      houseFootprints.push({ minX: hx - rad - 0.55, maxX: hx + rad + 0.55, minZ: hz - rad - 0.55, maxZ: hz + rad + 0.55 });
+    };
+
+    // A) Dicht bebaute Altstadt-Quartiere auf der INNENINSEL (r = 21..30m rund um Kathedrale & Markt)
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2 + 0.08;
+      const r = i % 2 === 0 ? 27.5 : 23.2;
+      const hx = Math.cos(ang) * r;
+      const hz = Math.sin(ang) * r;
+      if (isBlockedCitySpot(hx, hz, 2.2)) continue;
+      const w = 5.4 + randCity() * 2.2;
+      const d = 4.8 + randCity() * 1.8;
+      const h = 5.8 + randCity() * 3.0;
+      placeInstancedHouse(hx, hz, ISLAND_Y, w, d, h, Math.atan2(-hx, -hz) + (randCity() - 0.5) * 0.25);
+    }
+
+    // B) DOPPELTER DICHTER ALTSTADTRING zwischen Kanal (r=51m) & Ringmauer (r=82m) -> 2 enge Häuserringe mit Gasse dazwischen!
+    for (const [ringR, count] of [
+      [56.2, 46],
+      [75.4, 58],
+      [65.5, 26],
+    ] as [number, number][]) {
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (ringR === 75.4 ? 0.05 : 0.02);
+        const hx = Math.cos(ang) * (ringR + (randCity() - 0.5) * 1.4);
+        const hz = Math.sin(ang) * (ringR + (randCity() - 0.5) * 1.4);
+        if (isBlockedCitySpot(hx, hz, 1.4)) continue;
+        const w = 5.8 + randCity() * 2.4;
+        const d = 5.0 + randCity() * 1.8;
+        const h = 5.6 + randCity() * 3.6;
+        // Häuser blicken zur ringförmigen Altstadt-Gasse!
+        const faceYaw = ringR < 64 ? Math.atan2(hx, hz) : Math.atan2(-hx, -hz);
+        placeInstancedHouse(hx, hz, ISLAND_Y, w, d, h, faceYaw + (randCity() - 0.5) * 0.2);
+      }
+    }
+
+    // C) Kleine Vorstadt-Häusergruppen vor dem West-, Ost- & Nordwest-Tor (wie im Konzeptbild!)
+    for (const [subAngStart, subAngEnd, subCount] of [
+      [2.6, 3.05, 6],
+      [3.25, 3.85, 7],
+      [0.2, 0.72, 6],
+      [5.55, 6.08, 6],
+    ] as [number, number, number][]) {
+      for (let i = 0; i < subCount; i++) {
+        const t = i / Math.max(1, subCount - 1);
+        const ang = THREE.MathUtils.lerp(subAngStart, subAngEnd, t);
+        const r = 97.5 + (i % 2) * 8.0 + randCity() * 2.5;
+        const hx = Math.cos(ang) * r;
+        const hz = Math.sin(ang) * r;
+        if (Math.hypot(hx, hz - -132) < 42 || Math.hypot(hx, hz - 112) < 22) continue;
+        placeInstancedHouse(hx, hz, 0, 5.4 + randCity() * 2.0, 4.6 + randCity() * 1.6, 4.8 + randCity() * 2.2, Math.atan2(-hx, -hz));
+      }
+    }
+
+    // Alle ~100 Altstadthäuser in nur 7 InstancedMeshes auf die GPU laden (60 FPS Laptop-Performance!)
+    const finalizeSimpleInst = (list: THREE.Matrix4[], geo: THREE.BufferGeometry, mat: THREE.Material, castShadow: boolean, addCamObs = false) => {
+      if (list.length === 0) return;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      im.castShadow = castShadow;
+      im.receiveShadow = true;
+      for (let i = 0; i < list.length; i++) im.setMatrixAt(i, list[i]);
+      im.instanceMatrix.needsUpdate = true;
+      worldGroup.add(im);
+      if (addCamObs) cameraObstacleMeshes.push(im);
+    };
+
+    finalizeSimpleInst(iBaseList, new THREE.BoxGeometry(1, 1, 1), castleMossyMat, true, true);
+    if (iPlasterList.length > 0) {
+      const plasterInstMat = makeMatFromBundle(textures.plasterCream, { color: 0xffffff, normalScale: 0.55, roughness: 0.85, rimStrength: 0.24 });
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), plasterInstMat, iPlasterList.length);
+      im.castShadow = true;
+      im.receiveShadow = true;
+      const cTmp = new THREE.Color();
+      for (let i = 0; i < iPlasterList.length; i++) {
+        im.setMatrixAt(i, iPlasterList[i].m);
+        cTmp.setHex(iPlasterList[i].col);
+        im.setColorAt(i, cTmp);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      worldGroup.add(im);
+      cameraObstacleMeshes.push(im);
+    }
+    finalizeSimpleInst(iTimberList, new THREE.BoxGeometry(1, 1, 1), darkTimberMat, false);
+    finalizeSimpleInst(iRoofRedList, new THREE.BoxGeometry(1, 1, 1), roofTileMat, true, true);
+    finalizeSimpleInst(iRoofSlateList, new THREE.BoxGeometry(1, 1, 1), roofSlateMat, true, true);
+    finalizeSimpleInst(iWindowList, new THREE.BoxGeometry(1, 1, 1), windowGlowMat, false);
+    finalizeSimpleInst(iChimneyList, new THREE.BoxGeometry(1, 1, 1), castleWallMat, false);
+    finalizeSimpleInst(iFlowerList, new THREE.BoxGeometry(1, 1, 1), createAnimeToonMaterial({ color: 0x4ca64c, roughness: 0.88 }), false);
+
+    // 2 charmante Viertel-Kapellen mit spitzen Kirchtürmen im äußeren Stadtring (wie im Konzeptbild!)
+    for (const [cx, cz] of [
+      [-58, 34],
+      [60, -24],
+    ]) {
+      const chap = new THREE.Group();
+      chap.position.set(cx, ISLAND_Y, cz);
+      const nave = new THREE.Mesh(new THREE.BoxGeometry(7.2, 8.2, 10.5), cathedralStoneMat);
+      nave.position.y = 4.1;
+      nave.castShadow = true;
+      addEdgeContours(nave, 28);
+      chap.add(nave);
+      const spireTower = new THREE.Mesh(new THREE.BoxGeometry(3.4, 15.5, 3.4), cathedralStoneMat);
+      spireTower.position.set(0, 7.75, 4.0);
+      spireTower.castShadow = true;
+      chap.add(spireTower);
+      const spireRoof = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 4), roofSlateMat);
+      spireRoof.rotation.y = Math.PI / 4;
+      spireRoof.position.set(0, 19.75, 4.0);
+      chap.add(spireRoof);
+      worldGroup.add(chap);
+      colliders.push(createBoxCollider(cx, ISLAND_Y + 5, cz, 8.0, 12, 11.2));
+    }
+
+    // Mittelalterliche Holzkarren in den Gassen & am Markt
+    const buildCart = (kx: number, kz: number, rotY: number) => {
+      const cart = new THREE.Group();
+      cart.position.set(kx, ISLAND_Y, kz);
+      cart.rotation.y = rotY;
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 2.3), woodMat);
+      bed.position.y = 0.78;
+      bed.castShadow = true;
+      cart.add(bed);
+      const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.14, 10);
+      wheelGeo.rotateZ(Math.PI / 2);
+      for (const sx of [-0.82, 0.82]) {
+        const wh = new THREE.Mesh(wheelGeo, darkTimberMat);
+        wh.position.set(sx, 0.45, 0);
+        cart.add(wh);
+      }
+      worldGroup.add(cart);
+      colliders.push(createBoxCollider(kx, ISLAND_Y + 0.6, kz, 1.8, 1.3, 2.4));
+    };
+    buildCart(-10.5, 29.0, 0.4);
+    buildCart(16.5, 62.5, -0.5);
+    buildCart(-56.0, 18.0, 1.1);
+    buildCart(56.0, -16.0, -1.2);
+  }
 
   // -------------------------------------------------------------------------
   // 4B. DORFSCHMIEDE AUF DEM KATHEDRALENPLATZ (x = 20.5, z = 16.5)
@@ -1485,40 +1948,39 @@ export function buildWorld(): WorldData {
     colliders.push(createBoxCollider(wx, 4.8, wz, 4.8, 10.5, 4.8));
   }
 
-  const buildWatchTower = (tx: number, tz: number, radius: number, height: number, withBrazier = true, withSpire = false) => {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.1, radius * 1.22, 3.2, 12), castleMossyMat);
+  const buildWatchTower = (tx: number, tz: number, halfW: number, height: number, withBrazier = true, rotY = 0) => {
+    const size = halfW * 1.92;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(size * 1.12, 3.2, size * 1.12), castleMossyMat);
     base.position.set(tx, 1.6, tz);
+    base.rotation.y = rotY;
     base.castShadow = true;
     worldGroup.add(base);
 
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.05, height, 12), castleWallMat);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(size, height, size), castleWallMat);
     shaft.position.set(tx, height / 2, tz);
+    shaft.rotation.y = rotY;
     shaft.castShadow = true;
     shaft.receiveShadow = true;
     addEdgeContours(shaft, 28);
     worldGroup.add(shaft);
     cameraObstacleMeshes.push(shaft);
-    colliders.push(createBoxCollider(tx, height / 2, tz, radius * 1.95, height, radius * 1.95));
+    colliders.push(createBoxCollider(tx, height / 2, tz, size + 0.4, height, size + 0.4));
 
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.22, radius * 1.08, 1.5, 12), castleTrimMat);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(size * 1.16, 1.5, size * 1.16), castleTrimMat);
     crown.position.set(tx, height + 0.45, tz);
+    crown.rotation.y = rotY;
     addEdgeContours(crown, 26);
     worldGroup.add(crown);
 
-    if (withSpire) {
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(radius * 1.32, height * 0.42, 12), roofTileMat);
-      spire.position.set(tx, height + 1.2 + height * 0.21, tz);
-      spire.castShadow = true;
-      worldGroup.add(spire);
-    } else if (withBrazier) {
-      // Brennende Leuchtfeuer-Schale oben auf der Wachturm-Plattform!
-      addBurningBrazier(tx, height + 1.2, tz, 1.15);
+    if (withBrazier) {
+      // Lodernde Leuchtfeuer-Schale oben auf jedem quadratischen Wachturm (exakt wie im Konzeptbild!)
+      addBurningBrazier(tx, height + 1.25, tz, 1.25);
     }
   };
 
-  // 8 Ring-Wachtürme mit brennenden Leuchtfeuern zwischen den 4 Toren
-  for (const ang of [0.48, 1.08, 2.06, 2.66, 3.62, 4.22, 5.2, 5.8]) {
-    buildWatchTower(Math.cos(ang) * OUTER_WALL_R, Math.sin(ang) * OUTER_WALL_R, 3.1, 14.5, true, false);
+  // 12 quadratische Ring-Wachtürme mit brennenden Leuchtfeuern rund um die gesamte Ringmauer!
+  for (const ang of [0.32, 0.72, 1.14, 1.98, 2.38, 2.78, 3.52, 3.92, 4.32, 5.1, 5.5, 5.92]) {
+    buildWatchTower(Math.cos(ang) * OUTER_WALL_R, Math.sin(ang) * OUTER_WALL_R, 3.0, 15.0, true, -ang);
   }
 
   // 4 Monumentale Stadttore (N/S/O/W) mit Zwillings-Tortürmen, Feuerschalen & freistehenden Bannern!
@@ -1529,8 +1991,8 @@ export function buildWorld(): WorldData {
     const tOffset = 8.4;
 
     if (isNS) {
-      buildWatchTower(gx - tOffset, gz, 3.2, 16.0, true, false);
-      buildWatchTower(gx + tOffset, gz, 3.2, 16.0, true, false);
+      buildWatchTower(gx - tOffset, gz, 3.1, 16.5, true, 0);
+      buildWatchTower(gx + tOffset, gz, 3.1, 16.5, true, 0);
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(14.0, 3.4, 3.8), castleWallMat);
       lintel.position.set(gx, 9.5, gz);
       lintel.castShadow = true;
@@ -1543,30 +2005,49 @@ export function buildWorld(): WorldData {
       addCastleBanner(gx - tOffset, 12.2, gz - normOut * 3.4, 1.65, 5.0, (normOut * -1) as 1 | -1);
       addCastleBanner(gx + tOffset, 12.2, gz - normOut * 3.4, 1.65, 5.0, (normOut * -1) as 1 | -1);
     } else {
-      buildWatchTower(gx, gz - tOffset, 3.2, 16.0, true, false);
-      buildWatchTower(gx, gz + tOffset, 3.2, 16.0, true, false);
+      buildWatchTower(gx, gz - tOffset, 3.1, 16.5, true, 0);
+      buildWatchTower(gx, gz + tOffset, 3.1, 16.5, true, 0);
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.4, 14.0), castleWallMat);
       lintel.position.set(gx, 9.5, gz);
       lintel.castShadow = true;
       addEdgeContours(lintel, 26);
       worldGroup.add(lintel);
     }
+
+    // Äußere Steinbrücke über den äußeren Wassergraben vor jedem Stadttor!
+    const moatMidR = OUTER_WALL_R + 6.5;
+    const bx = dirX * moatMidR;
+    const bz = dirZ * moatMidR;
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(isNS ? 9.6 : 10.5, 0.45, isNS ? 10.5 : 9.6), plazaStoneMat);
+    bridgeDeck.position.set(bx, 0.06, bz);
+    bridgeDeck.receiveShadow = true;
+    worldGroup.add(bridgeDeck);
+    walkableMeshes.push(bridgeDeck);
   };
   buildCityGate(0, 1);
   buildCityGate(0, -1);
   buildCityGate(1, 0);
   buildCityGate(-1, 0);
 
+  // Äußerer Wassergraben rund um die Ringmauer (r = 85.2..91.2m, wie im Konzeptbild!)
+  {
+    const outerMoatGeo = new THREE.RingGeometry(OUTER_WALL_R + 3.2, OUTER_WALL_R + 9.4, 72, 2);
+    outerMoatGeo.rotateX(-Math.PI / 2);
+    const outerMoatMesh = new THREE.Mesh(outerMoatGeo, canalWaterMat);
+    outerMoatMesh.position.y = -0.18;
+    worldGroup.add(outerMoatMesh);
+  }
+
   // -------------------------------------------------------------------------
   // 6. ERHÖHTE FELS-ZITADELLE IM NORDEN (y = +8.5m, Boss-Arena für Kapitel 3!)
+  // Mit Zwillings-Bergfried-Türmen & gigantischen Leuchtfeuern wie oben rechts im Konzeptbild!
   // -------------------------------------------------------------------------
   const CITADEL_Y = 8.5;
   const CITADEL_Z = -132;
   const citadelCourtyardCenter = new THREE.Vector3(0, CITADEL_Y, CITADEL_Z);
   {
-    // Breite steinerne Auffahrtsrampe vom Nordtor (z = -84, y = 0) bis zum Zitadellen-Plateau (z = -110, y = 8.5)!
     const rampStartZ = -84;
-    const rampEndZ = -110;
+    const rampEndZ = -104.2;
     const rampSteps = 18;
     const rampW = 12.6;
     for (let i = 0; i < rampSteps; i++) {
@@ -1582,13 +2063,12 @@ export function buildWorld(): WorldData {
       walkableMeshes.push(step);
     }
 
-    // Seitliche Felsen & Brüstungen an der Auffahrt
     for (const side of [-1, 1]) {
-      const flank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.5, 26.5), rockMat);
-      flank.position.set(side * (rampW / 2 + 1.3), 2.75, -97);
+      const flank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.5, 21.0), rockMat);
+      flank.position.set(side * (rampW / 2 + 1.3), 2.75, -94.2);
       flank.castShadow = true;
       worldGroup.add(flank);
-      colliders.push(createBoxCollider(side * (rampW / 2 + 1.3), 4.5, -97, 2.6, 9.5, 26.5));
+      colliders.push(createBoxCollider(side * (rampW / 2 + 1.3), 4.5, -94.2, 2.6, 9.5, 21.0));
     }
 
     heightZones.push({
@@ -1599,8 +2079,8 @@ export function buildWorld(): WorldData {
       getHeight: (_x, z) => THREE.MathUtils.clamp((rampStartZ - z) / (rampStartZ - rampEndZ), 0, 1) * CITADEL_Y,
     });
 
-    // Felsige Anhöhe & begehbarer Burghof (r = 28m, y = 8.5m)
-    const hillRock = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 36.5, CITADEL_Y, 24), rockMat);
+    // Zerklüftete Felsen-Anhöhe & begehbarer Burghof (r = 28m, y = 8.5m)
+    const hillRock = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 37.5, CITADEL_Y, 20), rockMat);
     hillRock.position.set(0, CITADEL_Y / 2, CITADEL_Z);
     hillRock.castShadow = true;
     hillRock.receiveShadow = true;
@@ -1609,60 +2089,77 @@ export function buildWorld(): WorldData {
     walkableMeshes.push(hillRock);
     cameraObstacleMeshes.push(hillRock);
 
+    // Zusätzliche dramatische Felsen-Sporen rund um den Zitadellenberg
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + 0.25;
+      if (Math.abs(ang - Math.PI / 2) < 0.35) continue;
+      const crag = new THREE.Mesh(new THREE.DodecahedronGeometry(5.8 + (i % 3) * 1.4, 0), rockMat);
+      crag.position.set(Math.cos(ang) * 32.5, 3.6 + (i % 2) * 1.4, CITADEL_Z + Math.sin(ang) * 32.5);
+      crag.scale.set(1.2, 1.35, 1.0);
+      crag.rotation.set(i * 0.4, i * 0.7, 0);
+      crag.castShadow = true;
+      worldGroup.add(crag);
+    }
+
     const courtyard = new THREE.Mesh(new THREE.CylinderGeometry(26.5, 27.0, 0.2, 32), plazaStoneMat);
     courtyard.position.set(0, CITADEL_Y + 0.04, CITADEL_Z);
     courtyard.receiveShadow = true;
     worldGroup.add(courtyard);
     walkableMeshes.push(courtyard);
 
+    // KREISFÖRMIGE HeightZone für das Zitadellen-Plateau (kein Schweben in den Ecken!)
     heightZones.push({
-      minX: -27.5,
-      maxX: 27.5,
-      minZ: CITADEL_Z - 27.5,
-      maxZ: rampEndZ + 0.5,
-      getHeight: () => CITADEL_Y + 0.08,
+      minX: -28.0,
+      maxX: 28.0,
+      minZ: CITADEL_Z - 28.0,
+      maxZ: CITADEL_Z + 28.0,
+      getHeight: (x, z) => (Math.hypot(x, z - CITADEL_Z) <= 28.0 ? CITADEL_Y + 0.08 : 0),
     });
 
-    // Imposanter Zitadellen-Bergfried am Nordrand des Plateaus
-    const keep = new THREE.Mesh(new THREE.BoxGeometry(26, 26, 14), castleWallMat);
-    keep.position.set(0, CITADEL_Y + 13, CITADEL_Z - 20);
+    // Imposanter Zitadellen-Bergfried mit ZWILLINGS-FEUERTÜRMEN (wie oben rechts im Konzeptbild!)
+    const keep = new THREE.Mesh(new THREE.BoxGeometry(26, 20, 14), castleWallMat);
+    keep.position.set(0, CITADEL_Y + 10, CITADEL_Z - 19);
     keep.castShadow = true;
     keep.receiveShadow = true;
     addEdgeContours(keep, 26);
     worldGroup.add(keep);
     cameraObstacleMeshes.push(keep);
-    colliders.push(createBoxCollider(0, CITADEL_Y + 13, CITADEL_Z - 20, 26.5, 26, 14.5));
+    colliders.push(createBoxCollider(0, CITADEL_Y + 10, CITADEL_Z - 19, 26.5, 20, 14.5));
 
-    const keepRoof = new THREE.Mesh(new THREE.ConeGeometry(16, 12.5, 4), roofSlateMat);
-    keepRoof.rotation.y = Math.PI / 4;
-    keepRoof.position.set(0, CITADEL_Y + 26 + 6.2, CITADEL_Z - 20);
-    keepRoof.castShadow = true;
-    worldGroup.add(keepRoof);
-
-    // Zitadellen-Türme, Feuerschalen & freistehende Kriegsbanner
     for (const side of [-1, 1]) {
-      const tx = side * 14.5;
-      const tz = CITADEL_Z - 14;
-      const tMesh = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 24, 12), castleWallMat);
-      tMesh.position.set(tx, CITADEL_Y + 12, tz);
-      tMesh.castShadow = true;
-      addEdgeContours(tMesh, 28);
-      worldGroup.add(tMesh);
-      const tSpire = new THREE.Mesh(new THREE.ConeGeometry(4.8, 9.5, 12), roofSlateMat);
-      tSpire.position.set(tx, CITADEL_Y + 24 + 4.7, tz);
-      worldGroup.add(tSpire);
-      addCastleBanner(tx, CITADEL_Y + 18, tz + 4.15, 2.0, 6.4, 1);
+      // Zwei gewaltige quadratische Bergfried-Türme mit gigantischen Leuchtfeuern!
+      const ktX = side * 7.8;
+      const ktZ = CITADEL_Z - 19;
+      const ktH = side === -1 ? 30.0 : 26.5;
+      const keepTower = new THREE.Mesh(new THREE.BoxGeometry(8.2, ktH, 8.2), castleWallMat);
+      keepTower.position.set(ktX, CITADEL_Y + ktH / 2, ktZ);
+      keepTower.castShadow = true;
+      addEdgeContours(keepTower, 26);
+      worldGroup.add(keepTower);
+      const ktCrown = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.6, 9.2), castleTrimMat);
+      ktCrown.position.set(ktX, CITADEL_Y + ktH + 0.6, ktZ);
+      worldGroup.add(ktCrown);
+      addBurningBrazier(ktX, CITADEL_Y + ktH + 1.5, ktZ, 1.85);
 
-      // Brennende Zitadellen-Feuerschalen rund um die Boss-Arena!
+      // Eck-Bastionstürme der Zitadelle mit Leuchtfeuern & Bannern
+      const tx = side * 16.5;
+      const tz = CITADEL_Z - 12;
+      const tMesh = new THREE.BoxGeometry(6.8, 17, 6.8);
+      const tObj = new THREE.Mesh(tMesh, castleWallMat);
+      tObj.position.set(tx, CITADEL_Y + 8.5, tz);
+      tObj.castShadow = true;
+      addEdgeContours(tObj, 28);
+      worldGroup.add(tObj);
+      addBurningBrazier(tx, CITADEL_Y + 17.4, tz, 1.45);
+      addCastleBanner(tx, CITADEL_Y + 13.5, tz + 3.55, 2.0, 6.0, 1);
+
       addBurningBrazier(side * 9.5, CITADEL_Y, CITADEL_Z + 18.0, 1.25);
       addBurningBrazier(side * 16.5, CITADEL_Y, CITADEL_Z + 4.0, 1.25);
-      addBurningBrazier(side * 15.5, CITADEL_Y, CITADEL_Z - 8.0, 1.25);
     }
 
     // Zitadellen-Mauerkranz (verhindert Herunterfallen im Bosskampf!)
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2;
-      // Öffnung im Süden (+Z, ang ≈ PI/2) für die Auffahrtsrampe lassen!
       if (Math.abs(ang - Math.PI / 2) < 0.32) continue;
       const px = Math.cos(ang) * 26.8;
       const pz = CITADEL_Z + Math.sin(ang) * 26.8;
@@ -1676,16 +2173,33 @@ export function buildWorld(): WorldData {
   }
 
   // -------------------------------------------------------------------------
-  // 7. UMLAND: 2 WINDMÜHLEN, GOLDENE WEIZENFELDER, SCHATTENLAGER & INSTANCED NATUR
+  // 7. UMLAND: 4 WINDMÜHLEN, GOLDENE FELDER, SCHATTENLAGER & INSTANCED NATUR
   // -------------------------------------------------------------------------
-  // Süd-Erdstraße zum Späher-Lager
   const southTrail = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.08, 46), earthPathMat);
   southTrail.position.set(0, 0.02, 105);
   southTrail.receiveShadow = true;
   worldGroup.add(southTrail);
   walkableMeshes.push(southTrail);
 
-  // 2 drehende hölzerne Windmühlen (Südwest & Südost außerhalb der Stadtmauer)
+  // Farmland-Patchwork-Felder (grün & goldgelb wie im Umland des Konzeptbilds!)
+  for (const [fx, fz, fw, fd, rot, col] of [
+    [-55, 112, 24, 20, 0.12, 0xcab058],
+    [58, 108, 24, 20, -0.1, 0xbca24b],
+    [-112, -24, 28, 22, 0.25, 0xc2ab52],
+    [108, -42, 28, 24, -0.18, 0xc8b25c],
+    [104, 48, 24, 22, 0.14, 0x99a84c],
+  ] as [number, number, number, number, number, number][]) {
+    const patch = new THREE.Mesh(
+      new THREE.PlaneGeometry(fw, fd),
+      createAnimeToonMaterial({ color: col, roughness: 0.94, rimStrength: 0.06 })
+    );
+    patch.rotation.x = -Math.PI / 2;
+    patch.rotation.z = rot;
+    patch.position.set(fx, 0.015, fz);
+    patch.receiveShadow = true;
+    worldGroup.add(patch);
+  }
+
   const buildWindmill = (mx: number, mz: number, rotY: number) => {
     const mill = new THREE.Group();
     mill.position.set(mx, 0, mz);
@@ -1731,8 +2245,9 @@ export function buildWorld(): WorldData {
 
   buildWindmill(-42, 108, 0.55);
   buildWindmill(46, 104, -0.48);
+  buildWindmill(-108, -42, 1.2);
+  buildWindmill(112, -56, -0.85);
 
-  // Instanced Goldene Weizenfelder bei den Mühlen!
   const randNat = seededRand(2026);
   const wheatGeo = new THREE.ConeGeometry(0.16, 1.15, 4);
   wheatGeo.translate(0, 0.57, 0);
@@ -2208,15 +2723,17 @@ export function buildWorld(): WorldData {
           rig.attachToRightHand(hammer);
         }
 
+        npcData.setShadowCasting = rig.setShadowCasting;
         npcData.animator = {
           update: (dt, elapsed, moveSpeedNormalized, headLookYaw = 0, poseStyle = spec.poseStyle, skipSpringUpdate = false) => {
             rig.animator.update({
               dt,
               elapsed,
               moveSpeedNormalized,
+              actualGroundSpeed: moveSpeedNormalized * 3.4,
               isGrounded: true,
               verticalVelocity: 0,
-              actionState: moveSpeedNormalized > 0.06 ? 'run' : 'idle',
+              actionState: moveSpeedNormalized > 0.05 ? 'walk' : 'idle',
               attackProgress: 0,
               comboStep: 1,
               isShadowAiming: false,
@@ -2751,19 +3268,28 @@ export function buildWorld(): WorldData {
   ];
 
   const getGroundHeight = (x: number, z: number): number => {
-    // 1. Explizite Brücken, Hafensteg, Zitadellen-Rampe & Zitadellen-Plateau
+    const r = Math.hypot(x, z);
+    let baseH = r <= INNER_ISLAND_R || (r >= CANAL_OUTER_R && r <= OUTER_WALL_R + 1.5) ? ISLAND_Y : 0;
+    // 1. Explizite Brücken, Kathedralen-Freitreppe, Hafensteg, Zitadellen-Rampe & Zitadellen-Plateau
+    let matchedZone = false;
+    let bestZoneH = -Infinity;
     for (const zone of heightZones) {
       if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
-        return zone.getHeight(x, z);
+        const zh = zone.getHeight(x, z);
+        if (zh > bestZoneH) bestZoneH = zh;
+        matchedZone = true;
       }
     }
-    // 2. Innere Stadtinsel & Äußerer Stadtring
-    const r = Math.hypot(x, z);
-    if (r <= INNER_ISLAND_R || (r >= CANAL_OUTER_R && r <= OUTER_WALL_R + 1.5)) {
-      return ISLAND_Y;
-    }
-    return 0;
+    if (matchedZone) return Math.max(bestZoneH, baseH === ISLAND_Y && r <= INNER_ISLAND_R ? ISLAND_Y : bestZoneH);
+    return baseH;
   };
+
+  // Alle 23 NPCs beim Start exakt auf die exakte Bodenhöhe (Pflaster / Brücke / Treppe) erden!
+  for (const npc of npcs) {
+    const gy = getGroundHeight(npc.position.x, npc.position.z);
+    npc.position.y = gy;
+    npc.group.position.y = gy;
+  }
 
   // Grafik-Preset-Steuerung für Gras, Blumen & Partikel (Low / Medium / High)
   let currentQuality: GraphicsQuality = 'medium';

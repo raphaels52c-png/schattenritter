@@ -98,7 +98,9 @@ export class SchattenritterEngine {
   private runHoldDuration = 0;
   private turnLean = 0;
   private landingSquash = 0;
-  private moveMode: 'idle' | 'walk' | 'run' | 'sprint' = 'idle';
+  private moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover' = 'idle';
+  private isHoverMode = false;
+  private hoverWispAccum = 0;
 
   // Spieler-Werte, Level & Upgrades
   private hp = 160;
@@ -236,6 +238,7 @@ export class SchattenritterEngine {
     this.scene.add(this.world.worldGroup);
 
     this.player = new PlayerCharacterController(this.scene);
+    this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
     this.player.root.position.copy(this.playerPos);
     this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.player.root.quaternion.copy(this.playerQuat);
@@ -406,10 +409,16 @@ export class SchattenritterEngine {
 
     if (code === 'Space') {
       e.preventDefault();
-      if (!e.repeat && this.isGrounded && !this.isShadowAiming && !this.activeSkill) {
+      if (!e.repeat && !this.isHoverMode && this.isGrounded && !this.isShadowAiming && !this.activeSkill) {
         this.playerVel.y = 9.1;
         this.isGrounded = false;
       }
+    }
+
+    // Schwebemodus umschalten mit [V] (freie Luft-Erkundung mit 2.5x Flugtempo!)
+    if (code === 'KeyV' && !e.repeat && !this.isShadowAiming) {
+      this.toggleHoverMode();
+      return;
     }
 
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
@@ -439,7 +448,7 @@ export class SchattenritterEngine {
     }
 
     // Kampf-Skills: [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten
-    if (!e.repeat && !this.isShadowAiming) {
+    if (!e.repeat && !this.isShadowAiming && !this.isHoverMode) {
       if (code === 'KeyQ') {
         this.tryTriggerSkillQ();
       } else if (code === 'KeyE') {
@@ -456,6 +465,27 @@ export class SchattenritterEngine {
     this.keys.delete(e.code);
   };
 
+  private toggleHoverMode(): void {
+    if (this.isHoverMode) {
+      this.isHoverMode = false;
+      this.hoverWispAccum = 0;
+      this.showToast('Schwebemodus beendet — Kael kehrt zu Boden zurück.');
+    } else {
+      this.isHoverMode = true;
+      this.isGrounded = false;
+      this.activeSkill = null;
+      this.attackTimer = 0;
+      this.comboQueued = false;
+      const groundY = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
+      if (this.playerPos.y < groundY + 1.25) {
+        this.playerVel.y = 7.4;
+      }
+      this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.25, 0)), 12, true, true);
+      this.showToast('Schwebemodus [V] aktiv — [WASD] 2.5x Flug · [Leertaste] Hoch · [C/Strg] Runter');
+    }
+    this.emitHUD();
+  }
+
   private handleMouseMove = (e: MouseEvent): void => {
     if (this.activeDialogue || this.questLogOpen) return;
 
@@ -465,7 +495,9 @@ export class SchattenritterEngine {
       const dx = THREE.MathUtils.clamp(e.movementX, -120, 120);
       const dy = THREE.MathUtils.clamp(e.movementY, -120, 120);
       this.targetCamYaw -= dx * sensitivity;
-      this.targetCamPitch = THREE.MathUtils.clamp(this.targetCamPitch + dy * sensitivity, -0.26, 1.12);
+      const minPitch = this.isHoverMode ? -0.45 : -0.26;
+      const maxPitch = this.isHoverMode ? 1.38 : 1.12;
+      this.targetCamPitch = THREE.MathUtils.clamp(this.targetCamPitch + dy * sensitivity, minPitch, maxPitch);
       this.mouseNDC.set(0, 0);
     } else {
       const rect = this.canvas.getBoundingClientRect();
@@ -505,7 +537,8 @@ export class SchattenritterEngine {
   private handleWheel = (e: WheelEvent): void => {
     if (this.activeDialogue || this.questLogOpen) return;
     e.preventDefault();
-    this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, 11.5);
+    const maxDist = this.isHoverMode ? 18.0 : 12.0;
+    this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, maxDist);
   };
 
   // -------------------------------------------------------------------------
@@ -513,7 +546,7 @@ export class SchattenritterEngine {
   // -------------------------------------------------------------------------
 
   private triggerSwordComboInput(): void {
-    if (this.activeSkill) return;
+    if (this.activeSkill || this.isHoverMode) return;
 
     if (this.attackTimer > 0) {
       if (this.comboStep < 3 && this.attackTimer < this.attackDuration * 0.74) {
@@ -739,17 +772,37 @@ export class SchattenritterEngine {
 
   private isDeepCanalWater(x: number, z: number): boolean {
     const r = Math.hypot(x, z);
-    if (r <= 36.2 || r >= 50.8) return false;
-    // Die 4 Steinbrücken (Breite ~9.4m)
-    if (Math.abs(x) < 4.75 || Math.abs(z) < 4.75) return false;
-    // Südost-Hafensteg (ang ≈ 0.62 rad, r <= 43m)
-    const ang = Math.atan2(z, x);
-    if (Math.abs(ang - 0.62) < 0.14 && r <= 43.2) return false;
-    return true;
+    // 1. Innerer Stadtkanal (r = 36.2..50.8m)
+    if (r > 36.2 && r < 50.8) {
+      // Die 4 großen Hauptbrücken (N/S/O/W)
+      if (Math.abs(x) < 4.75 || Math.abs(z) < 4.75) return false;
+      // Die 2 Diagonal-Brücken (SW überdachte Handelsbrücke ang = 2.38, SE Hafen-Bogenbrücke ang = 0.94)
+      for (const bAng of [0.94, 2.38]) {
+        const dx = Math.cos(bAng);
+        const dz = Math.sin(bAng);
+        const along = x * dx + z * dz;
+        const perp = Math.abs(-x * dz + z * dx);
+        if (along > 0 && perp < 4.15) return false;
+      }
+      // Südost-Hafensteg (ang ≈ 0.62 rad, r <= 43.2m)
+      const ang = Math.atan2(z, x);
+      if (Math.abs(ang - 0.62) < 0.14 && r <= 43.2) return false;
+      return true;
+    }
+
+    // 2. Äußerer Wassergraben vor der Ringmauer (r = 85.2..91.4m)
+    if (r > 85.2 && r < 91.4) {
+      // Die 4 äußeren Torbrücken
+      if (Math.abs(x) < 4.9 || Math.abs(z) < 4.9) return false;
+      return true;
+    }
+
+    return false;
   }
 
   private updateShadowAimRaycast(): void {
     const rayNDC = this.isPointerLocked ? new THREE.Vector2(0, 0) : this.mouseNDC;
+    this.raycaster.far = Infinity;
     this.raycaster.setFromCamera(rayNDC, this.camera);
 
     const hits = this.raycaster.intersectObjects(this.world.walkableMeshes, false);
@@ -816,6 +869,7 @@ export class SchattenritterEngine {
     this.playerPos.copy(destPos);
     this.playerPos.y = this.world.getGroundHeight(destPos.x, destPos.z);
     this.playerVel.set(0, 0, 0);
+    this.isHoverMode = false;
     this.isGrounded = true;
     this.player.resetTrail();
 
@@ -1492,8 +1546,10 @@ export class SchattenritterEngine {
         if (this.hp <= 0) {
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
-          this.playerPos.set(0, 0.2, 18.0);
+          this.playerPos.set(0, this.world.getGroundHeight(0, 18.0), 18.0);
           this.playerVel.set(0, 0, 0);
+          this.isHoverMode = false;
+          this.isGrounded = true;
           this.activeSkill = null;
           this.showToast('Du wurdest zum Kathedralenplatz zurückgebracht.');
         }
@@ -1503,12 +1559,13 @@ export class SchattenritterEngine {
     this.combat.updateParticles(rawDt, worldDt);
     this.updateWorldAndNPCs(worldDt);
 
-    // Schattenkamera flüssig am Spieler mitführen (Texel-Snapping gegen Schattenflimmern)
+    // Schattenkamera flüssig am Spieler mitführen (Texel-Snapping gegen Schattenflimmern; im Schwebemodus Stadt im Fokus halten)
     const snap = 2.0;
     const sx = Math.round(this.playerPos.x / snap) * snap;
     const sz = Math.round(this.playerPos.z / snap) * snap;
-    this.skyRig.sunLight.target.position.set(sx, this.playerPos.y, sz);
-    this.skyRig.sunLight.position.set(sx + 62, this.playerPos.y + 68, sz + 42);
+    const sy = Math.min(this.playerPos.y, 12.0);
+    this.skyRig.sunLight.target.position.set(sx, sy, sz);
+    this.skyRig.sunLight.position.set(sx + 62, sy + 68, sz + 42);
     this.skyRig.sunLight.target.updateMatrixWorld();
 
     this.updateCamera(rawDt);
@@ -1633,10 +1690,11 @@ export class SchattenritterEngine {
       }
     }
 
-    // Realistisches Physik-Movement (Beschleunigung, Auslaufschritt, Kurvenneigung, Walk/Run/Sprint!)
+    // Realistisches Physik-Movement + Schwebemodus [V] (2.5x Flug, Leertaste Hoch, C/Strg Runter)
     let moveX = 0;
     let moveZ = 0;
-    if (!this.activeDialogue && !this.questLogOpen && !this.isShadowAiming) {
+    const allowInput = !this.activeDialogue && !this.questLogOpen && !this.isShadowAiming;
+    if (allowInput) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
@@ -1645,7 +1703,96 @@ export class SchattenritterEngine {
 
     const hasMoveInput = moveX !== 0 || moveZ !== 0;
     const holdWalk = this.keys.has('AltLeft') || this.keys.has('AltRight');
-    const canSteer = !isAttacking && (this.activeSkill === null || this.activeSkill === 'R');
+    const canSteer = this.isHoverMode || (!isAttacking && (this.activeSkill === null || this.activeSkill === 'R'));
+
+    if (this.isHoverMode) {
+      this.runHoldDuration = 0;
+      const hoverSpeed = 18.5; // ~2.5x normales Lauftempo für freien Stadt-Überblick!
+
+      if (hasMoveInput) {
+        const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
+        const camRight = this.tmpVecB.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).normalize();
+
+        const desiredDir = new THREE.Vector3()
+          .addScaledVector(camForward, moveZ)
+          .addScaledVector(camRight, moveX)
+          .normalize();
+
+        const blend = 1 - Math.exp(-dt * 8.5);
+        this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, desiredDir.x * hoverSpeed, blend);
+        this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, desiredDir.z * hoverSpeed, blend);
+
+        const desiredYaw = Math.atan2(desiredDir.x, desiredDir.z);
+        let yawDelta = ((desiredYaw - this.playerYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+        const targetLean = THREE.MathUtils.clamp(yawDelta * 0.65, -0.42, 0.42);
+        this.turnLean = THREE.MathUtils.lerp(this.turnLean, targetLean, Math.min(1, dt * 9));
+        this.playerYaw = desiredYaw;
+      } else {
+        const blend = 1 - Math.exp(-dt * 5.8);
+        this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, 0, blend);
+        this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, 0, blend);
+        this.turnLean = THREE.MathUtils.lerp(this.turnLean, 0, Math.min(1, dt * 8));
+      }
+
+      // Vertikale Flugsteuerung: Leertaste = Hoch, C oder Strg = Runter
+      const ascend = allowInput && this.keys.has('Space');
+      const descend =
+        allowInput && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
+      const targetVy = (ascend ? 12.8 : 0) - (descend ? 12.8 : 0);
+      this.playerVel.y = THREE.MathUtils.lerp(this.playerVel.y, targetVy, 1 - Math.exp(-dt * 7.8));
+
+      let nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -158, 158);
+      let nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -162, 152);
+      const resolved = this.resolvePlayerCollisions(nextX, this.playerPos.y, nextZ, 0.45);
+      nextX = resolved.x;
+      nextZ = resolved.z;
+
+      const groundY = this.world.getGroundHeight(nextX, nextZ);
+      const minHoverY = groundY + 0.55;
+      let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 95.0);
+      if (nextY <= minHoverY + 0.01 && this.playerVel.y < 0) {
+        this.playerVel.y = 0;
+      }
+
+      this.wasGrounded = false;
+      this.isGrounded = false;
+      this.landingSquash = 0;
+      this.playerPos.set(nextX, nextY, nextZ);
+      this.player.root.position.copy(this.playerPos);
+
+      this.targetQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+      this.playerQuat.slerp(this.targetQuat, Math.min(1, actionDt * 10));
+      this.player.root.quaternion.copy(this.playerQuat);
+
+      // Dezente dunkle Schatten-Partikel unter Kaels Stiefeln während des Schwebens
+      this.hoverWispAccum += actionDt;
+      if (this.hoverWispAccum >= 0.085) {
+        this.hoverWispAccum = 0;
+        this.combat.spawnHoverBootWisps(this.playerPos);
+      }
+
+      const actualGroundSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      const speedNorm = Math.min(1, actualGroundSpeed / hoverSpeed);
+      this.moveMode = 'hover';
+
+      this.player.update({
+        dt,
+        elapsed: this.worldElapsed,
+        moveSpeedNormalized: speedNorm,
+        actualGroundSpeed,
+        turnLean: this.turnLean,
+        landingSquash: 0,
+        isGrounded: false,
+        verticalVelocity: this.playerVel.y,
+        actionState: this.isShadowAiming ? 'shadowAim' : 'hover',
+        attackProgress: 0,
+        comboStep: 1,
+        isShadowAiming: this.isShadowAiming,
+        hasAmbushBuff: this.ambushBuffRemaining > 0,
+      });
+      return;
+    }
 
     if (hasMoveInput && canSteer && !holdWalk && this.activeSkill !== 'R') {
       this.runHoldDuration = Math.min(2.0, this.runHoldDuration + dt);
@@ -1692,7 +1839,7 @@ export class SchattenritterEngine {
     const actualGroundSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     const speedNorm = Math.min(1, actualGroundSpeed / 9.4);
 
-    // Gravitation & Lande-Abfedern (Landing Squash)
+    // Gravitation, exakte Bodenhaftung (inkl. Step-Down auf Brücken, Treppen & Rampen!) & Lande-Abfedern
     this.wasGrounded = this.isGrounded;
     const prevVy = this.playerVel.y;
     this.playerVel.y -= 25.5 * dt;
@@ -1707,7 +1854,12 @@ export class SchattenritterEngine {
     const groundY = this.world.getGroundHeight(nextX, nextZ);
     let nextY = this.playerPos.y + this.playerVel.y * dt;
 
-    if (nextY <= groundY + 0.025 && this.playerVel.y <= 0) {
+    // Bergab-Bodenhaftung: Beim Herabgehen über gewölbte Brücken, Kathedralen-Stufen & Zitadellen-Rampe
+    // sofort sauber am Boden kleben statt in den Sprungzustand zu fallen!
+    const canStepDown =
+      this.wasGrounded && this.playerVel.y <= 0 && nextY > groundY && nextY - groundY <= 0.58;
+
+    if ((nextY <= groundY + 0.03 && this.playerVel.y <= 0) || canStepDown) {
       if (!this.wasGrounded && prevVy < -3.8) {
         this.landingSquash = Math.min(1.0, Math.abs(prevVy) / 13.0);
       }
@@ -1867,7 +2019,10 @@ export class SchattenritterEngine {
 
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const distantInterval = this.graphicsQuality === 'low' ? 1 / 12 : 1 / 18;
+    const maxNPCVisDist = this.graphicsQuality === 'low' ? 48 : this.graphicsQuality === 'high' ? 115 : 74;
+    const maxNPCVisDistSq = maxNPCVisDist * maxNPCVisDist;
+    const shadowDistSq = 28 * 28;
+    const springDistSq = 26 * 26;
 
     for (const npc of this.world.npcs) {
       const distSq = this.playerPos.distanceToSquared(npc.position);
@@ -1895,7 +2050,7 @@ export class SchattenritterEngine {
 
           const targetYaw = Math.atan2(dx, dz);
           npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, targetYaw, Math.min(1, worldDt * 6));
-          npcMoveNorm = 0.52;
+          npcMoveNorm = THREE.MathUtils.clamp(npc.walkSpeed / 3.4, 0.35, 0.85);
         } else {
           npc.patrolWait += worldDt;
           if (npc.patrolWait > 2.4) {
@@ -1911,29 +2066,27 @@ export class SchattenritterEngine {
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
-        const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
-        let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
-        if (rel < -Math.PI) rel += Math.PI * 2;
-        if (Math.abs(rel) < 1.25) {
-          headLookYaw = THREE.MathUtils.clamp(rel, -0.52, 0.52);
-        }
-      }
+      // Sichtbarkeits- & Schatten-Culling für Laptop-FPS; jeder sichtbare NPC läuft JEDE Frame voll animiert über vrm.update(dt)!
+      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 95 * 95) : maxNPCVisDistSq;
+      const isVisible = distSq < visSq;
+      npc.group.visible = isVisible;
 
-      // Laptop-Performance: <25m volle FPS + SpringBones, 25..70m 15–18 FPS, >70m 8 FPS ohne SpringBones!
-      if (npc.animator) {
-        const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-        if (distSq < 25 * 25) {
-          npc.animAccum = 0;
-          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, false);
-        } else {
-          npc.animAccum += worldDt;
-          const interval = distSq > 70 * 70 ? 1 / 8 : distantInterval;
-          if (npc.animAccum >= interval) {
-            const stepDt = npc.animAccum;
-            npc.animAccum = 0;
-            npc.animator.update(stepDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, true);
+      if (isVisible) {
+        if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
+          const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
+          let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (rel < -Math.PI) rel += Math.PI * 2;
+          if (Math.abs(rel) < 1.25) {
+            headLookYaw = THREE.MathUtils.clamp(rel, -0.52, 0.52);
           }
+        }
+
+        npc.setShadowCasting?.(distSq < shadowDistSq);
+
+        if (npc.animator) {
+          const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
+          npc.animAccum = 0;
+          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > springDistSq);
         }
       }
     }
@@ -1942,7 +2095,7 @@ export class SchattenritterEngine {
   }
 
   // -------------------------------------------------------------------------
-  // Third-Person Action-Kamera
+  // Third-Person Action-Kamera (inkl. freier Luft- & Schwebekamera)
   // -------------------------------------------------------------------------
 
   private updateCamera(rawDt: number): void {
@@ -1951,7 +2104,16 @@ export class SchattenritterEngine {
     this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, smooth);
     this.camDist = THREE.MathUtils.lerp(this.camDist, this.targetCamDist, 1 - Math.exp(-rawDt * 10));
 
-    const desiredFov = this.isShadowAiming ? 53 : this.activeSkill === 'R' ? 64 : this.moveMode === 'sprint' ? 61.5 : 58;
+    const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 18.5) : 0;
+    const desiredFov = this.isShadowAiming
+      ? 53
+      : this.isHoverMode
+        ? 62 + hoverSpeedRatio * 5.5
+        : this.activeSkill === 'R'
+          ? 64
+          : this.moveMode === 'sprint'
+            ? 61.5
+            : 58;
     if (Math.abs(this.currentFov - desiredFov) > 0.05) {
       this.currentFov = THREE.MathUtils.lerp(this.currentFov, desiredFov, Math.min(1, rawDt * 7.5));
       this.camera.fov = this.currentFov;
@@ -1976,6 +2138,7 @@ export class SchattenritterEngine {
       this.raycaster.set(this.tmpCamPivot, toCam);
       this.raycaster.far = fullDist;
       const camHits = this.raycaster.intersectObjects(this.world.cameraObstacleMeshes, false);
+      this.raycaster.far = Infinity;
       if (camHits.length > 0) {
         const safeDist = Math.max(1.35, camHits[0].distance - 0.38);
         this.tmpCamDesired.copy(this.tmpCamPivot).addScaledVector(toCam, safeDist);
@@ -2170,6 +2333,8 @@ export class SchattenritterEngine {
       isInvulnerable: this.invulnerableTimer > 0,
       worldTimeScale: this.worldTimeScale,
       moveMode: this.moveMode,
+      isHoverMode: this.isHoverMode,
+      altitude: Math.max(0, Math.round(this.playerPos.y - this.world.getGroundHeight(this.playerPos.x, this.playerPos.z))),
       quest: this.buildQuestState(),
       questLogOpen: this.questLogOpen,
       upgrades: { ...this.upgrades },

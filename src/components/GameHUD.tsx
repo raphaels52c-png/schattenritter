@@ -186,6 +186,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
           </div>
         </div>
+      ) : hud.isHoverMode ? (
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+          <div className="flex items-center gap-2 rounded-full border border-sky-400/50 bg-slate-950/78 px-4 py-1.5 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.32)]">
+            <Wind className="h-4 w-4 text-sky-300 animate-pulse" />
+            <span className="font-display text-xs font-bold tracking-[0.18em] text-sky-100 uppercase">
+              Schwebemodus · Freier Flug
+            </span>
+            <span className="rounded bg-sky-500/25 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-200">
+              Höhe {hud.altitude}m
+            </span>
+          </div>
+          <div className="rounded-full border border-sky-300/20 bg-slate-950/72 px-3.5 py-0.5 text-[11px] text-slate-200/95 backdrop-blur-sm">
+            <span className="font-semibold text-amber-200">WASD</span> 2.5x Flug &nbsp;|&nbsp;{' '}
+            <span className="font-semibold text-sky-200">Leertaste</span> Hoch &nbsp;|&nbsp;{' '}
+            <span className="font-semibold text-sky-200">C / Strg</span> Runter &nbsp;|&nbsp;{' '}
+            <span className="font-semibold text-white">V</span> Landen
+          </div>
+        </div>
       ) : null}
 
       {/* 3. GEGNER-HP-BALKEN (3D -> 2D PROJIZIERT) */}
@@ -645,6 +663,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <span className="font-semibold text-purple-300">Q / E / R</span> Skills
           <span className="mx-1.5 text-slate-600">|</span>
           <span className="font-semibold text-purple-300">Shift</span> Teleport
+          <span className="mx-1.5 text-slate-600">|</span>
+          <span className={hud.isHoverMode ? 'font-bold text-sky-300' : 'font-semibold text-sky-200'}>
+            [V] Schweben{hud.isHoverMode ? ' (AN)' : ''}
+          </span>
           <span className="mx-1.5 text-slate-600">|</span>
           <span className="font-semibold text-amber-200">F</span> Interagieren
           <span className="mx-1.5 text-slate-600">|</span>

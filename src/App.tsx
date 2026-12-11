@@ -29,6 +29,8 @@ const INITIAL_HUD: HUDState = {
   isInvulnerable: false,
   worldTimeScale: 1,
   moveMode: 'idle',
+  isHoverMode: false,
+  altitude: 0,
   quest: {
     stepId: 'ch1_talk_aldric',
     chapter: 1,

@@ -349,12 +349,13 @@ export class VRMHumanoidAnimator {
     const isSkill = actionState === 'skillQ' || actionState === 'skillE' || actionState === 'skillR';
     const isAttacking = actionState === 'attack1' || actionState === 'attack2' || actionState === 'attack3';
 
-    // Schritt-Zyklus direkt an die echte Laufgeschwindigkeit koppeln -> minimiert Foot-Sliding!
-    if (moveSpeedNormalized > 0.04 && isGrounded) {
+    // Schritt-Zyklus direkt an die echte Laufgeschwindigkeit koppeln -> lebendiger Gang ohne Foot-Sliding!
+    const isHovering = actionState === 'hover';
+    if (moveSpeedNormalized > 0.03 && isGrounded && !isHovering) {
       const cadence =
         actualGroundSpeed !== undefined
-          ? Math.max(3.6, actualGroundSpeed * 1.48)
-          : 5.8 + moveSpeedNormalized * 6.2;
+          ? Math.max(4.4, actualGroundSpeed * 1.42)
+          : 6.4 + moveSpeedNormalized * 5.8;
       this.walkCycle += dt * cadence;
     }
 
@@ -362,64 +363,64 @@ export class VRMHumanoidAnimator {
     const c = Math.cos(this.walkCycle);
     const breath = Math.sin(elapsed * 2.05 + ph);
     const slowSway = Math.sin(elapsed * 0.72 + ph);
-    const headIdleScan = Math.sin(elapsed * 0.52 + ph * 1.3) * 0.13 + Math.sin(elapsed * 0.23 + ph) * 0.07;
+    const headIdleScan = Math.sin(elapsed * 0.52 + ph * 1.3) * 0.14 + Math.sin(elapsed * 0.23 + ph) * 0.08;
 
     // -----------------------------------------------------------------------
-    // 1. ENTSPANNTE GRUNDHALTUNG (Contrapposto Idle)
+    // 1. ENTSPANNTE GRUNDHALTUNG (Contrapposto Idle — feste Bodenhaftung!)
     // -----------------------------------------------------------------------
-    let hipsOffsetY = -0.02 + breath * 0.009;
+    let hipsOffsetY = -0.018 + breath * 0.006;
     let hipsShiftX = (0.012 + slowSway * 0.009) * f;
-    let hipsPitch = 0.02;
-    let hipsYaw = -0.06 + slowSway * 0.03;
-    let hipsRoll = 0.042 + slowSway * 0.018;
+    let hipsPitch = 0.018;
+    let hipsYaw = -0.06 + slowSway * 0.032;
+    let hipsRoll = 0.04 + slowSway * 0.018;
 
-    let spineLean = 0.025 + breath * 0.018;
-    let spineYaw = 0.04 - slowSway * 0.02;
-    let spineRoll = -0.032 - slowSway * 0.012;
-    let chestLean = 0.012 + breath * 0.032;
+    let spineLean = 0.025 + breath * 0.02;
+    let spineYaw = 0.045 - slowSway * 0.022;
+    let spineRoll = -0.03 - slowSway * 0.012;
+    let chestLean = 0.014 + breath * 0.034;
 
-    let leftShoulderDrop = 0.085 - breath * 0.03;
-    let rightShoulderDrop = 0.085 - breath * 0.03;
+    let leftShoulderDrop = 0.088 - breath * 0.032;
+    let rightShoulderDrop = 0.088 - breath * 0.032;
 
-    // Locker gebeugte Knie & leicht versetzter Stand
+    // Locker gebeugte Knie & leicht versetzter Stand (Schuhsohlen fest auf y = 0!)
     let leftThighFwd = 0.085;
     let leftThighOut = 0.055;
     let leftThighYaw = 0.07;
-    let leftKneeBack = 0.16;
+    let leftKneeBack = 0.15;
     let leftFootPitch = -0.065;
 
-    let rightThighFwd = -0.05;
+    let rightThighFwd = -0.048;
     let rightThighOut = 0.048;
-    let rightThighYaw = -0.09;
+    let rightThighYaw = -0.085;
     let rightKneeBack = 0.1;
-    let rightFootPitch = -0.12;
+    let rightFootPitch = -0.1;
 
-    // Natürlich abgesenkte Oberarme (~68°) & gebeugte Ellbogen (~18°)
+    // Natürlich abgesenkte Oberarme (~68°) & leicht gebeugte Ellbogen (~18°)
     let leftArmDown = 1.19 + breath * 0.018;
     let leftArmFwd = 0.065 + slowSway * 0.035;
     let leftArmYaw = 0.07;
-    let leftElbowBend = 0.33 + breath * 0.025;
+    let leftElbowBend = 0.34 + breath * 0.025;
     let leftElbowPitch = 0;
     let leftWristRoll = 0.08;
 
     let rightArmDown = hasSwordInHand ? 1.08 + breath * 0.018 : 1.19 + breath * 0.018;
     let rightArmFwd = hasSwordInHand ? 0.22 : 0.055 - slowSway * 0.03;
     let rightArmYaw = hasSwordInHand ? -0.1 : -0.07;
-    let rightElbowBend = hasSwordInHand ? 0.44 : 0.33 + breath * 0.025;
+    let rightElbowBend = hasSwordInHand ? 0.44 : 0.34 + breath * 0.025;
     let rightElbowPitch = 0;
     let rightWristRoll = 0.08;
 
     let autoHeadYaw = headIdleScan;
-    let headPitch = -0.015 + Math.sin(elapsed * 0.85 + ph) * 0.025;
+    let headPitch = -0.015 + Math.sin(elapsed * 0.85 + ph) * 0.028;
     let headRoll = 0.035 * Math.sin(elapsed * 0.45 + ph);
 
     // -----------------------------------------------------------------------
     // 2. INDIVIDUELLE NPC-POSEN (wenn im Stand)
     // -----------------------------------------------------------------------
-    if (moveSpeedNormalized <= 0.06 && !isAttacking && !isSkill && isGrounded && enemyPose === 'normal') {
+    if (moveSpeedNormalized <= 0.05 && !isAttacking && !isSkill && isGrounded && !isHovering && enemyPose === 'normal') {
       switch (poseStyle) {
         case 'guard_ready': {
-          hipsOffsetY = -0.022 + breath * 0.006;
+          hipsOffsetY = -0.022 + breath * 0.005;
           hipsYaw = -0.1;
           hipsRoll = 0.02;
           spineLean = 0.015 + breath * 0.012;
@@ -428,10 +429,10 @@ export class VRMHumanoidAnimator {
           leftThighOut = 0.095;
           leftKneeBack = 0.14;
           leftFootPitch = -0.06;
-          rightThighFwd = -0.09;
+          rightThighFwd = -0.08;
           rightThighOut = 0.09;
           rightKneeBack = 0.13;
-          rightFootPitch = -0.18;
+          rightFootPitch = -0.16;
 
           rightArmDown = 0.94;
           rightArmFwd = 0.44;
@@ -476,7 +477,7 @@ export class VRMHumanoidAnimator {
             hammerLift = Math.sin(((cycle - 0.68) / 0.32) * Math.PI) * 0.16;
           }
 
-          hipsOffsetY = -0.055 + hammerLift * 0.03;
+          hipsOffsetY = -0.05 + hammerLift * 0.025;
           hipsYaw = -0.14 + hammerLift * 0.12;
           spineLean = 0.22 - hammerLift * 0.14;
           spineYaw = 0.16 - hammerLift * 0.32;
@@ -487,7 +488,7 @@ export class VRMHumanoidAnimator {
           rightThighFwd = -0.18;
           rightThighOut = 0.1;
           rightKneeBack = 0.22;
-          rightFootPitch = -0.34;
+          rightFootPitch = -0.3;
 
           rightShoulderDrop = 0.04 - hammerLift * 0.18;
           rightArmDown = THREE.MathUtils.lerp(0.95, 0.22, hammerLift);
@@ -523,7 +524,7 @@ export class VRMHumanoidAnimator {
           break;
         }
         case 'royal_poise': {
-          hipsOffsetY = -0.01 + breath * 0.007;
+          hipsOffsetY = -0.012 + breath * 0.005;
           hipsYaw = -0.04;
           hipsRoll = 0.025;
           spineLean = -0.015 + breath * 0.014;
@@ -560,87 +561,146 @@ export class VRMHumanoidAnimator {
     }
 
     // -----------------------------------------------------------------------
-    // 3. GEHEN / JOGGEN / SPRINTEN MIT KURVEN-NEIGUNG & OHNE FOOT-SLIDING
+    // 3. SCHWEBEMODUS [V], SPRUNG & AUSDRUCKSSTARKER GEH-/LAUF-/SPRINT-ZYKLUS!
     // -----------------------------------------------------------------------
-    if (!isGrounded) {
-      hipsOffsetY = 0.03;
+    if (isHovering) {
+      // Coole Anime-Schwebe-Pose: angewinkeltes linkes Bein, leicht ausgebreitete Arme, sanftes Schweben!
+      const flyTilt = Math.min(1, moveSpeedNormalized);
+      const floatBob = Math.sin(elapsed * 2.5 + ph);
+      const gentleDrift = Math.cos(elapsed * 1.65 + ph);
+
+      hipsOffsetY = floatBob * 0.06;
+      hipsPitch = 0.06 + flyTilt * 0.34;
+      hipsYaw = 0.08 * (1 - flyTilt * 0.5);
+      hipsRoll = turnLean * 0.55 + gentleDrift * 0.03;
+
+      spineLean = -0.04 + flyTilt * 0.36;
+      chestLean = -0.05 + flyTilt * 0.14 + breath * 0.02;
+      spineYaw = -0.07 * (1 - flyTilt * 0.5);
+      spineRoll = turnLean * 0.65;
+
+      // Linkes Bein lässig angewinkelt, rechtes Bein geschwungen nach unten/hinten!
+      leftThighFwd = THREE.MathUtils.lerp(0.62, 0.26, flyTilt) + floatBob * 0.05;
+      leftThighOut = 0.07;
+      leftThighYaw = 0.08;
+      leftKneeBack = THREE.MathUtils.lerp(1.04, 0.72, flyTilt) - floatBob * 0.04;
+      leftFootPitch = 0.38;
+
+      rightThighFwd = THREE.MathUtils.lerp(-0.14, -0.34, flyTilt) - floatBob * 0.04;
+      rightThighOut = 0.06;
+      rightThighYaw = -0.06;
+      rightKneeBack = THREE.MathUtils.lerp(0.32, 0.44, flyTilt);
+      rightFootPitch = 0.42;
+
+      // Ausgebreitete, ausbalancierte Arme (ziehen beim Schnellflug aerodynamisch nach hinten)
+      leftShoulderDrop = -0.05;
+      rightShoulderDrop = -0.05;
+      leftArmDown = THREE.MathUtils.lerp(0.62, 0.84, flyTilt) + floatBob * 0.05;
+      leftArmFwd = THREE.MathUtils.lerp(-0.16, -0.58, flyTilt);
+      leftArmYaw = -0.18;
+      leftElbowBend = THREE.MathUtils.lerp(0.42, 0.28, flyTilt);
+      leftWristRoll = -0.12;
+
+      rightArmDown = THREE.MathUtils.lerp(0.62, 0.84, flyTilt) + floatBob * 0.05;
+      rightArmFwd = THREE.MathUtils.lerp(-0.16, -0.58, flyTilt);
+      rightArmYaw = 0.18;
+      rightElbowBend = THREE.MathUtils.lerp(0.42, 0.28, flyTilt);
+      rightWristRoll = -0.12;
+
+      autoHeadYaw = -turnLean * 0.45;
+      headPitch = -0.05 - flyTilt * 0.34;
+      headRoll = turnLean * 0.3;
+    } else if (!isGrounded) {
+      hipsOffsetY = 0.025;
       hipsYaw = 0.08;
       hipsRoll = 0;
-      spineLean = 0.14;
+      spineLean = 0.15;
       spineYaw = -0.08;
-      leftThighFwd = 0.48;
-      leftKneeBack = 0.72;
-      leftFootPitch = 0.28;
-      rightThighFwd = -0.22;
-      rightKneeBack = 0.42;
-      rightFootPitch = 0.34;
-      leftArmDown = 0.78;
-      leftArmFwd = 0.44;
-      leftElbowBend = 0.56;
-      rightArmDown = 0.82;
+      leftThighFwd = 0.56;
+      leftKneeBack = 0.84;
+      leftFootPitch = 0.3;
+      rightThighFwd = -0.24;
+      rightKneeBack = 0.44;
+      rightFootPitch = 0.36;
+      leftArmDown = 0.74;
+      leftArmFwd = 0.48;
+      leftElbowBend = 0.6;
+      rightArmDown = 0.78;
       rightArmFwd = 0.28;
-      rightElbowBend = 0.52;
+      rightElbowBend = 0.54;
       autoHeadYaw = 0;
-    } else if (moveSpeedNormalized > 0.05) {
+    } else if (moveSpeedNormalized > 0.03) {
       const m = Math.min(1, moveSpeedNormalized);
-      const runFactor = THREE.MathUtils.smoothstep(m, 0.28, 0.74);
-      const sprintFactor = THREE.MathUtils.smoothstep(m, 0.72, 1.0);
+      // Klar unterscheidbares Gehen (Alt / NPCs), Joggen (WASD) & Sprinten!
+      const walkPresence = THREE.MathUtils.smoothstep(m, 0.03, 0.22);
+      const runFactor = THREE.MathUtils.smoothstep(m, 0.36, 0.72);
+      const sprintFactor = THREE.MathUtils.smoothstep(m, 0.74, 1.0);
 
-      hipsOffsetY = -0.025 * m + Math.abs(s) * (0.034 + 0.026 * runFactor + 0.018 * sprintFactor) * m;
-      hipsShiftX = -s * (0.015 + 0.008 * runFactor) * m * f;
-      hipsYaw = s * (0.12 + 0.08 * runFactor + 0.06 * sprintFactor) * m;
-      hipsRoll = -c * (0.048 + 0.025 * runFactor) * m + turnLean * 0.35;
-      hipsPitch = 0.03 * m + 0.04 * sprintFactor;
+      // Dynamisches Hüft-Absenken -> Stützfuß bleibt fest am Boden ohne Schweben!
+      const strideAmp = (0.50 + 0.36 * runFactor + 0.20 * sprintFactor) * walkPresence;
+      const doubleStepBounce = Math.abs(s); // 0 bei Standbein direkt unter Hüfte, 1 bei maximaler Schrittspreizung
+      const legShortening = (1 - Math.cos(strideAmp * 0.75)) * 0.55;
+      hipsOffsetY = (-0.018 - legShortening * doubleStepBounce + (1 - doubleStepBounce) * (0.024 + 0.028 * runFactor)) * walkPresence;
+      hipsShiftX = -s * (0.018 + 0.01 * runFactor) * walkPresence * f;
+      hipsYaw = s * (0.14 + 0.09 * runFactor + 0.06 * sprintFactor) * walkPresence;
+      hipsRoll = -c * (0.055 + 0.028 * runFactor) * walkPresence + turnLean * 0.35;
+      hipsPitch = (0.035 + 0.045 * runFactor + 0.05 * sprintFactor) * walkPresence;
 
-      // Gegenrotation von Oberkörper & Schultern + sanfte Kurvenneigung!
-      spineLean = 0.04 * m + 0.10 * runFactor + 0.14 * sprintFactor;
-      chestLean = 0.02 * m + 0.05 * runFactor + 0.05 * sprintFactor + breath * 0.014;
-      spineYaw = -s * (0.18 + 0.10 * runFactor + 0.08 * sprintFactor) * m;
-      spineRoll = c * 0.042 * m + turnLean * 0.55;
+      // Gegenrotation von Oberkörper & Schultern + sanfte Kurvenneigung
+      spineLean = (0.055 + 0.12 * runFactor + 0.14 * sprintFactor) * walkPresence;
+      chestLean = (0.025 + 0.055 * runFactor + 0.05 * sprintFactor) * walkPresence + breath * 0.014;
+      spineYaw = -s * (0.20 + 0.12 * runFactor + 0.08 * sprintFactor) * walkPresence;
+      spineRoll = c * 0.046 * walkPresence + turnLean * 0.55;
 
-      leftShoulderDrop = 0.065 + s * 0.042 * m;
-      rightShoulderDrop = 0.065 - s * 0.042 * m;
+      leftShoulderDrop = 0.065 + s * 0.05 * walkPresence;
+      rightShoulderDrop = 0.065 - s * 0.05 * walkPresence;
 
-      // Schrittweite & Fuß-Abrollen exakt auf Gehen / Joggen / Sprinten abgestimmt
-      const stride = (0.36 + 0.30 * runFactor + 0.22 * sprintFactor) * Math.min(1, m * 1.35);
-      leftThighFwd = s * stride + (0.04 + 0.06 * sprintFactor) * m;
-      leftThighOut = 0.032;
+      // Deutliches Anheben der Oberschenkel & Knie + sauberes Abrollen der Füße!
+      const kneeLiftAmp = 0.64 + 0.52 * runFactor + 0.24 * sprintFactor;
+      leftThighFwd = s * strideAmp + (0.05 + 0.08 * runFactor + 0.06 * sprintFactor) * walkPresence;
+      leftThighOut = 0.03;
       leftThighYaw = 0.02;
-      leftKneeBack = (0.10 + Math.max(0, -c) * (0.52 + 0.38 * runFactor + 0.24 * sprintFactor) + Math.max(0, s) * 0.16) * m;
-      leftFootPitch = (-Math.max(0, s) * 0.24 + Math.max(0, -s) * (0.28 + 0.22 * sprintFactor)) * m;
+      leftKneeBack =
+        (0.08 + Math.max(0, -c) * kneeLiftAmp + Math.max(0, s) * (0.16 + 0.18 * runFactor)) * walkPresence;
+      leftFootPitch =
+        (-Math.max(0, s) * (0.24 + 0.08 * runFactor) + Math.max(0, -s) * (0.30 + 0.24 * runFactor)) * walkPresence;
 
-      rightThighFwd = -s * stride + (0.04 + 0.06 * sprintFactor) * m;
-      rightThighOut = 0.032;
+      rightThighFwd = -s * strideAmp + (0.05 + 0.08 * runFactor + 0.06 * sprintFactor) * walkPresence;
+      rightThighOut = 0.03;
       rightThighYaw = -0.02;
-      rightKneeBack = (0.10 + Math.max(0, c) * (0.52 + 0.38 * runFactor + 0.24 * sprintFactor) + Math.max(0, -s) * 0.16) * m;
-      rightFootPitch = (-Math.max(0, -s) * 0.24 + Math.max(0, s) * (0.28 + 0.22 * sprintFactor)) * m;
+      rightKneeBack =
+        (0.08 + Math.max(0, c) * kneeLiftAmp + Math.max(0, -s) * (0.16 + 0.18 * runFactor)) * walkPresence;
+      rightFootPitch =
+        (-Math.max(0, -s) * (0.24 + 0.08 * runFactor) + Math.max(0, s) * (0.30 + 0.24 * runFactor)) * walkPresence;
 
-      // Gegengleiches Armschwingen
-      const armSwing = (0.34 + 0.32 * runFactor + 0.26 * sprintFactor) * Math.min(1, m * 1.25);
-      leftArmDown = 1.16 - 0.08 * sprintFactor;
+      // Gegengleiches Schwingen der angewinkelten Arme!
+      const armSwing = (0.46 + 0.34 * runFactor + 0.24 * sprintFactor) * walkPresence;
+      leftArmDown = 1.15 - 0.08 * runFactor - 0.08 * sprintFactor;
       leftArmFwd = -s * armSwing;
-      leftArmYaw = 0.08 + Math.max(0, -s) * 0.15 * m;
-      leftElbowBend = 0.28 + 0.38 * runFactor + 0.26 * sprintFactor + Math.max(0, -s) * 0.28 * runFactor;
+      leftArmYaw = 0.08 + Math.max(0, -s) * 0.18 * walkPresence;
+      leftElbowBend =
+        0.34 + 0.44 * runFactor + 0.26 * sprintFactor + Math.max(0, -s) * (0.22 + 0.34 * runFactor) * walkPresence;
 
       if (hasSwordInHand) {
-        rightArmDown = 1.04 - 0.06 * sprintFactor;
-        rightArmFwd = -0.34 * m + s * 0.22 * m;
+        rightArmDown = 1.02 - 0.06 * sprintFactor;
+        rightArmFwd = -0.34 * walkPresence + s * 0.28 * walkPresence;
         rightArmYaw = -0.14;
-        rightElbowBend = 0.38 + 0.14 * m;
+        rightElbowBend = 0.42 + 0.18 * runFactor;
       } else {
-        rightArmDown = 1.16 - 0.08 * sprintFactor;
+        rightArmDown = 1.15 - 0.08 * runFactor - 0.08 * sprintFactor;
         rightArmFwd = s * armSwing;
-        rightArmYaw = -0.08 - Math.max(0, s) * 0.15 * m;
-        rightElbowBend = 0.28 + 0.38 * runFactor + 0.26 * sprintFactor + Math.max(0, s) * 0.28 * runFactor;
+        rightArmYaw = -0.08 - Math.max(0, s) * 0.18 * walkPresence;
+        rightElbowBend =
+          0.34 + 0.44 * runFactor + 0.26 * sprintFactor + Math.max(0, s) * (0.22 + 0.34 * runFactor) * walkPresence;
       }
 
       autoHeadYaw = -turnLean * 0.45;
-      headPitch = -0.06 * sprintFactor;
+      headPitch = -0.05 * runFactor - 0.06 * sprintFactor;
       headRoll = turnLean * 0.25;
     }
 
-    // Abfedern bei der Landung nach einem Sprung (weiches Nachgeben in Hüfte & Knien!)
-    if (landingSquash > 0.005 && isGrounded && !isAttacking && !isSkill) {
+    // Abfedern bei der Landung nach einem Sprung
+    if (landingSquash > 0.005 && isGrounded && !isHovering && !isAttacking && !isSkill) {
       hipsOffsetY -= landingSquash * 0.16;
       spineLean += landingSquash * 0.18;
       leftKneeBack += landingSquash * 0.42;
@@ -772,7 +832,6 @@ export class VRMHumanoidAnimator {
         leftElbowBend = 0.42;
       }
     } else if (actionState === 'skillQ') {
-      // Q — Schattenhieb: kraftvoller weiter Rundum-Schlag!
       const p = attackProgress;
       const wind = Math.min(1, p / 0.24);
       const sweep = THREE.MathUtils.smoothstep(p, 0.22, 0.72);
@@ -793,7 +852,6 @@ export class VRMHumanoidAnimator {
       leftElbowBend = 0.58;
       autoHeadYaw = 0;
     } else if (actionState === 'skillE') {
-      // E — Schattenvorstoß (Phantom Lunge): blitzschneller tiefer Vorwärts-Stich-Dash!
       const p = attackProgress;
       const thrust = THREE.MathUtils.smoothstep(p, 0.08, 0.45);
       hipsOffsetY = -0.18;
@@ -815,7 +873,6 @@ export class VRMHumanoidAnimator {
       autoHeadYaw = 0;
       headPitch = -0.34;
     } else if (actionState === 'skillR') {
-      // R — Ultimate: Domäne der Schatten (wirbelnder Klingensturm!)
       hipsOffsetY = -0.06 + Math.sin(elapsed * 14) * 0.05;
       spineLean = 0.24;
       spineYaw = 0.45;
@@ -876,9 +933,9 @@ export class VRMHumanoidAnimator {
     }
 
     // -----------------------------------------------------------------------
-    // 7. SANFTES BLENDING ALLER HUMANOID-BONES
+    // 7. SANFTES BLENDING ALLER NORMALISIERTEN HUMANOID-BONES + VRM.UPDATE(DELTA)
     // -----------------------------------------------------------------------
-    const alpha = Math.min(1, dt * (isAttacking || isSkill || enemyPose === 'attack' ? 25 : 13));
+    const alpha = Math.min(1, dt * (isAttacking || isSkill || enemyPose === 'attack' ? 24 : 15));
 
     if (this.hips) {
       this.hips.position.y = THREE.MathUtils.lerp(this.hips.position.y, this.restHipsY + hipsOffsetY, alpha);
@@ -916,12 +973,18 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.rightHand, 0, 0, f * rightWristRoll, alpha);
 
     this.updateBlink(dt);
+
+    // JEDE Frame vrm.update(delta) ausführen (normalisierte Bones -> Raw-Bones + Expressions + SpringBones)!
+    const safeDelta = Math.min(0.05, Math.max(0.0001, dt));
     if (skipSpringUpdate) {
-      this.vrm.humanoid?.update();
+      this.vrm.humanoid.update();
       this.vrm.expressionManager?.update();
+      this.vrm.lookAt?.update(safeDelta);
     } else {
-      this.vrm.update(Math.min(0.05, dt));
+      this.vrm.update(safeDelta);
     }
+    // Verhindert in-place invertierte Root.matrixWorld nach VRMHumanoidRig.update()!
+    this.vrm.scene.updateMatrixWorld(true);
   }
 }
 
@@ -942,6 +1005,7 @@ export interface VRMCharacterRig {
   animator: VRMHumanoidAnimator;
   scaleFactor: number;
   bodyMaterials: THREE.Material[];
+  setShadowCasting: (enabled: boolean) => void;
   attachToRawBone: (boneName: VRMHumanBoneName, obj: THREE.Object3D) => void;
   attachToRightHand: (obj: THREE.Object3D) => void;
   attachToLeftHand: (obj: THREE.Object3D) => void;
@@ -976,10 +1040,14 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
   const wrapper = new THREE.Group();
   wrapper.add(vrm.scene);
 
-  // Alle Meshes für Schatten & Frustum-Sicherheit konfigurieren + optionale Kleidungs-/Haar-Varianten
   const bodyMaterials: THREE.Material[] = [];
+  const shadowMeshes: THREE.Mesh[] = [];
   const clothTint = clothingTintHex !== undefined ? new THREE.Color(clothingTintHex) : null;
   const hairTint = hairTintHex !== undefined ? new THREE.Color(hairTintHex) : null;
+
+  // Exakte Bind-Pose-Höhe & Schuhsohlen-Unterkante direkt aus den Vertex-Positionen messen (kein Schweben!)
+  let rawMinY = Infinity;
+  let rawMaxY = -Infinity;
 
   vrm.scene.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -987,6 +1055,16 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
+      shadowMeshes.push(mesh);
+
+      if (mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const bb = mesh.geometry.boundingBox;
+        if (bb && Number.isFinite(bb.min.y) && Number.isFinite(bb.max.y)) {
+          rawMinY = Math.min(rawMinY, bb.min.y);
+          rawMaxY = Math.max(rawMaxY, bb.max.y);
+        }
+      }
 
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
@@ -1020,7 +1098,6 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
               mAny.shadingToonyFactor = Math.min(mAny.shadingToonyFactor, 0.66);
             }
             if (mAny.matcapFactor && mAny.matcapFactor.isColor) {
-              // Mildert grelle weiße Stirn-Reflexkante im Pony-Ansatz
               mAny.matcapFactor.multiplyScalar(0.55);
             }
           }
@@ -1073,11 +1150,9 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
       compNeckY *= 1.01;
       compNeckZ *= 1.05;
     }
-    // Kopf & Hals exakt rückkompensieren, damit Gesicht und Proportionen knackig bleiben!
     if (neck) {
       neck.scale.set(1 / compNeckX, 1 / compNeckY, 1 / compNeckZ);
     }
-    // Kräftigere Oberarme, Unterarme & Beine (in T-Pose läuft der Arm entlang X -> Y/Z = Umfang!)
     if (lUA) lUA.scale.set(1.04, 1.13, 1.13);
     if (rUA) rUA.scale.set(1.04, 1.13, 1.13);
     if (lLA) lLA.scale.set(1.02, 1.08, 1.08);
@@ -1088,23 +1163,14 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
     if (rUL) rUL.scale.set(1.09, 1.0, 1.09);
   }
 
-  // Exakte proportionale Skalierung auf targetHeight & Fußsohlen exakt auf y = 0
-  vrm.scene.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(vrm.scene);
-  const size = new THREE.Vector3();
-  box.getSize(size);
-  const scaleFactor = size.y > 0.1 ? targetHeight / size.y : 1.0;
+  // Exakte proportionale Skalierung auf targetHeight & Schuhsohlen punktgenau auf y = 0.000!
+  const rawHeight = Number.isFinite(rawMaxY - rawMinY) && rawMaxY - rawMinY > 0.2 ? rawMaxY - rawMinY : 1.75;
+  const safeMinY = Number.isFinite(rawMinY) ? rawMinY : 0;
+  const scaleFactor = targetHeight / rawHeight;
 
   vrm.scene.scale.setScalar(scaleFactor);
+  vrm.scene.position.set(0, -safeMinY * scaleFactor, 0);
   vrm.scene.updateMatrixWorld(true);
-
-  const scaledBox = new THREE.Box3().setFromObject(vrm.scene);
-  const center = new THREE.Vector3();
-  scaledBox.getCenter(center);
-
-  vrm.scene.position.x -= center.x;
-  vrm.scene.position.z -= center.z;
-  vrm.scene.position.y -= scaledBox.min.y;
 
   const animator = new VRMHumanoidAnimator(vrm);
 
@@ -1125,12 +1191,22 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
     }
   };
 
+  let lastShadowState = true;
+  const setShadowCasting = (enabled: boolean) => {
+    if (lastShadowState === enabled) return;
+    lastShadowState = enabled;
+    for (const m of shadowMeshes) {
+      m.castShadow = enabled;
+    }
+  };
+
   return {
     vrm,
     wrapper,
     animator,
     scaleFactor,
     bodyMaterials,
+    setShadowCasting,
     attachToRawBone,
     attachToRightHand: (obj) => attachToRawBone(VRMHumanBoneName.RightHand, obj),
     attachToLeftHand: (obj) => attachToRawBone(VRMHumanBoneName.LeftHand, obj),
@@ -1186,37 +1262,86 @@ export async function parseVRMCharacterBuffer(
 // ---------------------------------------------------------------------------
 
 interface SquireCloakController {
-  update: (dt: number, elapsed: number, moveSpeedNormalized: number, isAttacking: boolean, isGrounded: boolean) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    moveSpeedNormalized: number,
+    isAttacking: boolean,
+    isGrounded: boolean,
+    isHovering: boolean
+  ) => void;
 }
 
 function createScratchedIronTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 256, 256);
-  grad.addColorStop(0, '#787e8a');
-  grad.addColorStop(0.5, '#595f6b');
-  grad.addColorStop(1, '#444954');
+  const grad = ctx.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, '#828a98');
+  grad.addColorStop(0.45, '#5d6473');
+  grad.addColorStop(1, '#3e434f');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Kampf-Kratzer & leichte Rost-/Abnutzungsspuren
-  for (let i = 0; i < 42; i++) {
-    const x = (i * 53) % 236;
-    const y = (i * 89) % 236;
-    const len = 14 + (i % 5) * 9;
-    const ang = ((i % 7) - 3) * 0.25;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(218, 224, 236, 0.52)' : 'rgba(28, 30, 36, 0.55)';
-    ctx.lineWidth = i % 4 === 0 ? 2 : 1.2;
+  // Feine Hammerschlag-Textur & Kampf-Kratzer
+  for (let i = 0; i < 160; i++) {
+    const x = (i * 97) % 490;
+    const y = (i * 151) % 490;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(220,228,240,0.08)' : 'rgba(22,24,30,0.12)';
+    ctx.beginPath();
+    ctx.arc(x, y, 8 + (i % 7) * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 64; i++) {
+    const x = (i * 67) % 480;
+    const y = (i * 113) % 480;
+    const len = 24 + (i % 6) * 14;
+    const ang = ((i % 7) - 3) * 0.24;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(232, 238, 248, 0.56)' : 'rgba(24, 26, 34, 0.62)';
+    ctx.lineWidth = i % 4 === 0 ? 2.6 : 1.4;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(34, 36, 44, 0.85)';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 248, 248);
+  // Abgesetzter Eisenrand + doppelte Ziernaht
+  ctx.strokeStyle = 'rgba(28, 31, 38, 0.9)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 498, 498);
+  ctx.strokeStyle = 'rgba(182, 192, 208, 0.45)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(22, 22, 468, 468);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createStitchedLeatherTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, '#6a442a');
+  grad.addColorStop(0.5, '#54341e');
+  grad.addColorStop(1, '#3f2514');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 83) % 512;
+    const y = (i * 139) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(220,175,130,0.08)' : 'rgba(24,12,6,0.14)';
+    ctx.fillRect(x, y, 8 + (i % 6) * 2, 3);
+  }
+  // Sichtbare handgenähte helle Ledernähte an den Rändern
+  ctx.strokeStyle = '#d4be98';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeRect(24, 24, 464, 464);
+  ctx.setLineDash([]);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1225,37 +1350,52 @@ function createScratchedIronTexture(): THREE.CanvasTexture {
 
 function createFrayedCloakTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
+  c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#322f38');
-  grad.addColorStop(0.65, '#29262f');
-  grad.addColorStop(1, '#201d24');
+  grad.addColorStop(0, '#36323e');
+  grad.addColorStop(0.6, '#2a2732');
+  grad.addColorStop(1, '#1e1b24');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 512);
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Grobe Webstruktur & Wetterflecken
-  for (let i = 0; i < 650; i++) {
-    const x = (i * 73) % 256;
-    const y = (i * 131) % 512;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(72, 68, 82, 0.16)' : 'rgba(18, 16, 22, 0.22)';
-    ctx.fillRect(x, y, 10, 2);
+  // Feine Woll-Webstruktur & schattierte vertikale Falten
+  for (let x = 0; x < 512; x += 64) {
+    const fGrad = ctx.createLinearGradient(x, 0, x + 64, 0);
+    fGrad.addColorStop(0, 'rgba(0,0,0,0.20)');
+    fGrad.addColorStop(0.5, 'rgba(180,170,195,0.08)');
+    fGrad.addColorStop(1, 'rgba(0,0,0,0.20)');
+    ctx.fillStyle = fGrad;
+    ctx.fillRect(x, 0, 64, 512);
   }
-  // Geflickter Stoffflicken am unteren Umhang
-  ctx.fillStyle = '#3c373d';
-  ctx.fillRect(154, 352, 54, 48);
-  ctx.strokeStyle = '#9c8b74';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([4, 4]);
-  ctx.strokeRect(154, 352, 54, 48);
+  for (let i = 0; i < 1200; i++) {
+    const x = (i * 73) % 512;
+    const y = (i * 131) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(84, 78, 96, 0.14)' : 'rgba(14, 12, 18, 0.22)';
+    ctx.fillRect(x, y, 14, 2);
+  }
+  // Geflickter Stoffflicken + gestickte Saumborte
+  ctx.fillStyle = '#403a42';
+  ctx.fillRect(306, 336, 108, 86);
+  ctx.strokeStyle = '#a8967c';
+  ctx.lineWidth = 3.5;
+  ctx.setLineDash([7, 7]);
+  ctx.strokeRect(306, 336, 108, 86);
   ctx.setLineDash([]);
 
-  // Abgetragener dunkler Saum & kleine Ausfransungen am unteren Rand
-  for (let x = 0; x < 256; x += 9) {
-    const h = 12 + ((x * 17) % 26);
-    ctx.fillStyle = 'rgba(16, 14, 19, 0.55)';
-    ctx.fillRect(x, 512 - h, 4, h);
+  ctx.strokeStyle = '#6c5a44';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(0, 470);
+  ctx.lineTo(512, 470);
+  ctx.stroke();
+
+  // Abgetragener dunkler Saum & Ausfransungen
+  for (let x = 0; x < 512; x += 14) {
+    const h = 16 + ((x * 17) % 30);
+    ctx.fillStyle = 'rgba(14, 12, 18, 0.6)';
+    ctx.fillRect(x, 512 - h, 6, h);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -1269,20 +1409,28 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
   const outlineMat = createOutlineMaterial(0x18151d);
   const ironTex = createScratchedIronTexture();
+  const leatherTex = createStitchedLeatherTexture();
   const ironArmorMat = createAnimeToonMaterial({
     map: ironTex,
-    roughness: 0.44,
+    roughness: 0.4,
     rimColor: 0xffe8c4,
-    rimStrength: 0.42,
+    rimStrength: 0.44,
   });
   const leatherMat = createAnimeToonMaterial({
-    color: 0x5c3923,
-    roughness: 0.82,
+    map: leatherTex,
+    roughness: 0.8,
     rimColor: 0xffe4be,
-    rimStrength: 0.22,
+    rimStrength: 0.24,
+  });
+  const darkLeatherMat = createAnimeToonMaterial({
+    color: 0x3b2416,
+    map: leatherTex,
+    roughness: 0.84,
+    rimColor: 0xe6cdb0,
+    rimStrength: 0.2,
   });
   const wrapMat = createAnimeToonMaterial({
-    color: 0x998772,
+    color: 0xa1907a,
     roughness: 0.88,
     rimColor: 0xfff0d4,
     rimStrength: 0.18,
@@ -1292,28 +1440,27 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     map: cloakTex,
     roughness: 0.9,
     rimColor: 0xd8d0c4,
-    rimStrength: 0.24,
+    rimStrength: 0.25,
     side: THREE.DoubleSide,
   });
   const mantleMat = createAnimeToonMaterial({
-    color: 0x2c2932,
+    color: 0x2c2934,
     roughness: 0.88,
     rimColor: 0xdad2c8,
     rimStrength: 0.22,
   });
 
   // -------------------------------------------------------------------------
-  // 1. ZERKRATZTE EISEN-SCHULTERSCHÜTZER (LeftUpperArm & RightUpperArm)
+  // 1. DETAILLIERTE EISEN-SCHULTERPLATTEN MIT GEBRAUCHSSPUREN & NIETEN
   // -------------------------------------------------------------------------
   const buildPauldron = (isLeft: boolean): THREE.Group => {
     const g = new THREE.Group();
-    const xDir = isLeft ? f : -f; // Richtung entlang des Arms nach außen
+    const xDir = isLeft ? f : -f;
 
-    // Haupt-Eisenplatte (gewölbte Schale über der Schulterkappe)
-    const shellGeo = new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    const shellGeo = new THREE.SphereGeometry(0.108, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58);
     const shell = new THREE.Mesh(shellGeo, ironArmorMat);
-    shell.scale.set(1.18, 0.72, 1.06);
-    shell.position.set(xDir * 0.045, 0.022, 0);
+    shell.scale.set(1.2, 0.72, 1.08);
+    shell.position.set(xDir * 0.045, 0.024, 0);
     shell.rotation.z = isLeft ? f * 0.28 : -f * 0.28;
     shell.castShadow = true;
     const shellOut = new THREE.Mesh(shellGeo, outlineMat);
@@ -1321,24 +1468,24 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     shell.add(shellOut);
     g.add(shell);
 
-    // Zweite, überlappende untere Eisen-Lamelle (typische Knappen-/Söldner-Rüstung)
-    const lameGeo = new THREE.SphereGeometry(0.098, 12, 8, 0, Math.PI * 2, Math.PI * 0.26, Math.PI * 0.34);
+    // Doppelte überlappende Eisen-Lamelle mit Metallkante
+    const lameGeo = new THREE.SphereGeometry(0.1, 12, 8, 0, Math.PI * 2, Math.PI * 0.26, Math.PI * 0.34);
     const lame = new THREE.Mesh(lameGeo, ironArmorMat);
-    lame.scale.set(1.15, 0.78, 1.04);
-    lame.position.set(xDir * 0.095, -0.008, 0);
+    lame.scale.set(1.16, 0.78, 1.05);
+    lame.position.set(xDir * 0.098, -0.01, 0);
     lame.rotation.z = isLeft ? f * 0.44 : -f * 0.44;
     lame.castShadow = true;
     g.add(lame);
 
-    // Lederriemen + Nieten
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.011, 6, 14), leatherMat);
+    // Lederriemen + Schnalle + 3 Eisennieten
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.012, 6, 14), leatherMat);
     strap.rotation.y = Math.PI / 2;
-    strap.position.set(xDir * 0.08, -0.015, 0);
+    strap.position.set(xDir * 0.082, -0.016, 0);
     g.add(strap);
 
-    for (const rz of [-0.055, 0.055]) {
+    for (const rz of [-0.06, 0, 0.06]) {
       const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.01, 6, 6), ironArmorMat);
-      rivet.position.set(xDir * 0.06, 0.052, rz);
+      rivet.position.set(xDir * 0.062, 0.056 - Math.abs(rz) * 0.08, rz);
       g.add(rivet);
     }
     return g;
@@ -1348,22 +1495,24 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   rig.attachToRawBone(VRMHumanBoneName.RightUpperArm, buildPauldron(false));
 
   // -------------------------------------------------------------------------
-  // 2. 3D-STOFFWICKEL-MANSCHETTEN & LEDERBAND AN DEN UNTERARMEN
+  // 2. STOFFWICKEL & KREUZ-LEDERBÄNDER AN BEIDEN UNTERARMEN
   // -------------------------------------------------------------------------
   const buildForearmWrap = (isLeft: boolean): THREE.Group => {
     const g = new THREE.Group();
     const xDir = isLeft ? f : -f;
-    const wrapGeo = new THREE.CylinderGeometry(0.047, 0.053, 0.14, 12, 1, true);
+    const wrapGeo = new THREE.CylinderGeometry(0.048, 0.055, 0.155, 12, 1, true);
     wrapGeo.rotateZ(Math.PI / 2);
     const wrap = new THREE.Mesh(wrapGeo, wrapMat);
     wrap.position.set(xDir * 0.145, 0, 0);
     wrap.castShadow = true;
     g.add(wrap);
 
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.009, 6, 12), leatherMat);
-    tie.rotation.y = Math.PI / 2;
-    tie.position.set(xDir * 0.082, 0, 0);
-    g.add(tie);
+    for (const ox of [0.075, 0.145, 0.21]) {
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.053, 0.0085, 6, 12), leatherMat);
+      tie.rotation.y = Math.PI / 2;
+      tie.position.set(xDir * ox, 0, 0);
+      g.add(tie);
+    }
     return g;
   };
 
@@ -1371,25 +1520,66 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   rig.attachToRawBone(VRMHumanBoneName.RightLowerArm, buildForearmWrap(false));
 
   // -------------------------------------------------------------------------
-  // 3. ABGETRAGENE LEDERTASCHE & SCHWERTSCHEIDE AN DER HÜFTE
+  // 2B. ABGENUTZTE LEDER-STIEFELSTULPEN AN DEN UNTERSCHENKELN
+  // -------------------------------------------------------------------------
+  const buildBootCuff = (): THREE.Group => {
+    const g = new THREE.Group();
+    const cuffGeo = new THREE.CylinderGeometry(0.068, 0.058, 0.14, 12, 1, true);
+    const cuff = new THREE.Mesh(cuffGeo, darkLeatherMat);
+    cuff.position.set(0, -0.22, 0);
+    cuff.castShadow = true;
+    g.add(cuff);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.009, 6, 12), leatherMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.position.set(0, -0.175, 0);
+    g.add(belt);
+    return g;
+  };
+  rig.attachToRawBone(VRMHumanBoneName.LeftLowerLeg, buildBootCuff());
+  rig.attachToRawBone(VRMHumanBoneName.RightLowerLeg, buildBootCuff());
+
+  // -------------------------------------------------------------------------
+  // 2C. GEKREUZTE BRUSTGURTE & EISENSCHNALLE ÜBER DER LEDERWESTE
+  // -------------------------------------------------------------------------
+  const chestHarness = new THREE.Group();
+  for (const dir of [-1, 1]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.34, 0.014), leatherMat);
+    strap.position.set(0, -0.02, f * 0.118);
+    strap.rotation.z = dir * 0.56;
+    chestHarness.add(strap);
+  }
+  const chestBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.056, 0.022), ironArmorMat);
+  chestBuckle.position.set(0, -0.015, f * 0.124);
+  chestHarness.add(chestBuckle);
+  rig.attachToUpperChest(chestHarness);
+
+  // -------------------------------------------------------------------------
+  // 3. GÜRTELTASCHEN & CLIPPING-FREIE SCHWERTSCHEIDE AN DER ÄUSSEREN LINKEN HÜFTE!
   // -------------------------------------------------------------------------
   const hipProps = new THREE.Group();
 
-  // Kleine abgenutzte Reisetasche an der rechten Hüfte
-  const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.11, 0.115), leatherMat);
-  pouch.position.set(-f * 0.175, -0.02, -f * 0.02);
+  // Doppelte abgenutzte Ledertaschen an der rechten Hüfte & Gürtel-Schnalle vorne
+  const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.115, 0.12), leatherMat);
+  pouch.position.set(-f * 0.18, -0.02, -f * 0.01);
   pouch.rotation.z = -f * 0.08;
   pouch.castShadow = true;
-  const pouchFlap = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.05, 0.12), leatherMat);
-  pouchFlap.position.set(-f * 0.18, 0.025, -f * 0.02);
-  const pouchBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.026, 0.026), ironArmorMat);
-  pouchBuckle.position.set(-f * 0.215, 0.01, -f * 0.02);
-  hipProps.add(pouch, pouchFlap, pouchBuckle);
+  const pouchFlap = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.052, 0.124), darkLeatherMat);
+  pouchFlap.position.set(-f * 0.185, 0.025, -f * 0.01);
+  const pouchBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.028, 0.028), ironArmorMat);
+  pouchBuckle.position.set(-f * 0.22, 0.008, -f * 0.01);
 
-  // Schlichte Leder-Schwertscheide an der linken Hüfte (bleibt sichtbar, wenn das Schwert gezogen wird!)
+  const smallPouch = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.085, 0.072), darkLeatherMat);
+  smallPouch.position.set(-f * 0.155, -0.025, f * 0.085);
+  smallPouch.rotation.y = f * 0.45;
+  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.052, 0.022), ironArmorMat);
+  beltBuckle.position.set(0, 0.015, f * 0.135);
+  hipProps.add(pouch, pouchFlap, pouchBuckle, smallPouch, beltBuckle);
+
+  // CLIPPING-FREIE Schwertscheide an der äußeren linken Hüfte:
+  // Hängt steiler nach unten und leicht nach AUSSEN links, sodass sie den Rücken-Umhang NIEMALS durchsticht!
   const scabbard = new THREE.Group();
-  scabbard.position.set(f * 0.185, -0.04, -f * 0.045);
-  scabbard.rotation.set(isVRM0 ? Math.PI * 0.68 : -Math.PI * 0.68, 0.14, isVRM0 ? -0.2 : 0.2);
+  scabbard.position.set(f * 0.228, -0.04, f * 0.025);
+  scabbard.rotation.set(isVRM0 ? Math.PI * 0.81 : -Math.PI * 0.81, isVRM0 ? -0.26 : 0.26, isVRM0 ? -0.34 : 0.34);
   const scabbardBody = new THREE.Mesh(
     createSmoothedLoftGeometry(
       [
@@ -1399,65 +1589,68 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
       ],
       8
     ),
-    leatherMat
+    darkLeatherMat
   );
   scabbardBody.castShadow = true;
   const chape = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.12, 8), ironArmorMat);
   chape.position.y = 1.06;
-  const locket = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.07, 8), ironArmorMat);
+  const locket = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.075, 8), ironArmorMat);
   locket.scale.set(1, 1, 0.48);
   locket.position.y = 0.11;
-  scabbard.add(scabbardBody, chape, locket);
+  // Schwertgehänge-Riemen an der Scheide
+  const hangerRing = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.008, 6, 12), leatherMat);
+  hangerRing.rotation.x = Math.PI / 2;
+  hangerRing.position.y = 0.24;
+  scabbard.add(scabbardBody, chape, locket, hangerRing);
   hipProps.add(scabbard);
 
   rig.attachToHips(hipProps);
 
   // -------------------------------------------------------------------------
-  // 4. AUSGEFRANSTER DUNKLER REISEUMHANG + SCHULTERKRAGEN (WEHT BEIM LAUFEN!)
+  // 4. MEHRSEGMENTIGER REISEUMHANG MIT SAUBEREM FALTENWURF (OHNE CLIPPING!)
   // -------------------------------------------------------------------------
   const cloakAnchor = new THREE.Group();
-  cloakAnchor.position.set(0, 0.125, -f * 0.01);
+  cloakAnchor.position.set(0, 0.128, -f * 0.012);
 
-  // Schulterkragen / Mantel-Überwurf (deckt den Halsübergang sauber & mittelalterlich ab)
-  const cowlGeo = new THREE.TorusGeometry(0.118, 0.036, 8, 18);
+  const cowlGeo = new THREE.TorusGeometry(0.12, 0.038, 8, 18);
   cowlGeo.rotateX(Math.PI / 2);
   const cowl = new THREE.Mesh(cowlGeo, mantleMat);
-  cowl.scale.set(1.22, 0.92, 1.06);
-  cowl.position.set(0, 0.005, -f * 0.008);
+  cowl.scale.set(1.24, 0.92, 1.08);
+  cowl.position.set(0, 0.006, -f * 0.008);
   cowl.castShadow = true;
   cloakAnchor.add(cowl);
 
-  // Eiserne Mantel-Fibel (Verschluss-Spange vorne an der Schulter)
-  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.014, 8), ironArmorMat);
+  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.014, 8), ironArmorMat);
   clasp.rotation.x = Math.PI / 2;
-  clasp.position.set(f * 0.07, -0.015, f * 0.115);
+  clasp.position.set(f * 0.072, -0.014, f * 0.118);
   cloakAnchor.add(clasp);
 
-  // Dynamisch wehende Umhang-Fläche mit ausgefranstem Saum (hängt vom Rücken nach unten!)
+  // 3-Zonen-Umhang-Pivot: sauber hinter den Schultern mit natürlichen Stoff-Falten
   const cloakPivot = new THREE.Group();
-  cloakPivot.position.set(0, -0.01, -f * 0.11);
+  cloakPivot.position.set(0, -0.012, -f * 0.122);
   cloakAnchor.add(cloakPivot);
 
-  const segX = 8;
-  const segY = 10;
-  const cloakGeo = new THREE.PlaneGeometry(0.56, 1.04, segX, segY);
+  const segX = 12;
+  const segY = 14;
+  const cloakLen = 1.06;
+  const cloakGeo = new THREE.PlaneGeometry(0.52, cloakLen, segX, segY);
   const posAttr = cloakGeo.attributes.position as THREE.BufferAttribute;
   const basePositions = new Float32Array(posAttr.array.length);
 
   for (let i = 0; i < posAttr.count; i++) {
-    const px = posAttr.getX(i); // -0.28 .. +0.28
-    const py = posAttr.getY(i); // +0.52 (oben) .. -0.52 (unten)
-    const t = THREE.MathUtils.clamp((0.52 - py) / 1.04, 0, 1); // 0 = Schulter, 1 = Saum
+    const px = posAttr.getX(i); // -0.26 .. +0.26
+    const py = posAttr.getY(i); // +0.53 .. -0.53
+    const t = THREE.MathUtils.clamp((cloakLen * 0.5 - py) / cloakLen, 0, 1);
+    const uNorm = px / 0.26; // -1 .. +1
 
-    // Nach unten hin sanft weiter + leicht nach hinten gewölbt, damit nichts in den Rücken clippt!
-    const flare = 0.72 + t * 0.56;
+    // Schlank im Hüftbereich (damit die Schwertscheide außen 100% frei bleibt!), sanfte Weite am Saum
+    const flare = 0.72 + Math.pow(Math.max(0.0001, t), 1.35) * 0.52;
     const x = px * flare;
-    const uNorm = px / 0.28; // -1 .. +1
-    // Ausgefranster, leicht zerschlissener unterer Saum
-    const fray = t > 0.85 ? Math.sin(uNorm * 9.5) * 0.036 + Math.cos(uNorm * 15.0) * 0.022 : 0;
-    const y = -t * 1.04 + fray;
-    // Sanfte Mantel-Rundung um den Rücken + natürliche Auswärts-Krümmung
-    const curveBack = -f * (0.04 + (1 - uNorm * uNorm) * 0.055 + t * 0.065);
+    const fray = t > 0.84 ? Math.sin(uNorm * 10.5) * 0.036 + Math.cos(uNorm * 16.0) * 0.02 : 0;
+    const y = -t * cloakLen + fray;
+    // Eingearbeiteter 3D-Faltenwurf (4 tiefe Stoff-Falten) + sichere Rückwärts-Wölbung!
+    const pleats = Math.sin(uNorm * Math.PI * 3.5) * 0.018 * (0.25 + t * 0.75);
+    const curveBack = -f * (0.045 + (1 - uNorm * uNorm) * 0.048 + t * 0.075 + pleats);
 
     posAttr.setXYZ(i, x, y, curveBack);
     basePositions[i * 3] = x;
@@ -1473,33 +1666,42 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
   rig.attachToUpperChest(cloakAnchor);
 
-  let currentLift = 0.08;
+  let currentLift = 0.1;
+  let midBend = 0.04;
+  let tailBend = 0.06;
 
   return {
-    update: (dt, elapsed, moveSpeedNormalized, isAttacking, isGrounded) => {
-      // Umhang weht beim Laufen/Sprinten/Springen dynamisch nach HINTEN (niemals in den Rücken!)
-      const targetLift =
-        0.09 +
-        moveSpeedNormalized * 0.52 +
-        (isAttacking ? 0.28 : 0) +
-        (!isGrounded ? 0.22 : 0) +
-        Math.sin(elapsed * 2.4) * 0.035;
-      currentLift = THREE.MathUtils.lerp(currentLift, targetLift, Math.min(1, dt * 8));
-      // f * currentLift -> VRM0 (-1): negative X-Rotation schwingt -Y nach +Z (HINTEN); VRM1 (+1): nach -Z (HINTEN)
+    update: (dt, elapsed, moveSpeedNormalized, isAttacking, isGrounded, isHovering) => {
+      // 3-Segment-Kaskaden-Physik (Schulter -> Rückenmitte -> flatternder Saum)
+      const targetLift = isHovering
+        ? 0.28 + moveSpeedNormalized * 0.62 + Math.sin(elapsed * 3.6) * 0.06
+        : 0.09 +
+          moveSpeedNormalized * 0.56 +
+          (isAttacking ? 0.3 : 0) +
+          (!isGrounded ? 0.24 : 0) +
+          Math.sin(elapsed * 2.4) * 0.035;
+
+      currentLift = THREE.MathUtils.lerp(currentLift, targetLift, Math.min(1, dt * 8.5));
+      midBend = THREE.MathUtils.lerp(midBend, currentLift * 0.55, Math.min(1, dt * 6.0));
+      tailBend = THREE.MathUtils.lerp(tailBend, midBend * 0.85, Math.min(1, dt * 4.5));
       cloakPivot.rotation.x = f * Math.max(0.08, currentLift);
 
-      // Lebendige Stoff-Wellen in den unteren Umhang-Vertices
-      const waveAmp = 0.022 + moveSpeedNormalized * 0.065 + (isAttacking ? 0.04 : 0);
-      const waveFreq = 3.2 + moveSpeedNormalized * 5.8;
+      const waveAmp = isHovering
+        ? 0.055 + moveSpeedNormalized * 0.075
+        : 0.022 + moveSpeedNormalized * 0.07 + (isAttacking ? 0.045 : 0);
+      const waveFreq = isHovering ? 5.2 + moveSpeedNormalized * 5.0 : 3.2 + moveSpeedNormalized * 6.0;
+
       for (let i = 0; i < posAttr.count; i++) {
         const bx = basePositions[i * 3];
         const by = basePositions[i * 3 + 1];
         const bz = basePositions[i * 3 + 2];
-        const t = THREE.MathUtils.clamp(-by / 1.04, 0, 1);
+        const t = THREE.MathUtils.clamp(-by / cloakLen, 0, 1);
         const w = t * t;
-        const ripple = Math.sin(elapsed * waveFreq - t * 4.5 + bx * 5.2) * waveAmp * w;
-        const swayX = Math.cos(elapsed * (waveFreq * 0.65) - t * 3.0) * (waveAmp * 0.45) * w;
-        posAttr.setXYZ(i, bx + swayX, by, bz - f * Math.max(-0.015, ripple));
+        // Kaskadierende Biegung der 3 Stoff-Segmente + lebendige Faltenwellen
+        const segBend = t < 0.35 ? 0 : t < 0.7 ? (t - 0.35) * midBend * 0.14 : (t - 0.35) * midBend * 0.14 + (t - 0.7) * tailBend * 0.24;
+        const ripple = Math.sin(elapsed * waveFreq - t * 5.2 + bx * 6.0) * waveAmp * w;
+        const swayX = Math.cos(elapsed * (waveFreq * 0.65) - t * 3.2) * (waveAmp * 0.48) * w;
+        posAttr.setXYZ(i, bx + swayX, by + segBend * 0.18, bz - f * (segBend + Math.max(-0.015, ripple)));
       }
       posAttr.needsUpdate = true;
     },
@@ -1870,8 +2072,13 @@ export class PlayerCharacterController {
     if (!this.vrmRig || !this.swordGroup) return;
     this.vrmRig.attachToHips(this.swordGroup);
     const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
-    this.swordGroup.position.set(isVRM0 ? -0.185 : 0.185, -0.04, isVRM0 ? 0.045 : -0.045);
-    this.swordGroup.rotation.set(isVRM0 ? Math.PI * 0.68 : -Math.PI * 0.68, 0.14, isVRM0 ? -0.2 : 0.2);
+    const f = isVRM0 ? -1 : 1;
+    this.swordGroup.position.set(f * 0.228, -0.04, f * 0.025);
+    this.swordGroup.rotation.set(
+      isVRM0 ? Math.PI * 0.81 : -Math.PI * 0.81,
+      isVRM0 ? -0.26 : 0.26,
+      isVRM0 ? -0.34 : 0.34
+    );
     this.swordInHand = false;
   }
 
@@ -2142,8 +2349,9 @@ export class PlayerCharacterController {
         this.visualRoot.rotation.y = THREE.MathUtils.lerp(this.visualRoot.rotation.y, 0, Math.min(1, dt * 16));
       }
 
-      // Sanfte Körper-Kurvenneigung beim Laufen/Sprinten
-      const targetBankZ = isGrounded && !isAttacking && !isSkill ? -turnLean * 0.42 : 0;
+      // Sanfte Körper-Kurvenneigung beim Laufen, Sprinten & im Schwebemodus
+      const isHovering = actionState === 'hover';
+      const targetBankZ = (isGrounded || isHovering) && !isAttacking && !isSkill ? -turnLean * (isHovering ? 0.68 : 0.42) : 0;
       this.visualRoot.rotation.z = THREE.MathUtils.lerp(this.visualRoot.rotation.z, targetBankZ, Math.min(1, dt * 10));
 
       this.vrmRig.animator.update({
@@ -2162,7 +2370,7 @@ export class PlayerCharacterController {
         hasSwordInHand: this.swordInHand,
       });
 
-      this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking || isSkill, isGrounded);
+      this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking || isSkill, isGrounded, isHovering);
     } else if (this.animationMode === 'clips' && this.mixer) {
       let desired = this.clipActions.idle ?? this.clipActions.fallbackFirst;
       if ((isAttacking || isSkill) && this.clipActions.attack) desired = this.clipActions.attack;

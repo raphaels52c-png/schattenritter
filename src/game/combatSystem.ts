@@ -717,7 +717,7 @@ export class CombatAndVFXSystem {
     getGroundHeight: (x: number, z: number) => number,
     onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void
   ): void {
-    const distantStep = this.graphicsQuality === 'low' ? 1 / 12 : 1 / 18;
+    const maxVisDist = this.graphicsQuality === 'low' ? 54 : this.graphicsQuality === 'high' ? 125 : 82;
 
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') {
@@ -1002,51 +1002,30 @@ export class CombatAndVFXSystem {
         enemy.yaw = this.lerpAngle(enemy.yaw, targetYaw, Math.min(1, worldDt * 9));
       }
 
-      // Laptop-Performance: Volle VRM-Framerate & SpringBones unter 25m, darüber 15–18 FPS Throttling!
-      if (enemy.vrmRig) {
-        const isNear = distToPlayer < 25;
-        if (isNear) {
-          enemy.animAccum = 0;
-          enemy.vrmRig.animator.update({
-            dt: worldDt,
-            elapsed: worldElapsed,
-            moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
-            actualGroundSpeed: moveSpeed,
-            isGrounded: true,
-            verticalVelocity: 0,
-            actionState: moveSpeed > 0.1 ? 'run' : 'idle',
-            attackProgress: 0,
-            comboStep: 1,
-            isShadowAiming: false,
-            hasSwordInHand: true,
-            enemyPose,
-            enemyPoseProgress,
-            skipSpringUpdate: false,
-          });
-        } else {
-          enemy.animAccum += worldDt;
-          const stepInterval = distToPlayer > 85 ? 1 / 6 : distantStep;
-          if (enemy.animAccum >= stepInterval) {
-            const dtStep = enemy.animAccum;
-            enemy.animAccum = 0;
-            enemy.vrmRig.animator.update({
-              dt: dtStep,
-              elapsed: worldElapsed,
-              moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
-              actualGroundSpeed: moveSpeed,
-              isGrounded: true,
-              verticalVelocity: 0,
-              actionState: moveSpeed > 0.1 ? 'run' : 'idle',
-              attackProgress: 0,
-              comboStep: 1,
-              isShadowAiming: false,
-              hasSwordInHand: true,
-              enemyPose,
-              enemyPoseProgress,
-              skipSpringUpdate: true,
-            });
-          }
-        }
+      // Sichtbarkeits- & Schatten-Culling für stabile Laptop-FPS, dabei JEDE Frame flüssige VRM-Animation für sichtbare Gegner!
+      const visRadius = enemy.isBoss ? Math.max(maxVisDist, 115) : maxVisDist;
+      const isVisible = distToPlayer < visRadius;
+      enemy.group.visible = isVisible;
+
+      if (isVisible && enemy.vrmRig) {
+        enemy.vrmRig.setShadowCasting(distToPlayer < 28);
+        enemy.animAccum = 0;
+        enemy.vrmRig.animator.update({
+          dt: worldDt,
+          elapsed: worldElapsed,
+          moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
+          actualGroundSpeed: moveSpeed,
+          isGrounded: true,
+          verticalVelocity: 0,
+          actionState: moveSpeed > 0.12 ? (moveSpeed < 2.6 ? 'walk' : 'run') : 'idle',
+          attackProgress: 0,
+          comboStep: 1,
+          isShadowAiming: false,
+          hasSwordInHand: true,
+          enemyPose,
+          enemyPoseProgress,
+          skipSpringUpdate: distToPlayer > 26,
+        });
       }
 
       enemy.group.position.copy(enemy.position);
@@ -1181,6 +1160,49 @@ export class CombatAndVFXSystem {
         endScale: 0.06,
         gravity: -2.4,
         useRealTime,
+      });
+    }
+  }
+
+  /** Dezente dunkle Schatten-Partikel unter Kaels Stiefeln während des Schwebemodus [V]. */
+  public spawnHoverBootWisps(playerPos: THREE.Vector3): void {
+    const count = this.graphicsQuality === 'low' ? 1 : this.graphicsQuality === 'high' ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const isSoftViolet = i === 0 && Math.random() < 0.38;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isSoftViolet ? new THREE.Color(0.68, 0.32, 1.05) : new THREE.Color(0x0c0814),
+        transparent: true,
+        opacity: isSoftViolet ? 0.52 : 0.66,
+        blending: isSoftViolet ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      });
+
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      const footSide = i % 2 === 0 ? -0.16 : 0.16;
+      mesh.position.set(
+        playerPos.x + footSide + (Math.random() - 0.5) * 0.22,
+        playerPos.y + 0.04 + Math.random() * 0.12,
+        playerPos.z + (Math.random() - 0.5) * 0.22
+      );
+
+      const angle = Math.random() * Math.PI * 2;
+      const spread = 0.25 + Math.random() * 0.55;
+      const velocity = new THREE.Vector3(
+        Math.cos(angle) * spread,
+        -0.55 - Math.random() * 0.65,
+        Math.sin(angle) * spread
+      );
+
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        velocity,
+        age: 0,
+        lifetime: 0.38 + Math.random() * 0.22,
+        startScale: isSoftViolet ? 0.44 : 0.72,
+        endScale: 0.05,
+        gravity: -0.35,
+        useRealTime: true,
       });
     }
   }

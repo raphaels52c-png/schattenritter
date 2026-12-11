@@ -12,6 +12,7 @@ export type CharacterActionState =
   | 'run'
   | 'sprint'
   | 'jump'
+  | 'hover'
   | 'attack1'
   | 'attack2'
   | 'attack3'
@@ -88,6 +89,7 @@ export interface NPCData {
   walkSpeed: number;
   animAccum: number;
   animator?: NPCAnimatorHook;
+  setShadowCasting?: (enabled: boolean) => void;
   dialogue: NPCDialogueLine[];
 }
 
@@ -257,8 +259,10 @@ export interface HUDState {
   shadowTargetDistance: number;
   ambushBuffRemaining: number;
   isInvulnerable: boolean;
+  isHoverMode: boolean;
+  altitude: number;
   worldTimeScale: number;
-  moveMode: 'idle' | 'walk' | 'run' | 'sprint';
+  moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover';
   quest: QuestState;
   questLogOpen: boolean;
   upgrades: PlayerUpgrades;

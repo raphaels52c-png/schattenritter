@@ -510,9 +510,11 @@ export function createCanalWaterMaterial(
       uTime: timeUniform,
       uInnerR: { value: innerRadius },
       uOuterR: { value: outerRadius },
-      uDeepColor: { value: new THREE.Color(0x1f648e) },
-      uShallowColor: { value: new THREE.Color(0x3ba6c9) },
-      uSunColor: { value: new THREE.Color(0xffe7b3) },
+      uDeepColor: { value: new THREE.Color(0x1b5c7e) },
+      uShallowColor: { value: new THREE.Color(0x3ea4be) },
+      uSkyReflectColor: { value: new THREE.Color(0xbce0f5) },
+      uSunColor: { value: new THREE.Color(0xffdfa0) },
+      uSunDir: { value: new THREE.Vector3(72, 68, 48).normalize() },
     },
     transparent: true,
     vertexShader: `
@@ -522,8 +524,8 @@ export function createCanalWaterMaterial(
       void main() {
         vec3 pos = position;
         vec4 wp = modelMatrix * vec4(pos, 1.0);
-        float w = sin(wp.x * 0.35 + uTime * 1.9) * cos(wp.z * 0.32 - uTime * 1.5) * 0.08
-                + sin((wp.x + wp.z) * 0.22 + uTime * 2.4) * 0.04;
+        float w = sin(wp.x * 0.34 + uTime * 1.85) * cos(wp.z * 0.31 - uTime * 1.45) * 0.08
+                + sin((wp.x + wp.z) * 0.24 + uTime * 2.35) * 0.04;
         pos.y += w;
         vWave = w;
         vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
@@ -536,27 +538,43 @@ export function createCanalWaterMaterial(
       uniform float uOuterR;
       uniform vec3 uDeepColor;
       uniform vec3 uShallowColor;
+      uniform vec3 uSkyReflectColor;
       uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
       varying vec3 vWorldPos;
       varying float vWave;
       void main() {
         float r = length(vWorldPos.xz);
-        float edgeInner = 1.0 - smoothstep(uInnerR, uInnerR + 2.4, r);
-        float edgeOuter = smoothstep(uOuterR - 2.4, uOuterR, r);
+        float edgeInner = 1.0 - smoothstep(uInnerR, uInnerR + 2.6, r);
+        float edgeOuter = smoothstep(uOuterR - 2.6, uOuterR, r);
         float shore = clamp(edgeInner + edgeOuter, 0.0, 1.0);
 
-        float ripple1 = sin(vWorldPos.x * 0.9 + uTime * 2.2) * cos(vWorldPos.z * 0.85 - uTime * 1.8);
-        float ripple2 = sin((vWorldPos.x - vWorldPos.z) * 1.4 - uTime * 2.9);
-        float glint = smoothstep(0.66, 0.95, ripple1 * 0.55 + ripple2 * 0.45 + vWave * 2.5);
+        // Dual-layer animated surface normal for realistic sun reflections
+        float nx = cos(vWorldPos.x * 0.85 + uTime * 2.2) * 0.075
+                 + cos((vWorldPos.x - vWorldPos.z) * 1.35 - uTime * 2.8) * 0.045;
+        float nz = -sin(vWorldPos.z * 0.82 - uTime * 1.8) * 0.075
+                 - cos((vWorldPos.x - vWorldPos.z) * 1.35 - uTime * 2.8) * 0.045;
+        vec3 nrm = normalize(vec3(nx, 1.0, nz));
 
-        vec3 col = mix(uDeepColor, uShallowColor, shore * 0.65 + clamp(vWave * 3.0 + 0.35, 0.0, 0.45));
-        col += uSunColor * glint * 0.46;
+        vec3 viewDir = normalize(cameraPosition - vWorldPos + vec3(0.0, 0.0, 1e-5));
+        float fresnel = pow(clamp(1.0 - max(dot(nrm, viewDir), 0.0), 0.0001, 1.0), 3.0);
 
-        // Zarter animierter Ufer-Schaumrand entlang der Kaimauern
-        float foamLine = smoothstep(0.45, 0.88, shore + sin(r * 2.8 - uTime * 2.4) * 0.12);
-        col = mix(col, vec3(0.92, 0.97, 1.0), foamLine * 0.48);
+        vec3 halfVec = normalize(uSunDir + viewDir);
+        float specDot = clamp(dot(nrm, halfVec), 0.0001, 1.0);
+        float sunSpec = smoothstep(0.92, 0.992, specDot) * 0.85 + pow(specDot, 42.0) * 0.55;
 
-        gl_FragColor = vec4(col, 0.90);
+        float ripple1 = sin(vWorldPos.x * 0.95 + uTime * 2.2) * cos(vWorldPos.z * 0.88 - uTime * 1.75);
+        float ripple2 = sin((vWorldPos.x - vWorldPos.z) * 1.5 - uTime * 2.9);
+        float glint = smoothstep(0.64, 0.96, ripple1 * 0.55 + ripple2 * 0.45 + vWave * 2.4);
+
+        vec3 waterCol = mix(uDeepColor, uShallowColor, shore * 0.62 + clamp(vWave * 3.0 + 0.32, 0.0, 0.42));
+        waterCol = mix(waterCol, uSkyReflectColor, fresnel * 0.42);
+        waterCol += uSunColor * (sunSpec + glint * 0.34);
+
+        float foamLine = smoothstep(0.42, 0.88, shore + sin(r * 2.8 - uTime * 2.4) * 0.12);
+        waterCol = mix(waterCol, vec3(0.93, 0.97, 1.0), foamLine * 0.50);
+
+        gl_FragColor = vec4(waterCol, 0.91);
       }
     `,
   });
