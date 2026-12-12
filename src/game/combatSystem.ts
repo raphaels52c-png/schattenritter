@@ -9,6 +9,7 @@ export interface EnemyEntity {
   id: string;
   name: string;
   zone: 'scouts' | 'citadel';
+  level: number;
   isBoss: boolean;
   bossPhase: 1 | 2;
   aoeCooldown: number;
@@ -23,6 +24,9 @@ export interface EnemyEntity {
   yaw: number;
   hp: number;
   maxHp: number;
+  stagger: number;
+  maxStagger: number;
+  brokenTimer: number;
   state: EnemyAIState;
   stateTimer: number;
   strafeDir: -1 | 1;
@@ -245,6 +249,8 @@ export class CombatAndVFXSystem {
     const isGuard = spawn.name.includes('Wächter');
     const targetHeight = isBoss ? 2.14 : isLeader ? 1.88 : isGuard ? 1.82 : 1.72;
     const maxHp = isBoss ? 650 : spawn.zone === 'citadel' ? 185 : isLeader ? 165 : isGuard ? 135 : 100;
+    const level = isBoss ? 12 : spawn.zone === 'citadel' ? 9 : isLeader ? 6 : isGuard ? 4 : 3;
+    const maxStagger = isBoss ? 220 : isLeader ? 90 : 60;
 
     const group = new THREE.Group();
     group.position.copy(spawn.position);
@@ -267,6 +273,7 @@ export class CombatAndVFXSystem {
       id,
       name: spawn.name,
       zone: spawn.zone,
+      level,
       isBoss,
       bossPhase: 1,
       aoeCooldown: isBoss ? 5.0 : 999,
@@ -281,6 +288,9 @@ export class CombatAndVFXSystem {
       yaw: spawn.zone === 'citadel' ? 0 : Math.random() * Math.PI * 2,
       hp: maxHp,
       maxHp,
+      stagger: 0,
+      maxStagger,
+      brokenTimer: 0,
       state: 'patrol',
       stateTimer: 1.0 + Math.random() * 2.0,
       strafeDir: index % 2 === 0 ? 1 : -1,
@@ -295,6 +305,7 @@ export class CombatAndVFXSystem {
     void loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
       targetHeight,
       athleticBuild: isBoss,
+      rimRole: isBoss ? 'boss' : 'enemy',
       clothingTintHex: isBoss ? 0x581028 : isLeader ? 0x6b1224 : isGuard ? 0x3b1d52 : undefined,
       hairTintHex: isBoss ? 0x1c1228 : undefined,
     })
@@ -371,9 +382,18 @@ export class CombatAndVFXSystem {
 
     return {
       name: boss.name,
-      title: boss.bossPhase === 2 ? 'Zorn der Finsternis · Phase II' : 'Usurpator des Feuerschlosses · Phase I',
+      title:
+        boss.brokenTimer > 0
+          ? 'SCHWACHPUNKT GEBROCHEN · 1,5× SCHADEN!'
+          : boss.bossPhase === 2
+            ? 'Zorn der Finsternis · Phase II'
+            : 'Usurpator des Feuerschlosses · Phase I',
+      level: boss.level,
       hp: Math.ceil(boss.hp),
       maxHp: boss.maxHp,
+      stagger: Math.round(boss.stagger),
+      maxStagger: boss.maxStagger,
+      isBroken: boss.brokenTimer > 0,
       phase: boss.bossPhase,
       isTelegraphing: boss.state === 'windup',
     };
@@ -421,12 +441,15 @@ export class CombatAndVFXSystem {
     isCrit: boolean,
     isAmbush: boolean,
     isSkill: boolean,
-    staggerDuration: number
+    staggerDuration: number,
+    staggerDamage = 18
   ): PlayerHitEvent {
-    enemy.hp = Math.max(0, enemy.hp - rawDamage);
+    const breakMult = enemy.brokenTimer > 0 ? 1.5 : 1.0;
+    const finalDamage = Math.round(rawDamage * breakMult);
+    enemy.hp = Math.max(0, enemy.hp - finalDamage);
     enemy.hitFlashTimer = 0.18;
 
-    const bossKnockResist = enemy.isBoss ? 0.35 : 1.0;
+    const bossKnockResist = enemy.isBoss ? (enemy.brokenTimer > 0 ? 0.65 : 0.35) : 1.0;
     enemy.velocity.x += knockDir.x * knockStrength * bossKnockResist;
     enemy.velocity.z += knockDir.z * knockStrength * bossKnockResist;
 
@@ -435,21 +458,38 @@ export class CombatAndVFXSystem {
 
     if (killed) {
       enemy.state = 'dead';
+      enemy.stagger = 0;
+      enemy.brokenTimer = 0;
       enemy.respawnTimer = enemy.isBoss ? 240.0 : 16.0;
       enemy.group.visible = false;
       this.spawnShadowBurst(hitPos, enemy.isBoss ? 44 : 22, true, true);
       this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.12), enemy.isBoss ? 6.5 : 2.8, 0x7c3aed);
     } else {
+      let triggeredBreak = false;
+      if (enemy.brokenTimer <= 0) {
+        enemy.stagger = Math.min(enemy.maxStagger, enemy.stagger + staggerDamage);
+        if (enemy.stagger >= enemy.maxStagger) {
+          triggeredBreak = true;
+          enemy.brokenTimer = enemy.isBoss ? 3.6 : 2.2;
+          enemy.isAoeAttack = false;
+          enemy.state = 'stagger';
+          enemy.stateTimer = enemy.brokenTimer;
+          (enemy.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+          this.spawnShadowBurst(hitPos, enemy.isBoss ? 34 : 16, true, true);
+          this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.14), enemy.isBoss ? 5.6 : 2.6, 0xfbbf24);
+        }
+      }
+
       // Boss Phase-2-Übergang bei <= 55% HP!
-      if (enemy.isBoss && enemy.bossPhase === 1 && enemy.hp <= enemy.maxHp * 0.55) {
+      if (!triggeredBreak && enemy.isBoss && enemy.bossPhase === 1 && enemy.hp <= enemy.maxHp * 0.55) {
         enemy.bossPhase = 2;
         enemy.aoeCooldown = 1.4;
         enemy.state = 'recover';
         enemy.stateTimer = 0.45;
         this.spawnShadowBurst(hitPos, 36, true, true);
         this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.14), 6.8, 0xc026d3);
-      } else {
-        // Boss wird während AoE-Windup nicht unterbrochen, normale Gegner schon
+      } else if (!triggeredBreak) {
+        // Boss wird während AoE-Windup nicht unterbrochen, außer beim Break
         const canStagger = !enemy.isBoss || (!enemy.isAoeAttack && enemy.state !== 'attack');
         if (canStagger && staggerDuration > 0) {
           enemy.state = 'stagger';
@@ -457,7 +497,7 @@ export class CombatAndVFXSystem {
           (enemy.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
         }
       }
-      this.spawnSlashSparks(hitPos, isAmbush || isSkill ? 20 : 12, isAmbush || isSkill);
+      this.spawnSlashSparks(hitPos, isAmbush || isSkill || triggeredBreak ? 22 : 12, isAmbush || isSkill || triggeredBreak);
     }
 
     return {
@@ -466,8 +506,8 @@ export class CombatAndVFXSystem {
       zone: enemy.zone,
       isBoss: enemy.isBoss,
       worldPosition: hitPos,
-      damage: rawDamage,
-      isCrit,
+      damage: finalDamage,
+      isCrit: isCrit || enemy.brokenTimer > 0,
       isAmbush,
       isSkill,
       killed,
@@ -510,6 +550,7 @@ export class CombatAndVFXSystem {
       }
 
       const knockStrength = comboStep === 3 || hasAmbushBuff ? 9.2 : 5.0;
+      const staggerDmg = (comboStep === 3 ? 28 : 16) + (hasAmbushBuff ? 16 : 0);
       events.push(
         this.applyDamageToEnemy(
           enemy,
@@ -519,7 +560,8 @@ export class CombatAndVFXSystem {
           isCrit,
           hasAmbushBuff,
           false,
-          comboStep === 3 ? 0.52 : 0.32
+          comboStep === 3 ? 0.52 : 0.32,
+          staggerDmg
         )
       );
     }
@@ -567,7 +609,7 @@ export class CombatAndVFXSystem {
       let damage = Math.round(attackPower * 2.25 * variance);
       if (hasAmbushBuff) damage = Math.round(damage * 1.85);
 
-      events.push(this.applyDamageToEnemy(enemy, damage, dir, 11.2, true, hasAmbushBuff, true, 0.62));
+      events.push(this.applyDamageToEnemy(enemy, damage, dir, 11.2, true, hasAmbushBuff, true, 0.62, 42));
     }
 
     return events;
@@ -617,11 +659,15 @@ export class CombatAndVFXSystem {
         let damage = Math.round(attackPower * 2.65 * variance);
         if (hasAmbushBuff) damage = Math.round(damage * 1.75);
 
-        events.push(this.applyDamageToEnemy(enemy, damage, dashDir, 7.6, true, hasAmbushBuff, true, 0.58));
+        events.push(this.applyDamageToEnemy(enemy, damage, dashDir, 7.6, true, hasAmbushBuff, true, 0.58, 38));
       }
     }
 
     return events;
+  }
+
+  public spawnSprintAfterimage(pos: THREE.Vector3, yaw: number): void {
+    this.spawnPhantomAfterimage(pos, yaw, 0.34);
   }
 
   private spawnPhantomAfterimage(pos: THREE.Vector3, yaw: number, lifetime: number): void {
@@ -705,7 +751,9 @@ export class CombatAndVFXSystem {
       const variance = 0.94 + Math.random() * 0.12;
       const damage = Math.round(attackPower * mult * variance);
 
-      events.push(this.applyDamageToEnemy(enemy, damage, knockDir, knockStrength, tickIndex === 4, false, true, 0.36));
+      events.push(
+        this.applyDamageToEnemy(enemy, damage, knockDir, knockStrength, tickIndex === 4, false, true, 0.36, tickIndex === 4 ? 46 : 26)
+      );
     }
 
     return events;
@@ -730,6 +778,8 @@ export class CombatAndVFXSystem {
         enemy.respawnTimer -= worldDt;
         if (enemy.respawnTimer <= 0) {
           enemy.hp = enemy.maxHp;
+          enemy.stagger = 0;
+          enemy.brokenTimer = 0;
           enemy.bossPhase = 1;
           enemy.isAoeAttack = false;
           enemy.position.copy(enemy.homePosition);
@@ -741,6 +791,14 @@ export class CombatAndVFXSystem {
           this.spawnShadowBurst(enemy.position.clone().add(new THREE.Vector3(0, 1, 0)), 10, false, false);
         }
         continue;
+      }
+
+      if (enemy.brokenTimer > 0) {
+        enemy.brokenTimer = Math.max(0, enemy.brokenTimer - worldDt);
+        const breakDur = enemy.isBoss ? 3.6 : 2.2;
+        enemy.stagger = enemy.maxStagger * (enemy.brokenTimer / breakDur);
+      } else if (enemy.stagger > 0 && enemy.state !== 'windup' && enemy.state !== 'attack') {
+        enemy.stagger = Math.max(0, enemy.stagger - worldDt * (enemy.isBoss ? 3.5 : 5.0));
       }
 
       if (enemy.hitFlashTimer > 0) {

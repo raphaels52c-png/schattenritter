@@ -130,6 +130,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         onChange={handleFileChange}
       />
 
+      {/* R-Ultimate Cinematic Speedlines, Letterbox & Impact Flash */}
+      {(hud.isUltCinematic || hud.ultFlashAlpha > 0.02) && (
+        <div className="pointer-events-none absolute inset-0 z-20">
+          {hud.isUltCinematic && (
+            <>
+              <div className="absolute top-0 right-0 left-0 h-10 bg-gradient-to-b from-black/85 to-transparent" />
+              <div className="absolute right-0 bottom-0 left-0 h-10 bg-gradient-to-t from-black/85 to-transparent" />
+            </>
+          )}
+          <div
+            className="ult-speedlines absolute inset-0 transition-opacity duration-150"
+            style={{ opacity: hud.isUltCinematic ? 0.65 : Math.min(0.45, hud.ultFlashAlpha * 0.45) }}
+          />
+          {hud.ultFlashAlpha > 0.02 && (
+            <div
+              className="absolute inset-0"
+              style={{
+                opacity: Math.min(0.55, hud.ultFlashAlpha * 0.55),
+                background:
+                  'radial-gradient(circle at 50% 48%, rgba(250, 245, 255, 0.92) 0%, rgba(192, 132, 252, 0.55) 38%, rgba(88, 28, 135, 0.25) 75%, transparent 100%)',
+              }}
+            />
+          )}
+        </div>
+      )}
+
       {/* Schatten-Teleportation Vignette (nur aktiv bei Shift-Zeitlupe) */}
       {hud.isShadowAiming && (
         <div
@@ -143,7 +169,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Drag & Drop 3D-Modell Overlay */}
       {isDraggingFile && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/85 backdrop-blur-sm">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm">
           <div className="rpg-parchment relative px-12 py-9 text-center">
             <CornerFiligree color="border-amber-300" />
             <div className="font-display text-2xl font-bold tracking-widest text-amber-200">
@@ -156,7 +182,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Gegner-HP-Balken über normalen Gegnern */}
+      {/* Gegner-HP-Balken über normalen Gegnern (schlank & freigestellt) */}
       {hud.enemyMarkers.map((enemy) => {
         if (enemy.isBoss) return null;
         const pct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
@@ -168,23 +194,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             <div className="flex flex-col items-center">
               <span
-                className={`font-display mb-1 px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
-                  enemy.isTelegraphing
-                    ? 'border border-amber-300 bg-red-900/95 text-amber-100'
-                    : 'border border-amber-600/50 bg-stone-950/90 text-amber-100'
+                className={`mb-0.5 text-[10px] font-bold tracking-wider uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+                  enemy.isTelegraphing ? 'text-amber-300' : 'text-white/90'
                 }`}
               >
                 {enemy.isTelegraphing ? '⚔ ANGRIFF!' : enemy.name}
               </span>
-              <div className="rpg-bronze-bar h-2 w-24 overflow-hidden">
-                <div className="rpg-hp-fill h-full transition-all duration-150" style={{ width: `${pct}%` }} />
+              <div className="wuwa-bar-clip h-1.5 w-24 overflow-hidden bg-slate-950/80 ring-1 ring-white/15">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-600 to-rose-400 transition-all duration-150"
+                  style={{ width: `${pct}%` }}
+                />
               </div>
             </div>
           </div>
         );
       })}
 
-      {/* Schwebende Schadenszahlen */}
+      {/* Aufploppende 3D-Schadenszahlen (Wuthering Waves Style) */}
       {hud.damageNumbers.map((dmg) => (
         <div
           key={dmg.id}
@@ -193,22 +220,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         >
           <div className="flex flex-col items-center">
             {dmg.label && (
-              <span className="font-display mb-0.5 border border-amber-400/70 bg-stone-950/90 px-2 py-0.5 text-[9px] font-bold tracking-[0.18em] text-amber-200 uppercase">
+              <span className="mb-0.5 rounded-full bg-fuchsia-950/75 px-2 py-0.5 text-[9px] font-extrabold tracking-[0.2em] text-amber-200 uppercase ring-1 ring-amber-300/50">
                 {dmg.label}
               </span>
             )}
             {dmg.amount > 0 && (
               <span
-                className={`font-display font-black drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] ${
+                className={`font-display leading-none font-black tracking-tight ${
                   dmg.isPlayerHit
-                    ? 'text-xl text-rose-400'
+                    ? 'text-xl text-rose-400 drop-shadow-[0_2px_6px_rgba(0,0,0,0.98)]'
                     : dmg.isAmbush
-                      ? 'text-3xl text-fuchsia-300'
+                      ? 'text-4xl text-fuchsia-300 drop-shadow-[0_0_14px_rgba(232,121,249,0.95)]'
                       : dmg.isSkill
-                        ? 'text-2xl text-violet-200'
+                        ? 'text-3xl text-violet-200 drop-shadow-[0_0_12px_rgba(167,139,250,0.9)]'
                         : dmg.isCrit
-                          ? 'text-2xl text-amber-300'
-                          : 'text-xl text-amber-50'
+                          ? 'text-3xl text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.92)]'
+                          : 'text-xl text-white drop-shadow-[0_2px_5px_rgba(0,0,0,0.95)]'
                 }`}
               >
                 {dmg.isPlayerHit ? `-${dmg.amount}` : dmg.amount}
@@ -219,207 +246,102 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       ))}
 
       {/* ===================================================================
-          OBEN LINKS: GESCHMIEDETES MITTELALTERLICHES WAPPEN- & STATUS-HUD
-          =================================================================== */}
-      <div className="absolute top-4 left-4 flex items-start gap-3">
-        {/* Geschmiedetes Bronze-Gold Wappen-Medaillon mit Level */}
-        <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center">
-          <div
-            className="flex h-[74px] w-[74px] flex-col items-center justify-center rounded-full border-2 border-amber-400/80 bg-gradient-to-b from-stone-800 via-stone-950 to-black shadow-[0_0_22px_rgba(0,0,0,0.88),inset_0_2px_10px_rgba(251,191,36,0.28)]"
-          >
-            <span className="font-display text-[9px] font-semibold tracking-[0.22em] text-amber-400/90 uppercase">
-              Stufe
-            </span>
-            <span className="font-display -mt-0.5 text-2xl leading-none font-bold text-amber-100 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-              {hud.level}
-            </span>
-          </div>
-          {/* Goldene Diamant-Nieten am Medaillon */}
-          <span className="absolute -top-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border border-amber-200 bg-amber-500" />
-          <span className="absolute -bottom-0.5 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border border-amber-200 bg-amber-500" />
-        </div>
-
-        {/* Verzierte Bronze-/Gold-Statusleiste */}
-        <div className="rpg-panel relative w-[290px] px-3.5 py-2.5">
-          <CornerFiligree color="border-amber-400/80" />
-
-          {/* Name, Titel & Angriff */}
-          <div className="flex items-baseline justify-between border-b border-amber-500/25 pb-1">
-            <div className="flex items-baseline gap-2">
-              <span className="font-display text-base font-bold tracking-wider text-amber-100">
-                {hud.playerName}
-              </span>
-              <span className="font-medieval text-sm italic text-amber-300/85">
-                {hud.playerTitle}
-              </span>
-            </div>
-            <span className="font-display text-[11px] font-bold tracking-wider text-amber-300">
-              ⚔ {hud.attackPower}
-            </span>
-          </div>
-
-          {/* Blutroter HP-Balken mit metallischem Rahmen */}
-          <div className="mt-2">
-            <div className="mb-0.5 flex items-center justify-between text-[10px]">
-              <span className="font-display font-semibold tracking-[0.16em] text-rose-200/90 uppercase">
-                Lebenskraft
-              </span>
-              <span className="font-mono text-[11px] font-semibold text-amber-50">
-                {hud.hp} / {hud.maxHp}
-              </span>
-            </div>
-            <div className="rpg-bronze-bar relative h-3 w-full overflow-hidden">
-              <div className="rpg-hp-fill h-full transition-all duration-200" style={{ width: `${hpPct}%` }} />
-              <div
-                className="pointer-events-none absolute inset-0 opacity-25"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(90deg, transparent, transparent 22px, rgba(0,0,0,0.65) 22px, rgba(0,0,0,0.65) 23px)',
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Dunkelviolett-Blauer Schatten-Energie-Balken mit silbernem Rahmen */}
-          <div className="mt-1.5">
-            <div className="mb-0.5 flex items-center justify-between text-[10px]">
-              <span className="font-display font-semibold tracking-[0.16em] text-violet-200/90 uppercase">
-                Schatten-Energie
-              </span>
-              <span className="font-mono text-[11px] font-semibold text-violet-100">
-                {hud.shadowEnergy} / {hud.maxShadowEnergy}
-              </span>
-            </div>
-            <div className="rpg-silver-bar relative h-2.5 w-full overflow-hidden">
-              <div className="rpg-shadow-fill h-full transition-all duration-150" style={{ width: `${energyPct}%` }} />
-            </div>
-          </div>
-
-          {/* Schmale goldene EP-Leiste direkt darunter */}
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className="font-display text-[9px] font-bold tracking-widest text-amber-400">EP</span>
-            <div className="h-1.5 flex-1 overflow-hidden border border-amber-600/50 bg-black/80">
-              <div
-                className="h-full bg-gradient-to-r from-amber-700 via-amber-400 to-yellow-200 transition-all duration-300"
-                style={{ width: `${xpPct}%` }}
-              />
-            </div>
-            <span className="font-mono text-[9px] text-amber-200/80">
-              {hud.xp}/{hud.xpToNext}
-            </span>
-          </div>
-
-          {/* Aktive Buffs & kompakter .VRM-Upload-Siegel-Button */}
-          <div className="mt-2 flex items-center justify-between gap-2 border-t border-amber-500/20 pt-1.5">
-            <div className="flex flex-wrap items-center gap-1">
-              {hud.ambushBuffRemaining > 0 && (
-                <span className="border border-fuchsia-400/70 bg-fuchsia-950/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-fuchsia-200">
-                  HINTERHALT {hud.ambushBuffRemaining.toFixed(1)}s
-                </span>
-              )}
-              {hud.isHoverMode && (
-                <span className="border border-sky-400/70 bg-sky-950/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-sky-200">
-                  SCHWEBEN · {hud.altitude}m
-                </span>
-              )}
-              {!hud.ambushBuffRemaining && !hud.isHoverMode && (
-                <span className="font-medieval truncate text-xs italic text-amber-200/70">
-                  {hud.upgrades.smithForgedBlade ? '⚔ Schattenstahl-Klinge' : '⚔ Schartiges Eisenschwert'}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="pointer-events-auto cursor-pointer border border-amber-500/50 bg-stone-900/90 px-2 py-0.5 font-display text-[9px] font-semibold tracking-wider text-amber-200 transition hover:border-amber-300 hover:bg-amber-950/80"
-              title="Eigenes VRoid .vrm oder .glb Charaktermodell laden"
-            >
-              .VRM
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* ===================================================================
-          OBEN MITTE: ORTSNAME (CINZEL) + BOSS-VAEL / SCHATTEN-ZIEL-BANNER
+          OBEN MITTE: FREIGESTELLTE BOSS-HP + STAGGER-LEISTE ODER REGIONEN-HEADER
           =================================================================== */}
       <div className="pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
-        {/* Aktuelle Region im echten Mittelalter-RPG-Stil */}
-        <div className="flex items-center gap-3 px-4 py-1">
-          <span className="h-px w-10 bg-gradient-to-r from-transparent to-amber-400/80" />
-          <span className="h-1.5 w-1.5 rotate-45 bg-amber-300/90" />
-          <span className="font-display text-xs font-bold tracking-[0.26em] text-amber-100 uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
-            {hud.currentRegion}
-          </span>
-          <span className="h-1.5 w-1.5 rotate-45 bg-amber-300/90" />
-          <span className="h-px w-10 bg-gradient-to-l from-transparent to-amber-400/80" />
-        </div>
-
-        {/* Boss-Lebensbalken (Schatten-Kommandant Vael) */}
-        {hud.activeBoss && (
-          <div className="rpg-panel relative w-[460px] max-w-[90vw] px-5 py-3">
-            <CornerFiligree color="border-red-400/80" />
-            <div className="mb-1 flex items-baseline justify-between">
-              <div>
-                <div className="font-display text-[10px] font-bold tracking-[0.22em] text-amber-300 uppercase">
-                  {hud.activeBoss.title} · Phase {hud.activeBoss.phase === 2 ? 'II' : 'I'}
-                </div>
-                <div className="font-display text-base font-bold tracking-wider text-amber-50">
+        {hud.activeBoss ? (
+          <div className="w-[480px] max-w-[92vw]">
+            <div className="mb-1 flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2">
+                <span className="rounded bg-rose-950/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 ring-1 ring-amber-400/50">
+                  Lv.{hud.activeBoss.level}
+                </span>
+                <span className="font-display text-sm font-bold tracking-wider text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
                   {hud.activeBoss.name}
-                </div>
+                </span>
+                <span className="text-[11px] font-medium text-amber-200/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  · {hud.activeBoss.title}
+                </span>
               </div>
-              <div className="font-mono text-xs font-bold text-rose-200">
+              <span className="font-mono text-xs font-bold text-rose-200 tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                 {hud.activeBoss.hp} / {hud.activeBoss.maxHp}
-              </div>
+              </span>
             </div>
-            <div className="rpg-bronze-bar h-3.5 w-full overflow-hidden">
+
+            {/* Schlanke Boss-HP-Leiste */}
+            <div className="wuwa-bar-clip h-2.5 w-full overflow-hidden bg-slate-950/80 ring-1 ring-white/20">
               <div
-                className="rpg-hp-fill h-full transition-all duration-150"
+                className="h-full bg-gradient-to-r from-rose-700 via-rose-500 to-fuchsia-400 transition-all duration-150"
                 style={{ width: `${Math.max(0, Math.min(100, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100))}%` }}
               />
             </div>
+
+            {/* Boss Stagger-/Haltungsleiste direkt darunter */}
+            <div className="mt-1 flex items-center gap-2">
+              <div className="wuwa-bar-clip h-1.5 flex-1 overflow-hidden bg-slate-950/75 ring-1 ring-white/15">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    hud.activeBoss.isBroken
+                      ? 'animate-pulse bg-gradient-to-r from-amber-300 via-white to-fuchsia-300'
+                      : 'bg-gradient-to-r from-amber-400/90 to-amber-100'
+                  }`}
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (hud.activeBoss.stagger / Math.max(1, hud.activeBoss.maxStagger)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono text-[9px] font-bold tracking-wider text-amber-200/90 uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                {hud.activeBoss.isBroken
+                  ? 'STAGGER BREAK · 1,5×'
+                  : `${hud.activeBoss.stagger}/${hud.activeBoss.maxStagger}`}
+              </span>
+            </div>
+
             {hud.activeBoss.isTelegraphing && (
-              <div className="font-display mt-1 text-center text-[10px] font-bold tracking-[0.22em] text-amber-300 uppercase">
-                ⚠ Schatten-Angriff naht — Ausweichen mit [Shift] oder [E]
+              <div className="mt-1 text-center text-[10px] font-extrabold tracking-[0.22em] text-amber-300 uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+                ⚠ Schwerer Schatten-Angriff — Ausweichen mit [Shift] oder [E]
               </div>
             )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 px-4 py-0.5">
+            <span className="h-px w-8 bg-gradient-to-r from-transparent to-amber-300/75" />
+            <span className="font-display text-[11px] font-bold tracking-[0.26em] text-white/90 uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              {hud.currentRegion}
+            </span>
+            <span className="h-px w-8 bg-gradient-to-l from-transparent to-amber-300/75" />
           </div>
         )}
 
         {/* Schatten-Teleportation Ziel-Banner */}
         {hud.isShadowAiming && (
-          <div className="rpg-panel relative px-5 py-2 text-center">
-            <CornerFiligree color="border-violet-400" />
-            <div className="font-display text-xs font-bold tracking-[0.22em] text-violet-200 uppercase">
-              Schatten-Sicht · Zeitlupe 0.1×
-            </div>
-            <div className="mt-0.5 text-[11px] text-amber-100/90">
+          <div className="rounded-full bg-slate-950/75 px-5 py-1.5 text-center ring-1 ring-violet-400/60 backdrop-blur-md">
+            <span className="text-[11px] font-bold tracking-[0.18em] text-violet-200 uppercase">
+              Schatten-Sicht 0.1×
+            </span>
+            <span className="mx-2 text-white/30">|</span>
+            <span className="text-[11px] text-white/90">
               {hud.shadowTargetValid
-                ? `Ziel: ${hud.shadowTargetDistance.toFixed(1)}m / ${hud.shadowTeleportMaxRange}m · Linksklick: Teleport · Rechtsklick: Abbruch`
-                : 'Ziel blockiert oder im Wasser — anderen Punkt wählen'}
-            </div>
+                ? `${hud.shadowTargetDistance.toFixed(1)}m / ${hud.shadowTeleportMaxRange}m · LMB Teleport · RMB Abbruch`
+                : 'Ziel blockiert oder im Wasser'}
+            </span>
           </div>
         )}
       </div>
 
       {/* ===================================================================
-          OBEN RECHTS: PERFORMANCE-LEISTE, SCHNELLREISE [T] & PERGAMENT-QUEST-BANNER
+          OBEN RECHTS: MINIMALE FPS/QUALITY-PILL + DEZENTER QUEST-TRACKER [J]
           =================================================================== */}
       <div className="absolute top-4 right-4 flex flex-col items-end gap-2">
-        {/* Hammered-Iron Performance- & Schnellreise-Leiste */}
-        <div className="rpg-panel pointer-events-auto relative flex items-center gap-2 px-2.5 py-1.5">
-          <CornerFiligree color="border-amber-500/60" />
-
-          {/* Live FPS & Draw-Calls */}
-          <div className="flex items-center gap-1.5 border-r border-amber-500/25 pr-2 font-mono text-[10px]">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-slate-950/60 px-3 py-1 ring-1 ring-white/15 backdrop-blur-md">
+          <div className="flex items-center gap-1.5 border-r border-white/15 pr-2 font-mono text-[10px]">
             <span className={`font-bold ${fpsColor}`}>{hud.fps} FPS</span>
-            <span className="text-stone-400">·</span>
-            <span className="text-amber-200/80" title="Aktive WebGL Draw-Calls">
+            <span className="text-white/35">·</span>
+            <span className="text-white/75" title="Aktive WebGL Draw-Calls">
               {hud.drawCalls} DC
             </span>
           </div>
 
-          {/* Echter Low / Med / High Schalter */}
           <div className="flex items-center gap-0.5">
             {QUALITY_OPTIONS.map((opt) => {
               const active = hud.graphicsQuality === opt.value;
@@ -428,10 +350,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   key={opt.value}
                   type="button"
                   onClick={() => onSetGraphicsQuality(opt.value)}
-                  className={`cursor-pointer px-2 py-0.5 font-display text-[10px] font-bold tracking-wider uppercase transition ${
-                    active
-                      ? 'border border-amber-300/80 bg-amber-700/80 text-amber-50 shadow-[0_0_8px_rgba(251,191,36,0.3)]'
-                      : 'border border-transparent text-stone-300 hover:border-amber-600/40 hover:text-amber-100'
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase transition ${
+                    active ? 'bg-violet-500/80 text-white' : 'text-white/60 hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -440,11 +360,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             })}
           </div>
 
-          {/* Schnellreise-Button [T] */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="cursor-pointer rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-white/80 transition hover:border-amber-300/60 hover:text-amber-200"
+            title="Eigenes VRoid .vrm oder .glb Charaktermodell laden"
+          >
+            .VRM
+          </button>
+
           <button
             type="button"
             onClick={() => onToggleFastTravel()}
-            className="ml-1 flex cursor-pointer items-center gap-1 border border-sky-400/70 bg-gradient-to-b from-sky-900/90 to-slate-950 px-2.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-sky-100 uppercase shadow-[0_0_12px_rgba(56,189,248,0.28)] transition hover:border-sky-300 hover:brightness-110"
+            className="flex cursor-pointer items-center gap-1 rounded-full bg-sky-500/25 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-sky-200 uppercase ring-1 ring-sky-400/50 transition hover:bg-sky-500/40"
             title="Schnellreise-Wegschreine öffnen [T]"
           >
             <span>✦</span>
@@ -452,54 +380,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {/* Edles Pergament-/Schiefer-Quest-Banner mit Kompass-Symbol */}
+        {/* Minimaler, randloser Quest-Tracker (mit feinem Gold-Akzentstrich) */}
         <button
           type="button"
           onClick={() => onToggleQuestLog()}
-          className="rpg-parchment pointer-events-auto relative w-[305px] cursor-pointer px-4 py-3 text-left transition hover:border-amber-300/90"
+          className="pointer-events-auto w-[285px] cursor-pointer border-r-2 border-amber-400/80 bg-gradient-to-l from-slate-950/70 via-slate-950/45 to-transparent py-2 pr-3 pl-4 text-right transition hover:from-slate-950/85"
         >
-          <CornerFiligree color="border-amber-400/80" />
-
-          <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 pb-1.5">
-            <div className="flex items-center gap-2">
-              {/* Kompass-Symbol */}
-              <svg className="h-4 w-4 shrink-0 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <circle cx="12" cy="12" r="9" />
-                <polygon points="12,5 14.5,12 12,19 9.5,12" fill="currentColor" opacity="0.8" />
-              </svg>
-              <span className="font-display text-[10px] font-bold tracking-[0.16em] text-amber-300 uppercase">
-                {hud.quest.chapterTitle}
-              </span>
-            </div>
-            <span className="border border-amber-500/50 bg-stone-950/90 px-1.5 py-0.5 font-display text-[9px] font-bold text-amber-200">
+          <div className="flex items-center justify-end gap-2">
+            <span className="text-[10px] font-bold tracking-[0.18em] text-amber-300/95 uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+              {hud.quest.chapterTitle}
+            </span>
+            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
               [J]
             </span>
           </div>
 
-          <div className="font-display mt-2 text-sm font-bold tracking-wide text-amber-50">
+          <div className="mt-1 text-xs font-bold tracking-wide text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
             {hud.quest.title}
           </div>
-          <p className="font-medieval mt-0.5 text-[15px] leading-snug text-amber-100/90">
+          <p className="mt-0.5 text-[11px] leading-snug text-white/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
             {hud.quest.objective}
-          </p>
-          <p className="mt-1 text-[11px] leading-snug text-amber-300/75">
-            {hud.quest.hint}
           </p>
 
           {hud.quest.target > 1 && (
-            <div className="mt-2">
-              <div className="mb-0.5 flex items-center justify-between text-[10px] text-amber-200/85">
-                <span className="font-display tracking-wider uppercase">{hud.quest.progressLabel ?? 'Fortschritt'}</span>
-                <span className="font-mono font-bold">
-                  {hud.quest.current} / {hud.quest.target}
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden border border-amber-600/50 bg-black/80">
+            <div className="mt-1.5 flex items-center justify-end gap-2">
+              <div className="h-1 w-28 overflow-hidden rounded-full bg-white/15">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-600 to-yellow-300 transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-amber-500 to-amber-200 transition-all duration-300"
                   style={{ width: `${Math.min(100, (hud.quest.current / Math.max(1, hud.quest.target)) * 100)}%` }}
                 />
               </div>
+              <span className="font-mono text-[10px] font-bold text-amber-200">
+                {hud.quest.current}/{hud.quest.target}
+              </span>
             </div>
           )}
         </button>
@@ -515,10 +428,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               ? hud.shadowTargetValid
                 ? 'h-6 w-6 border-violet-300 bg-violet-500/20 shadow-[0_0_16px_rgba(168,85,247,0.9)]'
                 : 'h-6 w-6 border-rose-400 bg-rose-500/20'
-              : 'h-2.5 w-2.5 border-amber-200/75 bg-amber-100/20'
+              : 'h-2 w-2 border-white/60 bg-white/15'
           }`}
         >
-          <div className={`h-1 w-1 rounded-full ${hud.isShadowAiming ? 'bg-violet-200' : 'bg-amber-100'}`} />
+          <div className={`h-1 w-1 rounded-full ${hud.isShadowAiming ? 'bg-violet-200' : 'bg-white/90'}`} />
         </div>
       </div>
 
@@ -527,139 +440,176 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           className="absolute -translate-x-1/2 -translate-y-full"
           style={{ left: `${hud.nearbyInteract.screenX}px`, top: `${hud.nearbyInteract.screenY - 12}px` }}
         >
-          <div className="rpg-parchment relative flex items-center gap-2.5 px-3.5 py-1.5">
-            <CornerFiligree color={hud.nearbyInteract.isStoryTarget ? 'border-amber-300' : 'border-amber-500/70'} />
-            <span className="flex h-6 w-6 items-center justify-center border border-amber-300 bg-amber-700/90 font-display text-xs font-bold text-amber-50">
+          <div className="flex items-center gap-2 rounded-full bg-slate-950/75 px-3.5 py-1.5 ring-1 ring-white/20 backdrop-blur-md">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 font-mono text-[11px] font-black text-slate-950">
               F
             </span>
-            <div className="leading-tight">
-              <div className="font-display text-xs font-bold tracking-wide text-amber-100">
-                {hud.nearbyInteract.name}
-              </div>
-              <div className="font-medieval text-xs italic text-amber-300/90">
-                {hud.nearbyInteract.actionVerb}
-              </div>
-            </div>
+            <span className="text-xs font-bold text-white">{hud.nearbyInteract.name}</span>
+            <span className="text-[11px] text-amber-300">· {hud.nearbyInteract.actionVerb}</span>
           </div>
         </div>
       )}
 
       {/* ===================================================================
-          UNTEN RECHTS: STEINERNE/METALLENE RUNEN-SKILL-LEISTE (Q / E / R / SHIFT)
+          UNTEN MITTE: ZENTRIERTE AAA-HP-LEISTE + VIOLETTE SCHATTEN-WELLENLEISTE
           =================================================================== */}
-      <div className="absolute right-4 bottom-4 flex flex-col items-end gap-2.5">
-        {/* Römische Schwert-Kombo-Anzeige (I · II · III) */}
-        <div className="rpg-panel flex items-center gap-2 px-3 py-1">
-          <span className="font-display text-[9px] font-bold tracking-[0.2em] text-amber-400/90 uppercase">
-            Klingen-Kombo
-          </span>
-          <div className="flex items-center gap-1.5">
-            {ROMAN_COMBO.map((num, i) => {
-              const step = i + 1;
-              const active = hud.comboStep >= step;
-              return (
-                <span
-                  key={num}
-                  className={`flex h-5 w-6 items-center justify-center border font-display text-[11px] font-bold transition-all ${
-                    active
-                      ? 'border-amber-300 bg-gradient-to-b from-amber-500/80 to-red-900/90 text-amber-50 shadow-[0_0_10px_rgba(251,191,36,0.5)]'
-                      : 'border-amber-700/40 bg-stone-950/80 text-stone-500'
-                  }`}
-                >
-                  {num}
+      {!hud.activeDialogue && (
+        <div className="pointer-events-none absolute bottom-5 left-1/2 w-[340px] -translate-x-1/2 sm:w-[400px]">
+          <div className="mb-1 flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-amber-300 ring-1 ring-amber-300/40">
+                Lv.{hud.level}
+              </span>
+              <span className="font-display text-xs font-bold tracking-wider text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                {hud.playerName}
+              </span>
+              {hud.isSprinting && (
+                <span className="rounded-full bg-violet-500/35 px-2 py-0.5 text-[9px] font-bold tracking-widest text-violet-100 ring-1 ring-violet-300/50">
+                  SPRINT
                 </span>
-              );
-            })}
+              )}
+              {hud.ambushBuffRemaining > 0 && (
+                <span className="rounded-full bg-fuchsia-500/35 px-2 py-0.5 text-[9px] font-bold tracking-widest text-fuchsia-100 ring-1 ring-fuchsia-300/50">
+                  HINTERHALT {hud.ambushBuffRemaining.toFixed(1)}s
+                </span>
+              )}
+              {hud.isHoverMode && (
+                <span className="rounded-full bg-sky-500/35 px-2 py-0.5 text-[9px] font-bold tracking-widest text-sky-100 ring-1 ring-sky-300/50">
+                  SCHWEBEN {hud.altitude}m
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-2 font-mono tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+              <span className="text-[10px] font-semibold text-amber-200/80">⚔ {hud.attackPower}</span>
+              <span className="text-xs font-extrabold text-white">
+                {hud.hp} <span className="text-white/55">/ {hud.maxHp}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Leuchtende violette Schatten-Energie-Wellenleiste direkt über HP */}
+          <div className="wuwa-bar-clip relative mb-1 h-2 w-full overflow-hidden bg-slate-950/75 ring-1 ring-violet-300/30">
+            <div
+              className="wuwa-energy-wave h-full shadow-[0_0_12px_rgba(168,85,247,0.85)] transition-all duration-150"
+              style={{ width: `${energyPct}%` }}
+            />
+          </div>
+
+          {/* Scharf geschnittene zentrierte HP-Leiste */}
+          <div className="wuwa-bar-clip relative h-3 w-full overflow-hidden bg-slate-950/85 ring-1 ring-white/25">
+            <div
+              className={`h-full transition-all duration-200 ${
+                hpPct < 35
+                  ? 'animate-pulse bg-gradient-to-r from-rose-600 to-rose-400'
+                  : 'bg-gradient-to-r from-emerald-500 via-teal-300 to-white'
+              }`}
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+
+          {/* Feine goldene EP-Faser direkt darunter */}
+          <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full bg-gradient-to-r from-amber-500 to-amber-200 transition-all duration-300"
+              style={{ width: `${xpPct}%` }}
+            />
           </div>
         </div>
+      )}
 
-        {/* 4 Runen-Fassungen: Q, E, R, SHIFT */}
+      {/* ===================================================================
+          UNTEN RECHTS: FREIGESTELLTE RUNDE SKILL-ICONS (Q / E / R / SHIFT)
+          =================================================================== */}
+      <div className="absolute right-5 bottom-5 flex flex-col items-end gap-2">
+        {/* Minimale Kombo-Pips */}
+        <div className="flex items-center gap-1.5 pr-1">
+          {ROMAN_COMBO.map((num, i) => {
+            const active = hud.comboStep >= i + 1;
+            return (
+              <span
+                key={num}
+                className={`font-display text-[10px] font-bold transition-all ${
+                  active
+                    ? 'scale-110 text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                    : 'text-white/30'
+                }`}
+              >
+                {num}
+              </span>
+            );
+          })}
+        </div>
+
+        {/* 4 Runde freigestellte Skill-Orbs */}
         <div className="flex items-end gap-3">
           {hud.skills.map((skill) => {
             const onCooldown = skill.cooldown > 0.05;
             const ratio = onCooldown ? Math.min(1, skill.cooldown / Math.max(0.1, skill.maxCooldown)) : 0;
             const isUlt = skill.key === 'R';
-            const size = isUlt ? 66 : 58;
-            const r = size / 2 - 4;
+            const size = isUlt ? 62 : 54;
+            const r = size / 2 - 3.5;
             const circ = 2 * Math.PI * r;
             const strokeDashoffset = circ * (1 - ratio);
 
             return (
-              <div key={skill.key} className="flex flex-col items-center gap-1">
+              <div key={skill.key} className="flex flex-col items-center">
                 <div
-                  className={`rpg-rune-socket relative flex items-center justify-center rounded-full border-2 transition-all ${
+                  className={`relative flex items-center justify-center rounded-full bg-slate-950/60 backdrop-blur-md transition-all ${
                     skill.active
-                      ? 'scale-105 border-violet-300 text-violet-100 shadow-[0_0_20px_rgba(168,85,247,0.75)]'
+                      ? 'scale-105 text-violet-200 ring-2 ring-violet-300 shadow-[0_0_20px_rgba(192,132,252,0.8)]'
                       : skill.ready
                         ? isUlt
-                          ? 'border-amber-300/90 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
-                          : 'border-amber-500/75 text-amber-100'
-                        : 'border-stone-700 text-stone-500 opacity-75'
+                          ? 'text-amber-200 ring-2 ring-amber-300/90 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                          : 'text-white ring-1 ring-violet-300/65 shadow-[0_0_12px_rgba(139,92,246,0.3)]'
+                        : 'text-white/35 opacity-65 ring-1 ring-white/15'
                   }`}
                   style={{ width: `${size}px`, height: `${size}px` }}
                 >
-                  {/* Innerer gravierter Metallring */}
-                  <span className="pointer-events-none absolute inset-1 rounded-full border border-amber-400/25" />
-
                   <SkillRuneIcon skillKey={skill.key} />
 
-                  {/* Radiales Cooldown-Overlay */}
                   {onCooldown && (
                     <>
-                      <div className="absolute inset-0 rounded-full bg-black/65" />
+                      <div className="absolute inset-0 rounded-full bg-slate-950/70" />
                       <svg className="absolute inset-0 -rotate-90" width={size} height={size}>
                         <circle
                           cx={size / 2}
                           cy={size / 2}
                           r={r}
                           fill="none"
-                          stroke={isUlt ? '#f59e0b' : '#a855f7'}
-                          strokeWidth="3.5"
+                          stroke={isUlt ? '#fbbf24' : '#c084fc'}
+                          strokeWidth="3"
                           strokeDasharray={circ}
                           strokeDashoffset={strokeDashoffset}
                         />
                       </svg>
-                      <span className="font-display relative z-10 text-sm font-bold text-amber-100">
+                      <span className="relative z-10 font-mono text-xs font-extrabold text-white">
                         {skill.cooldown.toFixed(1)}
                       </span>
                     </>
                   )}
 
-                  {/* Gravierte Tasten-Plakette */}
-                  <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 border border-amber-400/75 bg-stone-950 px-1.5 py-0.5 font-display text-[9px] font-bold tracking-wider text-amber-200">
+                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/90 px-1.5 py-[1px] font-mono text-[9px] font-bold text-white/90 ring-1 ring-white/25">
                     {skill.key}
                   </span>
                 </div>
-                <span className="font-display mt-1 text-[9px] font-semibold tracking-wider text-amber-100/80 uppercase">
-                  {skill.name.split(' ')[0]}
-                </span>
               </div>
             );
           })}
         </div>
 
-        {/* Kompakte gravierte Steuerungsleiste */}
-        <div className="rpg-panel px-3 py-1 text-[10px] text-amber-100/75">
-          <span className="font-bold text-amber-300">WASD</span> Laufen ·{' '}
-          <span className="font-bold text-amber-300">Alt</span> Gehen ·{' '}
-          <span className="font-bold text-amber-300">LMB</span> Kombo ·{' '}
-          <span className="font-bold text-violet-300">Q/E/R/Shift</span> Skills ·{' '}
-          <span className="font-bold text-sky-300">V</span> Schweben ·{' '}
-          <span className="font-bold text-sky-300">T</span> Schnellreise ·{' '}
-          <span className="font-bold text-amber-300">F</span> Interagieren ·{' '}
-          <span className="font-bold text-amber-300">J</span> Chronik
+        <div className="mt-1 text-[10px] font-medium tracking-wide text-white/65 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+          <span className="text-white/90">WASD</span> · <span className="text-violet-300">Strg</span> Sprint ·{' '}
+          <span className="text-white/90">LMB</span> · <span className="text-violet-300">Q/E/R/Shift</span> ·{' '}
+          <span className="text-sky-300">V</span> Schweben · <span className="text-amber-300">F/T/J</span>
         </div>
       </div>
 
       {/* ===================================================================
-          TOAST-MELDUNG (UNTEN MITTE)
+          TOAST-MELDUNG (ÜBER ZENTRIERTER HP-LEISTE)
           =================================================================== */}
       {hud.toastMessage && !hud.activeDialogue && (
-        <div className="rpg-parchment absolute bottom-24 left-1/2 -translate-x-1/2 px-6 py-2 text-center">
-          <CornerFiligree color="border-amber-300/80" />
-          <span className="font-display text-xs font-bold tracking-[0.14em] text-amber-100">
-            {hud.toastMessage}
-          </span>
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/75 px-5 py-1.5 text-center ring-1 ring-amber-300/45 backdrop-blur-md">
+          <span className="text-xs font-bold tracking-[0.14em] text-amber-100">{hud.toastMessage}</span>
         </div>
       )}
 
@@ -668,14 +618,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <button
           type="button"
           onClick={onResumePlay}
-          className="rpg-panel pointer-events-auto absolute bottom-4 left-4 cursor-pointer px-4 py-2 text-left transition hover:border-amber-300"
+          className="pointer-events-auto absolute bottom-5 left-5 cursor-pointer rounded-xl bg-slate-950/70 px-4 py-2 text-left ring-1 ring-white/15 backdrop-blur-md transition hover:ring-violet-300/60"
         >
-          <CornerFiligree color="border-amber-500/70" />
-          <div className="font-display text-xs font-bold tracking-wider text-amber-200 uppercase">
+          <div className="text-xs font-bold tracking-wider text-amber-200 uppercase">
             Ins Bild klicken · Kamera steuern
           </div>
-          <div className="font-medieval text-sm italic text-amber-100/75">
-            [ESC] Maus freigeben · [T] Wegschrein-Schnellreise · [V] Freiflug
+          <div className="mt-0.5 text-[11px] text-white/70">
+            [ESC] Maus frei · [Strg] Sprint · [V] Freiflug · [T] Wegschrein
           </div>
         </button>
       )}

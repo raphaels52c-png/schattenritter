@@ -197,8 +197,12 @@ export interface SkillSlotHUD {
 export interface BossHUDInfo {
   name: string;
   title: string;
+  level: number;
   hp: number;
   maxHp: number;
+  stagger: number;
+  maxStagger: number;
+  isBroken: boolean;
   phase: 1 | 2;
   isTelegraphing: boolean;
 }
@@ -273,6 +277,9 @@ export interface HUDState {
   shadowTargetDistance: number;
   ambushBuffRemaining: number;
   isInvulnerable: boolean;
+  isSprinting: boolean;
+  isUltCinematic: boolean;
+  ultFlashAlpha: number;
   isHoverMode: boolean;
   altitude: number;
   worldTimeScale: number;

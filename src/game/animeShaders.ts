@@ -10,6 +10,7 @@ export interface AnimeToonOptions {
   bumpScale?: number;
   roughnessMap?: THREE.Texture | null;
   roughness?: number; // 0.1 (glänzend) bis 1.0 (matt)
+  wetReflectivity?: number; // 0.0 = trocken, 0.5..0.85 = feuchtes reflektierendes Kopfsteinpflaster
   emissive?: THREE.ColorRepresentation;
   emissiveIntensity?: number;
   rimColor?: THREE.ColorRepresentation;
@@ -87,18 +88,18 @@ function getWhiteTexture(): THREE.DataTexture {
 }
 
 /**
- * 5-stufige Genshin / ZZZ Cel-Shading Gradient-Textur (NearestFilter):
- * Kühler blaugrauer Schatten -> weicher Übergang -> Mittelton -> Hauptlicht -> warmes Highlight
+ * 5-stufige Wuthering-Waves / Genshin Cel-Shading Gradient-Textur (NearestFilter):
+ * Kühler Schattentiefe -> weicher Übergang -> Mittelton -> Hauptlicht -> warmes Highlight
  */
 export function getAnimeToonGradientMap(): THREE.DataTexture {
   if (cachedGradientTexture) return cachedGradientTexture;
 
   const data = new Uint8Array([
-    92, 106, 140, 255,
-    132, 144, 172, 255,
-    182, 186, 196, 255,
-    234, 230, 222, 255,
-    255, 253, 245, 255,
+    86, 98, 134, 255,
+    130, 142, 172, 255,
+    184, 188, 200, 255,
+    236, 232, 224, 255,
+    255, 253, 246, 255,
   ]);
 
   const texture = new THREE.DataTexture(data, 5, 1, THREE.RGBAFormat);
@@ -113,8 +114,7 @@ export function getAnimeToonGradientMap(): THREE.DataTexture {
 }
 
 /**
- * Leichtgewichtige radiale Glow-Textur (ersetzt schwere mehrstufige Bloom-Passes
- * für Feuerschalen, Laternen, Kathedralenfenster und Schatten-Magie bei <0.1ms GPU-Kosten).
+ * Leichtgewichtige radiale Glow-Textur für Lichtschächte, Laternen & Schatten-Magie.
  */
 export function getSoftGlowTexture(): THREE.CanvasTexture {
   if (cachedGlowTexture) return cachedGlowTexture;
@@ -137,27 +137,29 @@ export function getSoftGlowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Wiederverwendbare Anime-Cel-Shading Material-Factory mit:
- * - 5-stufigem Cel-Ramp
+ * Wiederverwendbare AAA-Anime-Cel-Shading Material-Factory (Wuthering-Waves-Style):
+ * - 5-stufiges Cel-Ramp + weiche Schattierung
  * - Tangent-Space Normal-Map & Roughness-Glanz-Modulation
- * - NaN-sicherem warmen goldenen Nachmittags-Rim-Light
+ * - Deutliches Kanten-Rim-Light + gerichteter Gegenlicht-Lift an Silhouetten
+ * - Optionaler feucht-reflektierender Boden-Shader (wetReflectivity) für Plätze, Straßen & Boss-Arena
  */
 export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.MeshToonMaterial {
   const {
     color = 0xffffff,
     map = null,
     normalMap = null,
-    normalScale = 0.85,
+    normalScale = 0.88,
     bumpMap = null,
     bumpScale = 0.05,
     roughnessMap = null,
     roughness = 0.72,
+    wetReflectivity = 0.0,
     emissive = 0x000000,
     emissiveIntensity = 1.0,
     rimColor = 0xffe2ad,
-    rimStrength = 0.34,
-    rimPower = 3.2,
-    rimThreshold = 0.36,
+    rimStrength = 0.42,
+    rimPower = 2.8,
+    rimThreshold = 0.28,
     side = THREE.FrontSide,
     transparent = false,
     opacity = 1.0,
@@ -191,9 +193,12 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     uRimThreshold: { value: rimThreshold },
     uRoughness: { value: roughness },
     uRoughnessMap: { value: roughnessMap ?? getWhiteTexture() },
+    uWetReflect: { value: wetReflectivity },
+    uSkyReflectColor: { value: new THREE.Color(0xe8a57a) },
+    uSunDir: { value: new THREE.Vector3(-120, 74, -85).normalize() },
   };
 
-  mat.customProgramCacheKey = () => 'anime-cel-rim-rough-v3';
+  mat.customProgramCacheKey = () => 'anime-cel-rim-wet-v4';
 
   mat.onBeforeCompile = (shader) => {
     const u = mat.userData.animeUniforms;
@@ -203,6 +208,34 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     shader.uniforms.uRimThreshold = u.uRimThreshold;
     shader.uniforms.uRoughness = u.uRoughness;
     shader.uniforms.uRoughnessMap = u.uRoughnessMap;
+    shader.uniforms.uWetReflect = u.uWetReflect;
+    shader.uniforms.uSkyReflectColor = u.uSkyReflectColor;
+    shader.uniforms.uSunDir = u.uSunDir;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `
+      #include <common>
+      varying vec3 vAnimeWorldPos;
+      varying vec3 vAnimeViewUp;
+      `
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      vec4 animeWp = vec4( transformed, 1.0 );
+      #ifdef USE_BATCHING
+        animeWp = batchingMatrix * animeWp;
+      #endif
+      #ifdef USE_INSTANCING
+        animeWp = instanceMatrix * animeWp;
+      #endif
+      vAnimeWorldPos = ( modelMatrix * animeWp ).xyz;
+      vAnimeViewUp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz + vec3( 0.0, 1e-5, 0.0 ) );
+      #include <project_vertex>
+      `
+    );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <gradientmap_pars_fragment>',
@@ -216,6 +249,11 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
       uniform float uRimThreshold;
       uniform float uRoughness;
       uniform sampler2D uRoughnessMap;
+      uniform float uWetReflect;
+      uniform vec3 uSkyReflectColor;
+      uniform vec3 uSunDir;
+      varying vec3 vAnimeWorldPos;
+      varying vec3 vAnimeViewUp;
 
       vec3 getGradientIrradiance( vec3 normal, vec3 lightDirection ) {
         float dotNL = dot( normal, lightDirection );
@@ -241,21 +279,36 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
         roughSample = texture2D( uRoughnessMap, vMapUv ).r;
       #endif
       float effRough = clamp( uRoughness * roughSample, 0.12, 1.0 );
+
+      float wetMask = 0.0;
+      if ( uWetReflect > 0.01 ) {
+        float upSlope = smoothstep( 0.65, 0.92, dot( rimNormal, normalize( vAnimeViewUp ) ) );
+        float puddleNoise = sin( vAnimeWorldPos.x * 0.24 ) * cos( vAnimeWorldPos.z * 0.22 ) * 0.5
+                          + sin( ( vAnimeWorldPos.x + vAnimeWorldPos.z ) * 0.13 ) * 0.5;
+        wetMask = smoothstep( -0.15, 0.65, puddleNoise ) * upSlope;
+        effRough = mix( effRough, 0.14, wetMask * uWetReflect );
+      }
       float smoothness = 1.0 - effRough;
 
-      float rimBand = smoothstep( uRimThreshold, uRimThreshold + 0.30, pow( rimNdotV, uRimPower ) );
-      vec3 rimLight = uRimColor * rimBand * uRimStrength * (0.65 + 0.65 * smoothness);
+      // Wuthering Waves Silhouette Rim-Light + oberer/gegenlichtiger Glanzakzent
+      float rimPowVal = pow( rimNdotV, max( 0.5, uRimPower ) );
+      float rimBand = smoothstep( uRimThreshold, uRimThreshold + 0.28, rimPowVal );
+      float rimCore = smoothstep( uRimThreshold + 0.18, min( 0.99, uRimThreshold + 0.52 ), rimPowVal );
+      vec3 rimLight = uRimColor * ( rimBand * 0.85 + rimCore * 0.45 ) * uRimStrength * ( 0.72 + 0.58 * smoothness );
 
-      vec3 pseudoLightDir = normalize( vec3( 0.54, 0.68, 0.42 ) );
-      vec3 halfDir = normalize( pseudoLightDir + rimViewDir );
+      vec3 viewSunDir = normalize( ( viewMatrix * vec4( uSunDir, 0.0 ) ).xyz + vec3( 0.0, 0.0, 1e-5 ) );
+      vec3 halfDir = normalize( viewSunDir + rimViewDir );
       float specDot = clamp( dot( rimNormal, halfDir ), 0.0001, 1.0 );
-      float specBand = smoothstep( 0.86, 0.94, pow( specDot, mix( 6.0, 28.0, smoothness ) ) );
-      vec3 specHighlight = vec3( 1.0, 0.95, 0.82 ) * specBand * smoothness * 0.24;
+      float specBand = smoothstep( 0.82, 0.94, pow( specDot, mix( 8.0, 38.0, smoothness ) ) );
+      vec3 specHighlight = vec3( 1.0, 0.95, 0.84 ) * specBand * smoothness * ( 0.26 + wetMask * uWetReflect * 0.72 );
 
-      vec3 outgoingLight = max(
-        reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance + rimLight + specHighlight,
-        vec3( 0.0 )
-      );
+      vec3 baseLit = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
+      if ( uWetReflect > 0.01 ) {
+        float wetFresnel = pow( rimNdotV, 2.4 );
+        baseLit = mix( baseLit, uSkyReflectColor, wetFresnel * wetMask * uWetReflect * 0.42 );
+      }
+
+      vec3 outgoingLight = max( baseLit + rimLight + specHighlight, vec3( 0.0 ) );
       `
     );
   };
@@ -271,9 +324,64 @@ export function createOutlineMaterial(color: THREE.ColorRepresentation = 0x1e192
 }
 
 /**
- * Konfiguriert den WebGLRenderer für hohe Laptop-FPS + scharfes Hardware-MSAA:
- * - Kein schwerer Multi-Pass EffectComposer/Bloom -> direktes MSAA-Rendering!
- * - PixelRatio standardmäßig begrenzt auf <= 1.25 (Medium), umschaltbar via Low/Medium/High.
+ * Volumetrische Lichtschächte (God-Rays) mit weichem Fresnel- & Vertikal-Auslauf
+ * für das Begehbare Schloss-Innere, Marktplatz & den Sonnenuntergangs-Horizont.
+ */
+export function createGodRayMaterial(): {
+  material: THREE.ShaderMaterial;
+  timeUniform: { value: number };
+} {
+  const timeUniform = { value: 0 };
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: timeUniform,
+      uColor: { value: new THREE.Color(0xffd68e) },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vRayNormal;
+      varying vec3 vRayViewDir;
+      void main() {
+        vUv = uv;
+        vec4 localPos = vec4(position, 1.0);
+        vec3 localNrm = normal;
+        #ifdef USE_INSTANCING
+          localPos = instanceMatrix * localPos;
+          localNrm = mat3(instanceMatrix) * localNrm;
+        #endif
+        vec4 mvPos = modelViewMatrix * localPos;
+        vRayNormal = normalize(normalMatrix * localNrm + vec3(0.0, 0.0, 1e-5));
+        vRayViewDir = normalize(-mvPos.xyz + vec3(0.0, 0.0, 1e-5));
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      varying vec3 vRayNormal;
+      varying vec3 vRayViewDir;
+
+      void main() {
+        float facing = clamp(abs(dot(normalize(vRayNormal), normalize(vRayViewDir))), 0.0001, 1.0);
+        float edgeFade = pow(facing, 1.75);
+        float vertFade = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.62, 1.0, vUv.y));
+        float shimmer = 0.82 + 0.18 * sin(vUv.x * 18.0 + uTime * 1.15 + vUv.y * 5.0);
+        float alpha = edgeFade * vertFade * shimmer * 0.16;
+        if (alpha < 0.005) discard;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+  });
+  return { material, timeUniform };
+}
+
+/**
+ * Konfiguriert den WebGLRenderer für hohe Laptop-FPS + scharfes Hardware-MSAA.
  */
 export function createConfiguredRenderer(
   canvas: HTMLCanvasElement,
@@ -290,7 +398,7 @@ export function createConfiguredRenderer(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
   renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.14;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -318,18 +426,13 @@ export function applyGraphicsQualityPreset(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
   renderer.setSize(safeW, safeH, false);
 
-  // Volle 2500m Sichtweite auf allen Stufen (für Dorf-zu-Schloss-Weitblick & Schwebemodus [V])
-  camera.far = 2500;
+  // Volle 3000m Sichtweite auf allen Stufen (Wuthering Waves Weitblick + Schwebemodus [V])
+  camera.far = 3000;
   camera.aspect = safeW / safeH;
   camera.updateProjectionMatrix();
 
-  // Weite, stimmungsvolle Abend-Atmosphäre, damit das kolossale Feuerschloss vom Dorf aus am Horizont sichtbar bleibt
-  skyRig.fog.density = quality === 'low' ? 0.00135 : quality === 'high' ? 0.00088 : 0.0011;
+  skyRig.fog.density = quality === 'low' ? 0.00108 : quality === 'high' ? 0.00072 : 0.00085;
 
-  // Echter Laptop-Performance-Schalter:
-  // Low  -> shadowMap KOMPLETT AUS (50–60 FPS Ziel!)
-  // Med  -> 1024px Schatten nur für Spieler & nahe Umgebung (span 52m)
-  // High -> Volle 2048px Schatten (span 120m)
   const sun = skyRig.sunLight;
   if (quality === 'low') {
     renderer.shadowMap.enabled = false;
@@ -376,18 +479,17 @@ export function handleViewportResize(
 }
 
 /**
- * Nahtloser Abendhimmel des Feuerkönigreichs (tiefes warmes Orange-Gold am Horizont
- * zu weichem Abendblau oben + hoch liegende Abendwolken), FogExp2('#1a0f1c')
- * und kamera-zentrierter Sky-Dome (Radius 1950 < camera.far 2500 -> NIE schwarzer Clip-Kreis!).
+ * Wuthering Waves / Feuerkönigreich Abendhimmel + atmosphärischer Tiefennebel (`FogExp2`).
+ * Sky-Dome Radius 2450 (< camera.far 3000) folgt der Kamera ohne Clipping!
  */
 export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
-  const fog = new THREE.FogExp2(0x1a0f1c, 0.0011);
+  const fog = new THREE.FogExp2(0x1b1224, 0.00085);
   scene.fog = fog;
-  scene.background = new THREE.Color(0x1a0f1c);
+  scene.background = new THREE.Color(0x1b1224);
 
-  // Warmes goldenes Sonnenuntergangslicht aus West-Nordwest
+  // Warmes goldenes Nachmittags-/Abendlicht aus West-Nordwest
   const sunDirection = new THREE.Vector3(-120, 74, -85);
-  const sunLight = new THREE.DirectionalLight(0xffcb88, 2.58);
+  const sunLight = new THREE.DirectionalLight(0xffcf90, 2.65);
   sunLight.position.copy(sunDirection);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 1024;
@@ -403,24 +505,24 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Warmes Abendhimmels-Fill oben, dezenter dunkler Stein-/Erde-Bounce unten
-  const hemiLight = new THREE.HemisphereLight(0xeba88a, 0x423338, 1.15);
+  // Kühles Abendhimmels-Fill oben, sanfter dunkler Boden-Bounce unten -> plastischer Charakter-Kontrast!
+  const hemiLight = new THREE.HemisphereLight(0xebb096, 0x3b2c44, 1.2);
   hemiLight.position.set(0, 260, 0);
   scene.add(hemiLight);
 
   const skyUniforms = {
-    uTopColor: { value: new THREE.Color(0x1e2545) },
-    uMidColor: { value: new THREE.Color(0x7d4558) },
+    uTopColor: { value: new THREE.Color(0x1a203e) },
+    uMidColor: { value: new THREE.Color(0x733f5a) },
     uHorizonColor: { value: new THREE.Color(0xf69a4a) },
-    uHorizonGlow: { value: new THREE.Color(0xffd47a) },
-    uNadirColor: { value: new THREE.Color(0x1a0f1c) },
-    uSunColor: { value: new THREE.Color(0xffe09c) },
+    uHorizonGlow: { value: new THREE.Color(0xffd684) },
+    uNadirColor: { value: new THREE.Color(0x1b1224) },
+    uSunColor: { value: new THREE.Color(0xffe2a2) },
     uSunDir: { value: sunDirection.clone().normalize() },
     uTime: { value: 0 },
   };
 
-  // Radius 1950 liegt stets sicher innerhalb camera.far (2500) und wandert mit der Kamera mit!
-  const skyGeo = new THREE.SphereGeometry(1950, 40, 26);
+  // Radius 2450 (< camera.far 3000) wandert stets mit camera.position mit!
+  const skyGeo = new THREE.SphereGeometry(2450, 40, 26);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -477,24 +579,20 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
         float y = dir.y;
         float h = clamp(y, 0.0, 1.0);
 
-        // Sanfter Abendhimmel-Verlauf: tiefes warmes Orange-Gelb am Horizont -> Rosé-Violett -> Abendblau oben
         vec3 sky = mix(uHorizonGlow, uHorizonColor, smoothstep(0.0, 0.14, h));
         sky = mix(sky, uMidColor, smoothstep(0.09, 0.36, h));
         sky = mix(sky, uTopColor, smoothstep(0.30, 0.85, h));
 
-        // Weicher Übergang unter den Horizont (verhindert jegliche harte Kante im hohen Schwebemodus)
         if (y < 0.0) {
           sky = mix(uHorizonColor * 0.65, uNadirColor, smoothstep(0.0, -0.22, y));
         }
 
-        // Glühende Abendsonne + breiter goldener Sonnenuntergangs-Halo am Horizont
         vec3 sDir = normalize(uSunDir);
         float sunDot = clamp(dot(dir, sDir), 0.0001, 1.0);
-        sky += uHorizonGlow * pow(sunDot, 4.0) * 0.36 * (1.0 - smoothstep(0.25, 0.72, h));
-        sky += uSunColor * pow(sunDot, 16.0) * 0.42;
-        sky += vec3(1.0, 0.96, 0.85) * smoothstep(0.996, 0.9994, sunDot) * 0.95;
+        sky += uHorizonGlow * pow(sunDot, 4.0) * 0.38 * (1.0 - smoothstep(0.25, 0.72, h));
+        sky += uSunColor * pow(sunDot, 16.0) * 0.45;
+        sky += vec3(1.0, 0.96, 0.85) * smoothstep(0.996, 0.9994, sunDot) * 0.98;
 
-        // Dezente, hoch liegende gold-gesäumte Abendwolken (keine grauen Kugeln!)
         if (y > 0.06) {
           vec2 cloudUV = dir.xz / (y + 0.28) * 1.15;
           cloudUV += vec2(uTime * 0.0045, uTime * 0.0018);
@@ -503,7 +601,7 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
           float cloudShape = n1 * 0.7 + n2 * 0.3;
           float cloudMask = smoothstep(0.51, 0.74, cloudShape);
           float heightFade = smoothstep(0.06, 0.24, y) * (1.0 - smoothstep(0.72, 0.98, y) * 0.38);
-          float alpha = cloudMask * heightFade * 0.76;
+          float alpha = cloudMask * heightFade * 0.78;
 
           vec3 cloudGold = vec3(1.0, 0.78, 0.48);
           vec3 cloudRose = vec3(0.68, 0.39, 0.46);
@@ -538,8 +636,8 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
 }
 
 /**
- * Animiertes, leichtgewichtiges Wasser-Material für den Burggraben & die konzentrischen Kanäle
- * mit goldenen Abendhimmel-Spiegelungen, Sonnen-Glitzern und hellem Ufer-Schaumrand.
+ * Animiertes, spiegelndes Wasser-Material für den Burggraben, Kanäle, Waldsee & Fluss
+ * mit goldenen Abendhimmel-Spiegelungen, Sonnen-Glitzern und Ufer-Schaumrand.
  */
 export function createCanalWaterMaterial(
   innerRadius: number,
@@ -551,10 +649,10 @@ export function createCanalWaterMaterial(
       uTime: timeUniform,
       uInnerR: { value: innerRadius },
       uOuterR: { value: outerRadius },
-      uDeepColor: { value: new THREE.Color(0x16394e) },
-      uShallowColor: { value: new THREE.Color(0x2e6d82) },
-      uSkyReflectColor: { value: new THREE.Color(0xe59c6c) },
-      uSunColor: { value: new THREE.Color(0xffc97a) },
+      uDeepColor: { value: new THREE.Color(0x133349) },
+      uShallowColor: { value: new THREE.Color(0x2c6c84) },
+      uSkyReflectColor: { value: new THREE.Color(0xed9d6d) },
+      uSunColor: { value: new THREE.Color(0xffd284) },
       uSunDir: { value: new THREE.Vector3(-120, 74, -85).normalize() },
     },
     transparent: true,
@@ -590,27 +688,26 @@ export function createCanalWaterMaterial(
         float edgeOuter = smoothstep(uOuterR - 3.0, uOuterR, r);
         float shore = clamp(edgeInner + edgeOuter, 0.0, 1.0);
 
-        // Dual-layer animated surface normal for sunset specular reflections
-        float nx = cos(vWorldPos.x * 0.72 + uTime * 2.1) * 0.075
-                 + cos((vWorldPos.x - vWorldPos.z) * 1.15 - uTime * 2.6) * 0.045;
-        float nz = -sin(vWorldPos.z * 0.70 - uTime * 1.7) * 0.075
-                 - cos((vWorldPos.x - vWorldPos.z) * 1.15 - uTime * 2.6) * 0.045;
+        float nx = cos(vWorldPos.x * 0.72 + uTime * 2.1) * 0.08
+                 + cos((vWorldPos.x - vWorldPos.z) * 1.15 - uTime * 2.6) * 0.05;
+        float nz = -sin(vWorldPos.z * 0.70 - uTime * 1.7) * 0.08
+                 - cos((vWorldPos.x - vWorldPos.z) * 1.15 - uTime * 2.6) * 0.05;
         vec3 nrm = normalize(vec3(nx, 1.0, nz));
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos + vec3(0.0, 0.0, 1e-5));
-        float fresnel = pow(clamp(1.0 - max(dot(nrm, viewDir), 0.0), 0.0001, 1.0), 3.0);
+        float fresnel = pow(clamp(1.0 - max(dot(nrm, viewDir), 0.0), 0.0001, 1.0), 2.75);
 
         vec3 halfVec = normalize(uSunDir + viewDir);
         float specDot = clamp(dot(nrm, halfVec), 0.0001, 1.0);
-        float sunSpec = smoothstep(0.92, 0.992, specDot) * 0.85 + pow(specDot, 42.0) * 0.58;
+        float sunSpec = smoothstep(0.90, 0.992, specDot) * 0.92 + pow(specDot, 40.0) * 0.65;
 
         float ripple1 = sin(vWorldPos.x * 0.85 + uTime * 2.1) * cos(vWorldPos.z * 0.80 - uTime * 1.65);
         float ripple2 = sin((vWorldPos.x - vWorldPos.z) * 1.35 - uTime * 2.75);
-        float glint = smoothstep(0.64, 0.96, ripple1 * 0.55 + ripple2 * 0.45 + vWave * 2.4);
+        float glint = smoothstep(0.60, 0.95, ripple1 * 0.55 + ripple2 * 0.45 + vWave * 2.5);
 
-        vec3 waterCol = mix(uDeepColor, uShallowColor, shore * 0.58 + clamp(vWave * 3.0 + 0.30, 0.0, 0.40));
-        waterCol = mix(waterCol, uSkyReflectColor, fresnel * 0.46);
-        waterCol += uSunColor * (sunSpec + glint * 0.36);
+        vec3 waterCol = mix(uDeepColor, uShallowColor, shore * 0.55 + clamp(vWave * 3.0 + 0.30, 0.0, 0.40));
+        waterCol = mix(waterCol, uSkyReflectColor, fresnel * 0.56);
+        waterCol += uSunColor * (sunSpec + glint * 0.42);
 
         float foamLine = smoothstep(0.45, 0.88, shore + sin(r * 2.4 - uTime * 2.3) * 0.12);
         waterCol = mix(waterCol, vec3(0.96, 0.89, 0.82), foamLine * 0.45);

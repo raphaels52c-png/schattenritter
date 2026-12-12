@@ -150,6 +150,12 @@ export class SchattenritterEngine {
   private comboQueued = false;
   private comboResetTimer = 0;
   private hitStopTimer = 0;
+  private sprintToggled = false;
+  private sprintIdleResetTimer = 0;
+  private sprintAfterimageAccum = 0;
+  private isSprintingNow = false;
+  private ultCinematicTimer = 0;
+  private ultFlashAlpha = 0;
 
   // Aktive Kampf-Skills (Q / E / R) & Cooldowns
   private activeSkill: ActiveSkillKind = null;
@@ -236,8 +242,8 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    // camera.far = 2500 -> Gigantisches Königsschloss ist sogar vom 1.35km entfernten Dorf aus sichtbar!
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 2500);
+    // camera.far = 3000 -> Gigantisches Königsschloss ist sogar vom 1.35km entfernten Dorf aus sichtbar!
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 3000);
     this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
     this.skyRig = setupLightingAndSky(this.scene);
 
@@ -527,6 +533,14 @@ export class SchattenritterEngine {
       }
     }
 
+    // Sprint auf [Strg] (Halten oder Antippen zum Umschalten, ohne Browser-Tab bei Ctrl+W zu schließen)
+    if (this.isPointerLocked && (e.ctrlKey || code === 'ControlLeft' || code === 'ControlRight') && (code === 'KeyW' || code === 'ControlLeft' || code === 'ControlRight')) {
+      e.preventDefault();
+    }
+    if ((code === 'ControlLeft' || code === 'ControlRight') && !e.repeat && !this.isHoverMode && !this.isShadowAiming) {
+      this.sprintToggled = !this.sprintToggled;
+    }
+
     // Kampf-Skills: [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten
     if (!e.repeat && !this.isShadowAiming && !this.isHoverMode) {
       if (code === 'KeyQ') {
@@ -771,12 +785,14 @@ export class SchattenritterEngine {
     this.attackTimer = 0;
     this.comboQueued = false;
     this.activeSkill = 'R';
-    this.skillDuration = 2.2;
+    this.skillDuration = 2.45;
     this.skillTimer = this.skillDuration;
     this.tempestTickCount = 0;
-    this.invulnerableTimer = 2.35;
-    this.currentFov = 65.5;
-    this.cameraShake = 0.22;
+    this.invulnerableTimer = 2.6;
+    this.ultCinematicTimer = 0.6;
+    this.ultFlashAlpha = 1.0;
+    this.cameraShake = 0.24;
+    this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, true, true);
     this.showToast('ULTIMATE: DOMÄNE DER SCHATTEN!');
     this.emitHUD();
   }
@@ -784,8 +800,8 @@ export class SchattenritterEngine {
   private processHitEvents(hits: PlayerHitEvent[], hadAmbush: boolean, isSkill: boolean, customLabel?: string): void {
     if (hits.length === 0) return;
 
-    this.hitStopTimer = isSkill || this.comboStep === 3 || hadAmbush ? 0.052 : 0.038;
-    this.cameraShake = Math.max(this.cameraShake, isSkill || this.comboStep === 3 || hadAmbush ? 0.18 : 0.085);
+    this.hitStopTimer = isSkill || this.comboStep === 3 || hadAmbush ? 0.048 : 0.035;
+    this.cameraShake = Math.max(this.cameraShake, isSkill || this.comboStep === 3 || hadAmbush ? 0.19 : 0.095);
 
     if (hadAmbush) {
       this.ambushBuffRemaining = 0;
@@ -1541,6 +1557,8 @@ export class SchattenritterEngine {
     if (this.skillECooldown > 0) this.skillECooldown = Math.max(0, this.skillECooldown - rawDt);
     if (this.skillRCooldown > 0) this.skillRCooldown = Math.max(0, this.skillRCooldown - rawDt);
     if (this.invulnerableTimer > 0) this.invulnerableTimer = Math.max(0, this.invulnerableTimer - rawDt);
+    if (this.ultCinematicTimer > 0) this.ultCinematicTimer = Math.max(0, this.ultCinematicTimer - rawDt);
+    if (this.ultFlashAlpha > 0) this.ultFlashAlpha = Math.max(0, this.ultFlashAlpha - rawDt * 2.1);
 
     if (this.ambushBuffRemaining > 0) {
       this.ambushBuffRemaining = Math.max(0, this.ambushBuffRemaining - worldDt);
@@ -1692,13 +1710,20 @@ export class SchattenritterEngine {
         );
         this.processHitEvents(hits, hadAmbush, true, 'SCHATTENHIEB!');
       } else if (this.activeSkill === 'R') {
-        const expectedTicks = Math.min(5, Math.floor(skillProgress * 5) + 1);
-        while (this.tempestTickCount < expectedTicks) {
-          const idx = this.tempestTickCount;
-          this.tempestTickCount += 1;
-          this.player.triggerSlashArc('skillR', this.playerPos, this.playerYaw + idx * 1.25, true);
-          const hits = this.combat.executeSkillR_ShadowTempestTick(this.playerPos, this.attackPower, idx);
-          this.processHitEvents(hits, false, true, idx === 4 ? 'DOMÄNE DER SCHATTEN!' : undefined);
+        if (skillProgress >= 0.24) {
+          const tempestPhase = THREE.MathUtils.clamp((skillProgress - 0.24) / 0.76, 0, 1);
+          const expectedTicks = Math.min(5, Math.floor(tempestPhase * 5) + 1);
+          while (this.tempestTickCount < expectedTicks) {
+            const idx = this.tempestTickCount;
+            this.tempestTickCount += 1;
+            if (idx === 0) {
+              this.ultFlashAlpha = 0.85;
+              this.cameraShake = 0.26;
+            }
+            this.player.triggerSlashArc('skillR', this.playerPos, this.playerYaw + idx * 1.25, true);
+            const hits = this.combat.executeSkillR_ShadowTempestTick(this.playerPos, this.attackPower, idx);
+            this.processHitEvents(hits, false, true, idx === 4 ? 'DOMÄNE DER SCHATTEN!' : undefined);
+          }
         }
       }
 
@@ -1761,6 +1786,7 @@ export class SchattenritterEngine {
 
     if (this.isHoverMode) {
       this.runHoldDuration = 0;
+      this.isSprintingNow = false;
       const hoverSpeed = 38.0; // Schneller Panorama-Flug über 1.5km Dorf, 5-Ring-Riesenstadt & 3x Königsschloss!
 
       if (hasMoveInput) {
@@ -1844,8 +1870,18 @@ export class SchattenritterEngine {
         comboStep: 1,
         isShadowAiming: this.isShadowAiming,
         hasAmbushBuff: this.ambushBuffRemaining > 0,
+        isSprinting: false,
       });
       return;
+    }
+
+    if (!hasMoveInput || holdWalk || this.activeSkill !== null) {
+      this.sprintIdleResetTimer += dt;
+      if (this.sprintIdleResetTimer > 0.5) {
+        this.sprintToggled = false;
+      }
+    } else {
+      this.sprintIdleResetTimer = 0;
     }
 
     if (hasMoveInput && canSteer && !holdWalk && this.activeSkill !== 'R') {
@@ -1854,8 +1890,11 @@ export class SchattenritterEngine {
       this.runHoldDuration = Math.max(0, this.runHoldDuration - dt * 3.5);
     }
 
-    const isSprinting = this.runHoldDuration > 0.85 && !holdWalk && this.activeSkill === null;
-    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 9.6 : 7.0;
+    const sprintKeyActive = this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.sprintToggled;
+    const isSprinting =
+      hasMoveInput && !holdWalk && this.activeSkill === null && (sprintKeyActive || this.runHoldDuration > 1.25);
+    this.isSprintingNow = isSprinting && this.isGrounded;
+    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 11.2 : 7.2;
 
     if (hasMoveInput && canSteer) {
       const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
@@ -1891,7 +1930,17 @@ export class SchattenritterEngine {
     }
 
     const actualGroundSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    const speedNorm = Math.min(1, actualGroundSpeed / 9.4);
+    const speedNorm = Math.min(1, actualGroundSpeed / 10.6);
+
+    if (this.isSprintingNow && actualGroundSpeed > 8.6) {
+      this.sprintAfterimageAccum += dt;
+      if (this.sprintAfterimageAccum >= 0.14) {
+        this.sprintAfterimageAccum = 0;
+        this.combat.spawnSprintAfterimage(this.playerPos, this.playerYaw);
+      }
+    } else {
+      this.sprintAfterimageAccum = 0;
+    }
 
     // Gravitation, exakte Bodenhaftung (inkl. Step-Down auf Brücken, Treppen & Rampen!) & Lande-Abfedern
     this.wasGrounded = this.isGrounded;
@@ -1979,6 +2028,7 @@ export class SchattenritterEngine {
       comboStep: Math.max(1, this.comboStep),
       isShadowAiming: this.isShadowAiming,
       hasAmbushBuff: this.ambushBuffRemaining > 0,
+      isSprinting: this.isSprintingNow,
     });
   }
 
@@ -2088,7 +2138,7 @@ export class SchattenritterEngine {
     let closestDistSq = 3.6 * 3.6;
     const maxNPCVisDist = this.graphicsQuality === 'low' ? 30 : this.graphicsQuality === 'high' ? 88 : 48;
     const maxNPCVisDistSq = maxNPCVisDist * maxNPCVisDist;
-    const maxVisibleVRMs = this.graphicsQuality === 'low' ? 2 : this.graphicsQuality === 'high' ? 8 : 4;
+    const maxVisibleVRMs = this.graphicsQuality === 'low' ? 3 : this.graphicsQuality === 'high' ? 9 : 5;
     const fullAnimDistSq = 30 * 30;
     const shadowDistSq = 26 * 26;
 
@@ -2192,15 +2242,39 @@ export class SchattenritterEngine {
     this.camPitch = THREE.MathUtils.lerp(this.camPitch, this.targetCamPitch, smooth);
     this.camDist = THREE.MathUtils.lerp(this.camDist, this.targetCamDist, 1 - Math.exp(-rawDt * 10));
 
+    if (this.ultCinematicTimer > 0) {
+      const cinP = 1 - this.ultCinematicTimer / 0.6;
+      const cinYaw = this.playerYaw + 0.44 - cinP * 0.28;
+      const cinDist = THREE.MathUtils.lerp(4.25, 2.7, cinP);
+
+      this.currentFov = THREE.MathUtils.lerp(this.currentFov, 44, Math.min(1, rawDt * 14));
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+
+      this.tmpCamPivot.set(this.playerPos.x, this.playerPos.y + 1.32, this.playerPos.z);
+      this.tmpCamDesired.set(
+        this.tmpCamPivot.x + Math.sin(cinYaw) * cinDist,
+        this.tmpCamPivot.y - 0.18 + cinP * 0.12,
+        this.tmpCamPivot.z + Math.cos(cinYaw) * cinDist
+      );
+      const groundAtCin = this.world.getGroundHeight(this.tmpCamDesired.x, this.tmpCamDesired.z);
+      if (this.tmpCamDesired.y < groundAtCin + 0.45) {
+        this.tmpCamDesired.y = groundAtCin + 0.45;
+      }
+      this.camera.position.lerp(this.tmpCamDesired, Math.min(1, rawDt * 16));
+      this.camera.lookAt(this.tmpCamPivot);
+      return;
+    }
+
     const hoverSpeedRatio = this.isHoverMode ? Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / 38.0) : 0;
     const desiredFov = this.isShadowAiming
       ? 53
       : this.isHoverMode
         ? 62 + hoverSpeedRatio * 5.5
         : this.activeSkill === 'R'
-          ? 64
-          : this.moveMode === 'sprint'
-            ? 61.5
+          ? 66.0
+          : this.isSprintingNow
+            ? 66.5
             : 58;
     if (Math.abs(this.currentFov - desiredFov) > 0.05) {
       this.currentFov = THREE.MathUtils.lerp(this.currentFov, desiredFov, Math.min(1, rawDt * 7.5));
@@ -2440,6 +2514,9 @@ export class SchattenritterEngine {
       isInvulnerable: this.invulnerableTimer > 0,
       worldTimeScale: this.worldTimeScale,
       moveMode: this.moveMode,
+      isSprinting: this.isSprintingNow,
+      isUltCinematic: this.ultCinematicTimer > 0,
+      ultFlashAlpha: this.ultFlashAlpha,
       isHoverMode: this.isHoverMode,
       altitude: Math.max(0, Math.round(this.playerPos.y - this.world.getGroundHeight(this.playerPos.x, this.playerPos.z))),
       quest: this.buildQuestState(),

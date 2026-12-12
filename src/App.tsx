@@ -29,6 +29,9 @@ const INITIAL_HUD: HUDState = {
   isInvulnerable: false,
   worldTimeScale: 1,
   moveMode: 'idle',
+  isSprinting: false,
+  isUltCinematic: false,
+  ultFlashAlpha: 0,
   isHoverMode: false,
   altitude: 0,
   quest: {

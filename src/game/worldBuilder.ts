@@ -1,11 +1,23 @@
 import * as THREE from 'three';
 import {
+  createAnimeFaceTexture,
   createAnimeToonMaterial,
   createCanalWaterMaterial,
+  createClothingTexture,
+  createGodRayMaterial,
   createRoseWindowTexture,
   createWorldTextures,
 } from './animeShaders';
-import { createSculptedProfileGeometry, loadVRMCharacterFromUrl } from './characterSystem';
+import {
+  createOrganicAnimeHeadGeometry,
+  createSculptedAnimeArmGeometry,
+  createSculptedAnimeHairGeometry,
+  createSculptedAnimeLegBootGeometry,
+  createSculptedAnimeTorsoGeometry,
+  createSculptedProfileGeometry,
+  loadVRMCharacterFromUrl,
+  type VRMCharacterRig,
+} from './characterSystem';
 import type {
   BannerRef,
   BoxCollider,
@@ -95,6 +107,9 @@ interface CrowdAgent {
   maxWait: number;
   phase: number;
   scale: number;
+  gender: 'male' | 'female';
+  hairStyle: 'short' | 'long';
+  boundVrmSlot: number;
   tunicColor: number;
   pantsColor: number;
   hairColor: number;
@@ -405,6 +420,48 @@ export function buildWorld(): WorldData {
   const RIVER_Z = 840.0;
   const RIVER_HALF_W = 12.0;
 
+  const smooth01 = (e0: number, e1: number, x: number): number => {
+    const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  const getRoadCenterX = (z: number): number => {
+    if (z <= 480 || z >= 1270) return 0;
+    const env = smooth01(480, 550, z) * (1 - smooth01(1195, 1270, z));
+    return env * (Math.sin((z - 480) / 132) * 64 + Math.sin((z - 480) / 64) * 20);
+  };
+
+  const getRoadElevation = (z: number): number => {
+    if (z <= 500 || z >= 1265) return 0;
+    const s1 = z > 500 && z < 785 ? Math.sin(((z - 500) / 285) * Math.PI) : 0;
+    const s2 = z > 895 && z < 1265 ? Math.sin(((z - 895) / 370) * Math.PI) : 0;
+    return s1 * s1 * 6.5 + s2 * s2 * 8.5;
+  };
+
+  const getCountrysideHeight = (x: number, z: number): number => {
+    if (z <= 495) return 0;
+    const roadX = getRoadCenterX(z);
+    const roadY = getRoadElevation(z);
+    const dRoad = Math.abs(x - roadX);
+    const roadBlend = smooth01(7.2, 26.0, dRoad);
+
+    const hillWave = Math.max(
+      0,
+      Math.sin(x * 0.022 + z * 0.011) * 0.55 + Math.cos(x * 0.013 - z * 0.018) * 0.45 + 0.52
+    );
+    const offRoadRise = roadBlend * (hillWave * 16.5 + Math.max(0, dRoad - 48) * 0.14);
+
+    const cityMask = smooth01(495, 535, z);
+    const riverMask = smooth01(15, 42, Math.abs(z - RIVER_Z));
+    const villageMask = smooth01(46, 76, Math.hypot(x, z - VILLAGE_Z));
+    const lakeMask = smooth01(LAKE_R + 6, LAKE_R + 28, Math.hypot(x - LAKE_CX, z - LAKE_CZ));
+
+    return Math.max(0, roadY + offRoadRise * cityMask * riverMask * villageMask * lakeMask);
+  };
+
+  const riverBridgeX = getRoadCenterX(RIVER_Z);
+  const riverBridgeYaw = Math.atan2(getRoadCenterX(RIVER_Z + 4) - getRoadCenterX(RIVER_Z - 4), 8);
+
   const playerSpawn = new THREE.Vector3(0, 0, VILLAGE_Z + 14.0);
   const citadelCourtyardCenter = new THREE.Vector3(0, CASTLE_TIER2_Y, 58.0);
 
@@ -485,9 +542,21 @@ export function buildWorld(): WorldData {
     normalMap: tex.stonePlaza.normalMap,
     normalScale: 0.9,
     roughnessMap: tex.stonePlaza.roughnessMap,
-    roughness: 0.88,
+    roughness: 0.72,
     rimColor: 0xffd9a0,
-    rimStrength: 0.18,
+    rimStrength: 0.24,
+    wetReflectivity: 0.56,
+  });
+
+  const royalFloorMat = createAnimeToonMaterial({
+    map: tex.stonePlaza.map,
+    normalMap: tex.stonePlaza.normalMap,
+    normalScale: 0.95,
+    roughnessMap: tex.stonePlaza.roughnessMap,
+    roughness: 0.52,
+    rimColor: 0xffe4b0,
+    rimStrength: 0.28,
+    wetReflectivity: 0.74,
   });
 
   const castleWallMat = createAnimeToonMaterial({
@@ -673,16 +742,38 @@ export function buildWorld(): WorldData {
   };
 
   // =========================================================================
-  // 1. TERRAIN, WASSERKANÄLE, WALDSEE & FLUSS (NUR ~9 DRAW-CALLS!)
+  // 1. TERRAIN (STADT-EBENE + HÜGELIGES UMLAND), KANÄLE, WALDSEE & KURVIGE STRASSE
   // =========================================================================
-  // Haupt-Landschaft (1200m breit × 2100m lang, deckt Nordgebirge bis Süd-Dorf Aschenbach ab!)
-  const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1240, 2140), grassMat);
-  groundMesh.name = 'MainGround';
-  groundMesh.rotation.x = -Math.PI / 2;
-  groundMesh.position.set(0, 0, 480);
-  groundMesh.receiveShadow = true;
-  worldGroup.add(groundMesh);
-  walkableMeshes.push(groundMesh);
+  const cityGroundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1240, 1080), grassMat);
+  cityGroundMesh.name = 'CityGround';
+  cityGroundMesh.rotation.x = -Math.PI / 2;
+  cityGroundMesh.position.set(0, 0, -20);
+  cityGroundMesh.receiveShadow = true;
+  worldGroup.add(cityGroundMesh);
+  walkableMeshes.push(cityGroundMesh);
+
+  // Unterteiltes Umland-Terrain (z = 480..1560) mit echten Hügeln, Wäldern & Serpentinen-Pass!
+  const countryGeo = new THREE.PlaneGeometry(760, 1080, 72, 108);
+  countryGeo.rotateX(-Math.PI / 2);
+  const cPosAttr = countryGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < cPosAttr.count; i++) {
+    const wx = cPosAttr.getX(i);
+    const wz = cPosAttr.getZ(i) + 1020;
+    let wy = getCountrysideHeight(wx, wz);
+    if (Math.abs(wz - RIVER_Z) < RIVER_HALF_W - 0.5) {
+      wy = -0.58; // Flussbett vertieft, damit kein Gras durch die Wasserfläche sticht
+    } else if (Math.hypot(wx - LAKE_CX, wz - LAKE_CZ) < LAKE_R - 1.2) {
+      wy = -0.65; // Seebett am Waldsee
+    }
+    cPosAttr.setY(i, wy);
+  }
+  countryGeo.computeVertexNormals();
+  const countryGroundMesh = new THREE.Mesh(countryGeo, grassMat);
+  countryGroundMesh.name = 'CountryGround';
+  countryGroundMesh.position.set(0, 0, 1020);
+  countryGroundMesh.receiveShadow = true;
+  worldGroup.add(countryGroundMesh);
+  walkableMeshes.push(countryGroundMesh);
 
   // Stadt-Pflaster-Fundamente für alle 5 konzentrischen Ringe!
   const addCityRingDisc = (innerR: number, outerR: number, segs = 72) => {
@@ -723,12 +814,49 @@ export function buildWorld(): WorldData {
   riverMesh.position.set(0, -0.18, RIVER_Z);
   worldGroup.add(riverMesh);
 
-  // Lange Landstraße (Alte Königsstraße) von Dorf Aschenbach (z=1380) bis zum Südtor (z=398)!
-  const countryRoadMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 985), mudRoadMat);
-  countryRoadMesh.rotation.x = -Math.PI / 2;
-  countryRoadMesh.position.set(0, 0.04, 892);
-  countryRoadMesh.receiveShadow = true;
-  worldGroup.add(countryRoadMesh);
+  // Geschwungene, kurvige Landstraße (Alte Königsstraße) über Bergpass & durch Wälder (1 Draw-Call!)
+  {
+    const rPos: number[] = [];
+    const rUvs: number[] = [];
+    const rIdx: number[] = [];
+    const rSteps = 96;
+    const roadStartZ = 400;
+    const roadEndZ = 1385;
+    const halfW = 5.4;
+
+    for (let i = 0; i <= rSteps; i++) {
+      const z = THREE.MathUtils.lerp(roadStartZ, roadEndZ, i / rSteps);
+      const cx = getRoadCenterX(z);
+      const cy = Math.max(0, getRoadElevation(z)) + 0.065;
+      const slopeX = (getRoadCenterX(z + 2) - getRoadCenterX(z - 2)) / 4;
+      const invLen = 1 / Math.hypot(slopeX, 1);
+      // Normale senkrecht zur Tangente (slopeX, 1) -> (1, -slopeX) * invLen
+      const nx = invLen * halfW;
+      const nz = -slopeX * invLen * halfW;
+
+      rPos.push(cx - nx, cy, z - nz);
+      rPos.push(cx + nx, cy, z + nz);
+      const vCoord = (z - roadStartZ) / 9.0;
+      rUvs.push(0, vCoord, 1, vCoord);
+
+      if (i < rSteps) {
+        const zNext = THREE.MathUtils.lerp(roadStartZ, roadEndZ, (i + 1) / rSteps);
+        const zMid = 0.5 * (z + zNext);
+        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 0.5) {
+          const a = i * 2;
+          rIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+    }
+    const roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUvs, 2));
+    roadGeo.setIndex(rIdx);
+    roadGeo.computeVertexNormals();
+    const countryRoadMesh = new THREE.Mesh(roadGeo, mudRoadMat);
+    countryRoadMesh.receiveShadow = true;
+    worldGroup.add(countryRoadMesh);
+  }
 
   // =========================================================================
   // 2. 3× GRÖSSERES KÖNIGLICHES FEUERSCHLOSS MIT OFFENEM, BEGEHBAREM THRONSAAL!
@@ -747,21 +875,21 @@ export function buildWorld(): WorldData {
     rockBase.receiveShadow = true;
     worldGroup.add(rockBase);
 
-    const baileyDeck = new THREE.Mesh(new THREE.CircleGeometry(106.5, 36), plazaStoneMat);
+    const baileyDeck = new THREE.Mesh(new THREE.CircleGeometry(106.5, 36), royalFloorMat);
     baileyDeck.rotation.x = -Math.PI / 2;
     baileyDeck.position.y = CASTLE_TIER1_Y;
     baileyDeck.receiveShadow = true;
     worldGroup.add(baileyDeck);
     walkableMeshes.push(baileyDeck);
 
-    // Tier 2: Königliches Palast-Plateau (r = 76m, y = 20.0m)
+    // Tier 2: Königliches Palast-Plateau (r = 76m, y = 20.0m, polierter Reflex-Marmor im Thronsaal!)
     const tier2Base = new THREE.Mesh(new THREE.CylinderGeometry(75, 79, CASTLE_TIER2_Y - CASTLE_TIER1_Y, 32), castleWallMat);
     tier2Base.position.y = (CASTLE_TIER1_Y + CASTLE_TIER2_Y) / 2;
     tier2Base.receiveShadow = true;
     tier2Base.castShadow = true;
     worldGroup.add(tier2Base);
 
-    const palacePlateau = new THREE.Mesh(new THREE.CircleGeometry(75.2, 32), plazaStoneMat);
+    const palacePlateau = new THREE.Mesh(new THREE.CircleGeometry(75.2, 32), royalFloorMat);
     palacePlateau.rotation.x = -Math.PI / 2;
     palacePlateau.position.y = CASTLE_TIER2_Y;
     palacePlateau.receiveShadow = true;
@@ -1140,27 +1268,35 @@ export function buildWorld(): WorldData {
       addRadialBridge(`outer_gate_b_${idx}`, 'Festungstor-Brücke', ang, OUTER_MOAT_INNER_R - 2.0, OUTER_MOAT_OUTER_R + 2.0, ISLAND_Y, 0, 0.8, 13.5, false);
     }
 
-    // Alte Steinbrücke über den Aschenfluss auf der Landstraße (z = 826..854)
+    // Alte Steinbrücke über den Aschenfluss entlang der kurvigen Straße (z = 826..854)
     const rSegs = 8;
     const rSpan = 28.0;
+    const cosB = Math.cos(riverBridgeYaw);
+    const sinB = Math.sin(riverBridgeYaw);
     for (let i = 0; i < rSegs; i++) {
       const t = (i + 0.5) / rSegs;
-      const bz = RIVER_Z - 14.0 + t * rSpan;
+      const localZ = -14.0 + t * rSpan;
       const by = Math.sin(t * Math.PI) * 1.65;
-      bridgeDeckInsts.push({ x: 0, y: by - 0.3, z: bz, sx: 11.5, sy: 0.65, sz: rSpan / rSegs + 0.25, ry: 0 });
-      bridgeRailInsts.push({ x: -5.4, y: by + 0.5, z: bz, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: 0 });
-      bridgeRailInsts.push({ x: 5.4, y: by + 0.5, z: bz, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: 0 });
+      const bx = riverBridgeX + sinB * localZ;
+      const bz = RIVER_Z + cosB * localZ;
+      bridgeDeckInsts.push({ x: bx, y: by - 0.3, z: bz, sx: 11.5, sy: 0.65, sz: rSpan / rSegs + 0.25, ry: riverBridgeYaw });
+      bridgeRailInsts.push({ x: bx - cosB * 5.4, y: by + 0.5, z: bz + sinB * 5.4, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: riverBridgeYaw });
+      bridgeRailInsts.push({ x: bx + cosB * 5.4, y: by + 0.5, z: bz - sinB * 5.4, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: riverBridgeYaw });
     }
-    bridgePierInsts.push({ x: 0, y: 0.4, z: RIVER_Z - 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: 0 });
-    bridgePierInsts.push({ x: 0, y: 0.4, z: RIVER_Z + 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: 0 });
+    bridgePierInsts.push({ x: riverBridgeX - sinB * 6, y: 0.4, z: RIVER_Z - cosB * 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: riverBridgeYaw });
+    bridgePierInsts.push({ x: riverBridgeX + sinB * 6, y: 0.4, z: RIVER_Z + cosB * 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: riverBridgeYaw });
     heightZones.push({
-      minX: -6.5,
-      maxX: 6.5,
-      minZ: RIVER_Z - 15.0,
-      maxZ: RIVER_Z + 15.0,
+      minX: riverBridgeX - 20.0,
+      maxX: riverBridgeX + 20.0,
+      minZ: RIVER_Z - 20.0,
+      maxZ: RIVER_Z + 20.0,
       getHeight: (x, z) => {
-        if (Math.abs(x) <= 6.0 && z >= RIVER_Z - 14.5 && z <= RIVER_Z + 14.5) {
-          const t = THREE.MathUtils.clamp((z - (RIVER_Z - 14.5)) / 29.0, 0, 1);
+        const dx = x - riverBridgeX;
+        const dz = z - RIVER_Z;
+        const localX = dx * cosB - dz * sinB;
+        const localZ = dx * sinB + dz * cosB;
+        if (Math.abs(localX) <= 6.2 && Math.abs(localZ) <= 14.5) {
+          const t = THREE.MathUtils.clamp((localZ + 14.5) / 29.0, 0, 1);
           return Math.sin(t * Math.PI) * 1.65;
         }
         return -999;
@@ -1876,6 +2012,39 @@ export function buildWorld(): WorldData {
   );
   worldGroup.add(boatHullInst, boatMastInst, boatSailInst);
 
+  // Volumetrische Sonnenlicht-Strahlen (God-Rays: Thronsaal, Skyline & Waldsee, 1 Draw-Call!)
+  const godRayMat = createGodRayMaterial();
+  const godRayInsts: InstanceTransform[] = [
+    // 6 goldene Lichtschächte durch die Buntglasfenster in den Großen Thronsaal
+    { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: -22, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
+    { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: -22, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
+    { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: 2, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
+    { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: 2, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
+    { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: 26, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
+    { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: 26, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
+    // 4 monumentale Lichtstrahlen über dem Königsschloss & Großen Marktplatz
+    { x: 0, y: 56.0, z: 84, sx: 14.0, sy: 54.0, sz: 14.0, ry: 0.2, rz: -0.22, rx: 0.18 },
+    { x: -18, y: 42.0, z: 218, sx: 12.0, sy: 48.0, sz: 12.0, ry: 0.1, rz: -0.2, rx: 0.18 },
+    { x: 18, y: 42.0, z: 218, sx: 12.0, sy: 48.0, sz: 12.0, ry: -0.1, rz: -0.2, rx: 0.18 },
+    { x: 0, y: 64.0, z: -28, sx: 16.0, sy: 60.0, sz: 16.0, ry: 0, rz: -0.18, rx: 0.16 },
+    // 4 warme Nachmittags-Strahlen über Dorf Aschenbach & dem Waldsee
+    { x: LAKE_CX + 6, y: 16.0, z: LAKE_CZ - 4, sx: 8.5, sy: 28.0, sz: 8.5, ry: 0.15, rz: -0.24, rx: 0.16 },
+    { x: -14, y: 15.5, z: VILLAGE_Z + 4, sx: 7.5, sy: 26.0, sz: 7.5, ry: -0.1, rz: -0.22, rx: 0.16 },
+    { x: 12, y: 15.5, z: VILLAGE_Z - 6, sx: 7.5, sy: 26.0, sz: 7.5, ry: 0.1, rz: -0.22, rx: 0.16 },
+    { x: 0, y: 18.0, z: 1055, sx: 10.0, sy: 34.0, sz: 10.0, ry: 0, rz: -0.22, rx: 0.16 },
+  ];
+  const maxGodRays = godRayInsts.length;
+  const godRayMesh = buildInstancedMesh(
+    new THREE.ConeGeometry(0.82, 1.0, 12, 1, true),
+    godRayMat.material,
+    godRayInsts,
+    false,
+    false
+  );
+  godRayMesh.frustumCulled = false;
+  godRayMesh.renderOrder = 6;
+  worldGroup.add(godRayMesh);
+
   // =========================================================================
   // 9. UMLAND: HÜGEL, WÄLDER, WINDMÜHLEN, GRAS & VULKAN-GEBIRGE (INSTANCED!)
   // =========================================================================
@@ -1886,25 +2055,44 @@ export function buildWorld(): WorldData {
     const rockInsts: InstanceTransform[] = [];
 
     const addTree = (x: number, z: number, scale: number, seed: number) => {
+      const ty = z > 495 ? Math.max(0, getCountrysideHeight(x, z)) : 0;
       const ry = (seed * 1.37) % (Math.PI * 2);
-      trunkInsts.push({ x, y: 2.2 * scale, z, sx: 0.55 * scale, sy: 4.4 * scale, sz: 0.55 * scale, ry });
-      canopy1Insts.push({ x, y: 5.0 * scale, z, sx: 2.7 * scale, sy: 2.2 * scale, sz: 2.7 * scale, ry });
-      canopy2Insts.push({ x: x + Math.cos(ry) * 0.5, y: 6.8 * scale, z: z + Math.sin(ry) * 0.5, sx: 2.0 * scale, sy: 1.9 * scale, sz: 2.0 * scale, ry: ry + 1.0 });
+      trunkInsts.push({ x, y: ty + 2.2 * scale, z, sx: 0.55 * scale, sy: 4.4 * scale, sz: 0.55 * scale, ry });
+      canopy1Insts.push({ x, y: ty + 5.0 * scale, z, sx: 2.7 * scale, sy: 2.2 * scale, sz: 2.7 * scale, ry });
+      canopy2Insts.push({ x: x + Math.cos(ry) * 0.5, y: ty + 6.8 * scale, z: z + Math.sin(ry) * 0.5, sx: 2.0 * scale, sy: 1.9 * scale, sz: 2.0 * scale, ry: ry + 1.0 });
     };
 
-    // Wälder rund um Dorf Aschenbach, am Waldsee und entlang der 1km-Landstraße!
+    // Dichte Wälder rund um Dorf Aschenbach & entlang der kurvigen Serpentinen-Königsstraße!
     let tSeed = 1;
-    for (let i = 0; i < 240; i++) {
-      const z = 420 + (i / 240) * 1010;
+    for (let i = 0; i < 280; i++) {
+      const z = 420 + (i / 280) * 1010;
+      const roadX = getRoadCenterX(z);
       const side = i % 2 === 0 ? -1 : 1;
-      const x = side * (16 + ((tSeed * 37) % 165));
+      const x = roadX + side * (11.5 + ((tSeed * 37) % 165));
       tSeed++;
-      // Dorfplatz, Waldsee, Fluss & Späher-Lager frei halten
-      if (Math.hypot(x, z - VILLAGE_Z) < 38) continue;
+      // Dorfplatz, Waldsee, Fluss, kurvige Straße & Späher-Lager frei halten
+      if (Math.hypot(x, z - VILLAGE_Z) < 40) continue;
       if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 4.5) continue;
       if (Math.abs(z - RIVER_Z) < RIVER_HALF_W + 5) continue;
+      if (Math.abs(x - roadX) < 10.5) continue;
       if (z < 495 && Math.abs(x) < 42) continue;
       addTree(x, z, 0.85 + (tSeed % 5) * 0.16, tSeed);
+    }
+
+    // Wegmarkierungs-Felsen (Cairns) entlang des kurvigen Serpentinen-Passes!
+    for (let rz = 530; rz <= 1250; rz += 68) {
+      const rx = getRoadCenterX(rz);
+      const ryBase = Math.max(0, getRoadElevation(rz));
+      const side = (rz / 68) % 2 === 0 ? -1 : 1;
+      rockInsts.push({
+        x: rx + side * 7.6,
+        y: ryBase + 0.72,
+        z: rz,
+        sx: 1.45,
+        sy: 1.45,
+        sz: 1.35,
+        ry: rz * 0.11,
+      });
     }
 
     // Bäume & Felsen rund um den Waldsee & außerhalb der Ringstadt
@@ -1974,16 +2162,24 @@ export function buildWorld(): WorldData {
     worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), castleRockMat, mtnInsts, false, false));
   }
 
-  // Instanced Gras rund um Dorf Aschenbach & Landstraße (wird auf Low ausgeblendet!)
+  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (auf Low ausgeblendet!)
   const maxGrassCount = 1600;
   const grassInsts: InstanceTransform[] = [];
   for (let i = 0; i < maxGrassCount; i++) {
-    const inVillage = i < 950;
-    const gx = inVillage ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
-    const gz = inVillage ? VILLAGE_Z - 65 + ((i * 41) % 145) : 410 + ((i * 53) % 120);
-    if (Math.abs(gx) < 6.5) continue;
+    const gz =
+      i < 900
+        ? VILLAGE_Z - 65 + ((i * 41) % 145)
+        : i < 1250
+          ? 410 + ((i * 53) % 120)
+          : 530 + ((i * 61) % 720);
+    const roadX = getRoadCenterX(gz);
+    const offset = i < 900 ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
+    const gx = i < 1250 ? offset : roadX + offset;
+    if (Math.abs(gx - roadX) < 7.2) continue;
+    if (Math.abs(gz - RIVER_Z) < RIVER_HALF_W + 2.5) continue;
     if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.5) continue;
-    grassInsts.push({ x: gx, y: 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
+    const gy = gz > 495 ? Math.max(0, getCountrysideHeight(gx, gz)) : 0;
+    grassInsts.push({ x: gx, y: gy + 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
   }
   const grassMesh = buildInstancedMesh(
     new THREE.ConeGeometry(0.28, 1.0, 3),
@@ -2051,6 +2247,7 @@ export function buildWorld(): WorldData {
     void loadVRMCharacterFromUrl(cfg.modelUrl, {
       targetHeight: cfg.targetHeight ?? 1.74,
       clothingTintHex: cfg.clothingTintHex,
+      rimRole: 'npc',
     }).then((rig) => {
       if (!rig) return;
       group.add(rig.wrapper);
@@ -2061,8 +2258,16 @@ export function buildWorld(): WorldData {
         const pole = new THREE.Group();
         pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
         pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 2.25, 6), darkTimberMat);
-        shaft.position.y = 0.65;
+        const shaft = new THREE.Mesh(
+          createSculptedProfileGeometry(
+            [
+              { y: -0.48, rx: 0.022, rz: 0.022 },
+              { y: 1.66, rx: 0.018, rz: 0.018 },
+            ],
+            6
+          ),
+          darkTimberMat
+        );
         const head = new THREE.Mesh(
           createSculptedProfileGeometry(
             [
@@ -2081,8 +2286,16 @@ export function buildWorld(): WorldData {
         const ham = new THREE.Group();
         ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
         ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.52, 6), darkTimberMat);
-        handle.position.y = 0.2;
+        const handle = new THREE.Mesh(
+          createSculptedProfileGeometry(
+            [
+              { y: -0.06, rx: 0.02, rz: 0.02 },
+              { y: 0.46, rx: 0.017, rz: 0.017 },
+            ],
+            6
+          ),
+          darkTimberMat
+        );
         const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), ironMat);
         head.position.y = 0.48;
         ham.add(handle, head);
@@ -2408,17 +2621,18 @@ export function buildWorld(): WorldData {
   });
 
   // =========================================================================
-  // 11. 102 LEBENDIGE INSTANCED-CROWD-NPCs (INSGESAMT 120 NPCs, NUR 6 DRAW-CALLS!)
+  // 11. 118 ORGANISCHE ANIME-CROWD-NPCs (0 RÖHREN/KAPSELN) + 3-SLOT VRM POOL!
   // =========================================================================
   const crowdAgents: CrowdAgent[] = [];
   {
-    const tunicPalette = [0x8b2635, 0x2e5e4e, 0x3b4d7a, 0x9c6b30, 0x5c3d2e, 0x6b3e75, 0x4b5563, 0x9a3412, 0x1e40af, 0x3f6212];
+    const tunicPalette = [0x9f2c3b, 0x346b59, 0x43598c, 0xa87536, 0x6b4735, 0x7a4786, 0x526072, 0xa83e19, 0x264b9e, 0x4b741c];
     const pantsPalette = [0x2a2420, 0x36302a, 0x1f2937, 0x3b2f26];
-    const hairPalette = [0x1f1916, 0x4a3121, 0x8c5b2e, 0x2d2a32, 0xa8824c, 0x5e2c1e];
-    const skinPalette = [0xf5d6bc, 0xebc6a8, 0xf2d1b6, 0xdcb392];
+    const hairPalette = [0x1f1916, 0x4a3121, 0x8c5b2e, 0x2d2a32, 0xa8824c, 0x5e2c1e, 0x22273a];
+    const skinPalette = [0xfff2e8, 0xfbe9dc, 0xf4dccb, 0xedd0b9];
 
     const addCrowdRoute = (waypoints: [number, number][], seed: number, maxWait = 2.0) => {
       const [sx, sz] = waypoints[0];
+      const gender: 'male' | 'female' = seed % 2 === 0 ? 'male' : 'female';
       crowdAgents.push({
         waypoints,
         wpIdx: waypoints.length > 1 ? 1 : 0,
@@ -2430,7 +2644,10 @@ export function buildWorld(): WorldData {
         waitTimer: (seed % 4) * 0.5,
         maxWait,
         phase: seed * 1.73,
-        scale: 0.92 + (seed % 4) * 0.055,
+        scale: gender === 'female' ? 0.94 + (seed % 3) * 0.035 : 0.99 + (seed % 4) * 0.04,
+        gender,
+        hairStyle: gender === 'female' || seed % 5 === 0 ? 'long' : 'short',
+        boundVrmSlot: -1,
         tunicColor: tunicPalette[seed % tunicPalette.length],
         pantsColor: pantsPalette[seed % pantsPalette.length],
         hairColor: hairPalette[seed % hairPalette.length],
@@ -2456,11 +2673,11 @@ export function buildWorld(): WorldData {
       );
     }
 
-    // 2. 44 Spaziergänger entlang aller 5 konzentrischen Stadtringe & Hauptstraßen!
+    // 2. 48 Spaziergänger entlang aller 5 konzentrischen Stadtringe & Hauptstraßen!
     const ringPatrolRadii = [144, 160, 175, 200, 236, 265, 285, 312, 342, 360];
-    for (let i = 0; i < 44; i++) {
+    for (let i = 0; i < 48; i++) {
       const r = ringPatrolRadii[i % ringPatrolRadii.length];
-      const baseA = (i / 44) * Math.PI * 2;
+      const baseA = (i / 48) * Math.PI * 2;
       const arc = 0.22 + (i % 3) * 0.1;
       addCrowdRoute(
         [
@@ -2520,7 +2737,7 @@ export function buildWorld(): WorldData {
       );
     }
 
-    // 5. 8 Dorfbewohner in Aschenbach (Startdorf direkt beim Spawn lebendig!)
+    // 5. 20 Dorfbewohner in Aschenbach & am Waldsee (20+ echte Anime-Bürger im Start-Dorf!)
     const villageRoutes: [number, number][][] = [
       [[-7.5, VILLAGE_Z + 18], [-7.5, VILLAGE_Z - 14]],
       [[7.5, VILLAGE_Z - 12], [7.5, VILLAGE_Z + 20]],
@@ -2529,45 +2746,143 @@ export function buildWorld(): WorldData {
       [[-3.0, VILLAGE_Z + 26], [4.0, VILLAGE_Z + 26]],
       [[-4.0, VILLAGE_Z - 24], [4.0, VILLAGE_Z - 24]],
       [[LAKE_CX + LAKE_R + 5, LAKE_CZ - 6], [LAKE_CX + LAKE_R + 5, LAKE_CZ + 8]],
-      [[-2.5, VILLAGE_Z - 35], [-2.5, VILLAGE_Z - 75]],
+      [[-2.5, VILLAGE_Z - 35], [-2.5, VILLAGE_Z - 64]],
+      [[-12.0, VILLAGE_Z - 10], [-22.0, VILLAGE_Z - 18]],
+      [[12.5, VILLAGE_Z - 8], [24.0, VILLAGE_Z - 14]],
+      [[-5.0, VILLAGE_Z + 8], [-5.0, VILLAGE_Z + 24]],
+      [[5.5, VILLAGE_Z + 22], [5.5, VILLAGE_Z - 6]],
+      [[LAKE_CX + LAKE_R + 8, LAKE_CZ + 14], [LAKE_CX + LAKE_R + 14, LAKE_CZ - 10]],
+      [[LAKE_CX + LAKE_R - 1.5, LAKE_CZ + 0.2], [LAKE_CX + LAKE_R + 4.5, LAKE_CZ + 0.2]],
+      [[-14.0, VILLAGE_Z + 22], [-4.0, VILLAGE_Z + 32]],
+      [[14.0, VILLAGE_Z + 24], [4.5, VILLAGE_Z + 33]],
+      [[2.5, VILLAGE_Z - 18], [2.5, VILLAGE_Z - 52]],
+      [[-23.0, VILLAGE_Z + 18], [-15.0, VILLAGE_Z + 26]],
+      [[23.0, VILLAGE_Z - 18], [15.0, VILLAGE_Z - 25]],
+      [[-18.0, VILLAGE_Z - 26], [-9.0, VILLAGE_Z - 32]],
     ];
     for (const vr of villageRoutes) {
-      addCrowdRoute(vr, cSeed++, 2.5);
+      addCrowdRoute(vr, cSeed++, 2.4);
     }
   }
 
-  // 6 InstancedMeshes für ALLE 102 Crowd-Bürger (Torso, Kopf+Haar, Arm L/R, Bein L/R)
+  // 7 Organische Anime-Crowd-InstancedMeshes (Loft + CatmullRomCurve3-Haare + Anime-Gesicht + Faltenkleidung)
   const crowdCount = crowdAgents.length;
-  const crowdTunicMat = createAnimeToonMaterial({ color: 0xffffff, roughness: 0.88, rimColor: 0xffd79e, rimStrength: 0.24 });
-  const crowdSkinMat = createAnimeToonMaterial({ color: 0xffffff, roughness: 0.85, rimColor: 0xffe4c4, rimStrength: 0.2 });
-  const crowdPantsMat = createAnimeToonMaterial({ color: 0xffffff, roughness: 0.92, rimStrength: 0.16 });
+  const crowdFaceTex = createAnimeFaceTexture({
+    skinHex: '#f6d8be',
+    eyeMainHex: '#3b6ea5',
+    eyeDarkHex: '#182848',
+    browHex: '#3a2a20',
+    expression: 'gentle',
+  });
+  const crowdClothBundle = createClothingTexture({
+    baseHex: '#dedad2',
+    vestHex: '#8d7b68',
+    trimHex: '#d4b47c',
+    beltHex: '#3e291b',
+    pattern: 'villager',
+    seed: 11,
+  });
 
-  const crowdTorsoInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.24, 0.64, 7), crowdTunicMat, crowdCount);
-  const crowdHeadInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.145, 8, 7), crowdSkinMat, crowdCount);
-  const crowdHairInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.158, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.65), crowdTunicMat, crowdCount);
-  const crowdLegLInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.068, 0.056, 0.72, 6), crowdPantsMat, crowdCount);
-  const crowdLegRInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.068, 0.056, 0.72, 6), crowdPantsMat, crowdCount);
-  const crowdArmInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.052, 0.044, 0.54, 6), crowdTunicMat, crowdCount * 2);
+  const crowdTunicMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    map: crowdClothBundle.map,
+    normalMap: crowdClothBundle.normalMap,
+    normalScale: 0.45,
+    roughness: 0.78,
+    rimColor: 0xffe4b5,
+    rimStrength: 0.42,
+  });
+  const crowdHeadMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    map: crowdFaceTex,
+    roughness: 0.75,
+    rimColor: 0xffecd2,
+    rimStrength: 0.34,
+  });
+  const crowdHairMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    roughness: 0.68,
+    rimColor: 0xffe8c2,
+    rimStrength: 0.48,
+  });
+  const crowdPantsMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    roughness: 0.85,
+    rimColor: 0xd8c8b8,
+    rimStrength: 0.25,
+  });
 
-  for (const inst of [crowdTorsoInst, crowdHeadInst, crowdHairInst, crowdLegLInst, crowdLegRInst, crowdArmInst]) {
-    inst.castShadow = false; // Schatten-frei für 60 FPS bei 102 Bürgern!
+  const crowdTorsoInst = new THREE.InstancedMesh(createSculptedAnimeTorsoGeometry(), crowdTunicMat, crowdCount);
+  const crowdHeadInst = new THREE.InstancedMesh(createOrganicAnimeHeadGeometry(), crowdHeadMat, crowdCount);
+  const crowdHairShortInst = new THREE.InstancedMesh(createSculptedAnimeHairGeometry('short'), crowdHairMat, crowdCount);
+  const crowdHairLongInst = new THREE.InstancedMesh(createSculptedAnimeHairGeometry('long'), crowdHairMat, crowdCount);
+  const crowdLegLInst = new THREE.InstancedMesh(createSculptedAnimeLegBootGeometry(), crowdPantsMat, crowdCount);
+  const crowdLegRInst = new THREE.InstancedMesh(createSculptedAnimeLegBootGeometry(), crowdPantsMat, crowdCount);
+  const crowdArmInst = new THREE.InstancedMesh(createSculptedAnimeArmGeometry(), crowdTunicMat, crowdCount * 2);
+
+  for (const inst of [
+    crowdTorsoInst,
+    crowdHeadInst,
+    crowdHairShortInst,
+    crowdHairLongInst,
+    crowdLegLInst,
+    crowdLegRInst,
+    crowdArmInst,
+  ]) {
+    inst.castShadow = false;
     inst.receiveShadow = true;
     inst.frustumCulled = false;
     worldGroup.add(inst);
   }
+
   const cTmpCol = new THREE.Color();
   crowdAgents.forEach((ag, i) => {
     crowdTorsoInst.setColorAt(i, cTmpCol.setHex(ag.tunicColor));
     crowdHeadInst.setColorAt(i, cTmpCol.setHex(ag.skinColor));
-    crowdHairInst.setColorAt(i, cTmpCol.setHex(ag.hairColor));
+    crowdHairShortInst.setColorAt(i, cTmpCol.setHex(ag.hairColor));
+    crowdHairLongInst.setColorAt(i, cTmpCol.setHex(ag.hairColor));
     crowdLegLInst.setColorAt(i, cTmpCol.setHex(ag.pantsColor));
     crowdLegRInst.setColorAt(i, cTmpCol.setHex(ag.pantsColor));
     crowdArmInst.setColorAt(i * 2, cTmpCol.setHex(ag.tunicColor));
     crowdArmInst.setColorAt(i * 2 + 1, cTmpCol.setHex(ag.tunicColor));
   });
-  for (const inst of [crowdTorsoInst, crowdHeadInst, crowdHairInst, crowdLegLInst, crowdLegRInst, crowdArmInst]) {
+  for (const inst of [
+    crowdTorsoInst,
+    crowdHeadInst,
+    crowdHairShortInst,
+    crowdHairLongInst,
+    crowdLegLInst,
+    crowdLegRInst,
+    crowdArmInst,
+  ]) {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
+
+  // Dynamischer 3-Slot VRM-Pool für allernächste Spaziergänger (< 20m, Med/High)
+  interface DynamicVRMSlot {
+    group: THREE.Group;
+    rig: VRMCharacterRig | null;
+    assignedIdx: number;
+    isFemale: boolean;
+  }
+  const dynamicVrmPool: DynamicVRMSlot[] = (
+    [
+      { url: 'models/npc_male.vrm', isFemale: false },
+      { url: 'models/npc_female.vrm', isFemale: true },
+      { url: 'models/npc_merchant.vrm', isFemale: false },
+    ] as const
+  ).map((spec) => {
+    const group = new THREE.Group();
+    group.visible = false;
+    worldGroup.add(group);
+    const slot: DynamicVRMSlot = { group, rig: null, assignedIdx: -1, isFemale: spec.isFemale };
+    void loadVRMCharacterFromUrl(spec.url, { targetHeight: 1.72, rimRole: 'npc' }).then((rig) => {
+      if (!rig) return;
+      slot.rig = rig;
+      group.add(rig.wrapper);
+    });
+    return slot;
+  });
 
   // =========================================================================
   // 12. GEGNER-SPAWNS (KAPITEL 2: SPÄHER VOR DEM SÜDTOR · KAPITEL 3: SCHLOSS-BOSS VAEL)
@@ -2601,7 +2916,10 @@ export function buildWorld(): WorldData {
       (r >= MOAT_OUTER_R && r <= CANAL1_INNER_R) ||
       (r >= CANAL1_OUTER_R && r <= CANAL2_INNER_R) ||
       (r >= CANAL2_OUTER_R && r <= OUTER_WALL_R + 2.5);
-    const baseH = inCity ? ISLAND_Y : 0;
+    let baseH = inCity ? ISLAND_Y : 0;
+    if (!inCity && z > 495) {
+      baseH = Math.max(0, getCountrysideHeight(x, z));
+    }
 
     let bestH = -Infinity;
     let matched = false;
@@ -2654,8 +2972,15 @@ export function buildWorld(): WorldData {
       if (Math.abs(x) < 7.0 || Math.abs(z) < 7.0) return false;
       return true;
     }
-    // 5. Aschenfluss (außer Steinbrücke bei |x| < 6)
-    if (Math.abs(z - RIVER_Z) < RIVER_HALF_W && Math.abs(x) > 6.0) return true;
+    // 5. Aschenfluss (außer gedrehter Steinbrücke entlang der kurvigen Straße!)
+    if (Math.abs(z - RIVER_Z) < RIVER_HALF_W) {
+      const dxR = x - riverBridgeX;
+      const dzR = z - RIVER_Z;
+      const cosB = Math.cos(riverBridgeYaw);
+      const sinB = Math.sin(riverBridgeYaw);
+      const localX = dxR * cosB - dzR * sinB;
+      if (Math.abs(localX) > 6.2) return true;
+    }
     // 6. Waldsee von Aschenbach (außer Holzsteg)
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R - 0.5) {
       if (x > LAKE_CX + LAKE_R - 8.0 && Math.abs(z - LAKE_CZ) < 1.9) return false;
@@ -2668,7 +2993,9 @@ export function buildWorld(): WorldData {
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 18) return 'Waldsee von Aschenbach';
     if (Math.hypot(x, z - VILLAGE_Z) < 78) return 'Dorf Aschenbach';
     if (Math.abs(z - RIVER_Z) < 42) return 'Aschenfluss-Brücke';
-    if (z > 495) return 'Alte Königsstraße';
+    if (z > 495) {
+      return getRoadElevation(z) > 4.2 ? 'Serpentinen-Pass · Alte Königsstraße' : 'Alte Königsstraße · Waldweg';
+    }
     const r = Math.hypot(x, z);
     if (Math.abs(x) <= 26 && z >= -44 && z <= 46) return 'Großer Thronsaal · Königsschloss';
     if (r <= 76) return 'Königliches Feuerschloss · Palasthof';
@@ -2696,24 +3023,34 @@ export function buildWorld(): WorldData {
   }
 
   // =========================================================================
-  // 14. PERFORMANCE-PRESET & DISTANCE-LOD + 102-CROWD-UPDATE-LOOP!
+  // 14. PERFORMANCE-PRESET, DISTANCE-LOD, GOD-RAYS & 118-CROWD-UPDATE-LOOP!
   // =========================================================================
   let currentQuality: GraphicsQuality = 'medium';
   const setGraphicsQuality = (quality: GraphicsQuality) => {
     currentQuality = quality;
-    // Auf Low: keine Atmosphären-Partikel & kein Deko-Gras -> 55-60 FPS auf Laptops!
     sparkMesh.visible = quality !== 'low';
     sparkMesh.count = quality === 'high' ? maxSparks : Math.floor(maxSparks * 0.55);
     grassMesh.visible = quality !== 'low';
     grassMesh.count = quality === 'high' ? maxGrassCount : Math.floor(maxGrassCount * 0.55);
+    godRayMesh.visible = quality !== 'low';
+    godRayMesh.count = quality === 'high' ? maxGodRays : Math.ceil(maxGodRays * 0.65);
+    if (quality === 'low') {
+      for (const slot of dynamicVrmPool) {
+        slot.assignedIdx = -1;
+        slot.group.visible = false;
+      }
+      for (const ag of crowdAgents) ag.boundVrmSlot = -1;
+    }
   };
 
   const tmpDummy = new THREE.Object3D();
+  tmpDummy.rotation.order = 'YXZ';
   let frameCounter = 0;
 
   const updateEnvironment = (elapsedTime: number, dt: number, playerPos?: THREE.Vector3) => {
     frameCounter += 1;
     canalWaterMat.timeUniform.value = elapsedTime;
+    godRayMat.timeUniform.value = elapsedTime;
 
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
@@ -2788,31 +3125,74 @@ export function buildWorld(): WorldData {
       sparkMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 5. 102 LEBENDIGE INSTANCED-CROWD-NPCs (DISTANZ-GESTAFFELTES UPDATE!)
-    const crowdVisDist = currentQuality === 'low' ? 140 : currentQuality === 'high' ? 260 : 195;
+    // 5. DYNAMISCHER 3-SLOT VRM-POOL FÜR DIE NÄCHSTEN BÜRGER (< 20m, nur Med/High)
+    const hideCrowdInst = (idx: number) => {
+      tmpDummy.scale.set(0, 0, 0);
+      tmpDummy.updateMatrix();
+      crowdTorsoInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdHeadInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdHairShortInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdHairLongInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdLegLInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdLegRInst.setMatrixAt(idx, tmpDummy.matrix);
+      crowdArmInst.setMatrixAt(idx * 2, tmpDummy.matrix);
+      crowdArmInst.setMatrixAt(idx * 2 + 1, tmpDummy.matrix);
+    };
+
     let anyCrowdUpdated = false;
+    if (currentQuality !== 'low' && playerPos && frameCounter > 2) {
+      for (let sIdx = 0; sIdx < dynamicVrmPool.length; sIdx++) {
+        const slot = dynamicVrmPool[sIdx];
+        if (slot.assignedIdx >= 0) {
+          const ag = crowdAgents[slot.assignedIdx];
+          const d = Math.hypot(px - ag.x, pz - ag.z);
+          if (d > 22.0 || Math.abs((playerPos.y ?? 0) - ag.y) > 8.0) {
+            ag.boundVrmSlot = -1;
+            slot.assignedIdx = -1;
+            slot.group.visible = false;
+          }
+        }
+      }
+
+      if (frameCounter % 6 === 0) {
+        for (let sIdx = 0; sIdx < dynamicVrmPool.length; sIdx++) {
+          const slot = dynamicVrmPool[sIdx];
+          if (slot.assignedIdx >= 0 || !slot.rig) continue;
+          let bestIdx = -1;
+          let bestScore = Infinity;
+          for (let i = 0; i < crowdCount; i++) {
+            const ag = crowdAgents[i];
+            if (ag.boundVrmSlot >= 0) continue;
+            if (Math.abs((playerPos.y ?? 0) - ag.y) > 6.5) continue;
+            const d = Math.hypot(px - ag.x, pz - ag.z);
+            if (d > 20.0) continue;
+            const genderMismatch = (ag.gender === 'female') !== slot.isFemale ? 4.0 : 0.0;
+            const score = d + genderMismatch;
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = i;
+            }
+          }
+          if (bestIdx >= 0) {
+            slot.assignedIdx = bestIdx;
+            crowdAgents[bestIdx].boundVrmSlot = sIdx;
+            slot.group.visible = true;
+            hideCrowdInst(bestIdx);
+            anyCrowdUpdated = true;
+          }
+        }
+      }
+    }
+
+    // 6. 118 ORGANISCH MODELLIERTE ANIME-CROWD-BÜRGER (DISTANZ-GESTAFFELT BEI 60 FPS!)
+    const crowdVisDist = currentQuality === 'low' ? 140 : currentQuality === 'high' ? 260 : 195;
     for (let i = 0; i < crowdCount; i++) {
       const ag = crowdAgents[i];
       const dist = Math.hypot(px - ag.x, pz - ag.z);
 
-      // Gestaffelte Update-Rate: < 45m jede Frame, 45..110m alle 3 Frames, > 110m alle 10 Frames!
-      const stepFrames = dist < 45 ? 1 : dist < 110 ? 3 : 10;
+      const stepFrames = ag.boundVrmSlot >= 0 ? 1 : dist < 45 ? 1 : dist < 110 ? 3 : 10;
       if (frameCounter > 2 && (frameCounter + i) % stepFrames !== 0) continue;
       anyCrowdUpdated = true;
-
-      if (dist > crowdVisDist) {
-        // Außer Sichtweite -> 0-Skalierung (keine verschwendeten Vertex-Shader!)
-        tmpDummy.scale.set(0, 0, 0);
-        tmpDummy.updateMatrix();
-        crowdTorsoInst.setMatrixAt(i, tmpDummy.matrix);
-        crowdHeadInst.setMatrixAt(i, tmpDummy.matrix);
-        crowdHairInst.setMatrixAt(i, tmpDummy.matrix);
-        crowdLegLInst.setMatrixAt(i, tmpDummy.matrix);
-        crowdLegRInst.setMatrixAt(i, tmpDummy.matrix);
-        crowdArmInst.setMatrixAt(i * 2, tmpDummy.matrix);
-        crowdArmInst.setMatrixAt(i * 2 + 1, tmpDummy.matrix);
-        continue;
-      }
 
       const effDt = Math.min(0.2, dt * stepFrames);
       const target = ag.waypoints[ag.wpIdx];
@@ -2837,51 +3217,94 @@ export function buildWorld(): WorldData {
         }
       }
 
+      if (ag.boundVrmSlot >= 0) {
+        const slot = dynamicVrmPool[ag.boundVrmSlot];
+        if (slot && slot.rig) {
+          hideCrowdInst(i);
+          slot.group.position.set(ag.x, ag.y, ag.z);
+          slot.group.rotation.y = ag.yaw;
+          slot.rig.animator.update({
+            dt: effDt,
+            elapsed: elapsedTime + ag.phase,
+            moveSpeedNormalized: ag.isMoving ? 0.56 : 0,
+            actualGroundSpeed: ag.isMoving ? ag.speed : 0,
+            isGrounded: true,
+            verticalVelocity: 0,
+            actionState: ag.isMoving ? 'walk' : 'idle',
+            attackProgress: 0,
+            comboStep: 1,
+            isShadowAiming: false,
+            hasSwordInHand: false,
+            poseStyle: ag.gender === 'female' ? 'idle_relaxed' : 'arms_crossed',
+            skipSpringUpdate: false,
+          });
+          continue;
+        }
+      }
+
+      if (dist > crowdVisDist) {
+        hideCrowdInst(i);
+        continue;
+      }
+
       const s = ag.scale;
-      const swing = ag.isMoving ? Math.sin(ag.stride + ag.phase) * 0.45 : 0;
-      const bob = ag.isMoving ? Math.abs(Math.sin(ag.stride + ag.phase)) * 0.045 : Math.sin(elapsedTime * 2.0 + ag.phase) * 0.012;
+      const swing = ag.isMoving ? Math.sin(ag.stride + ag.phase) * 0.44 : 0;
+      const bob = ag.isMoving ? Math.abs(Math.sin(ag.stride + ag.phase)) * 0.036 : Math.sin(elapsedTime * 2.1 + ag.phase) * 0.008;
       const cosY = Math.cos(ag.yaw);
       const sinY = Math.sin(ag.yaw);
 
-      // Torso
-      tmpDummy.position.set(ag.x, ag.y + (1.04 + bob) * s, ag.z);
-      tmpDummy.rotation.set(ag.isMoving ? 0.06 : 0, ag.yaw, 0);
+      // Torso (Hüfte y = 0.78 * s)
+      tmpDummy.position.set(ag.x, ag.y + (0.78 + bob) * s, ag.z);
+      tmpDummy.rotation.set(ag.isMoving ? 0.065 : 0.015, ag.yaw, 0);
       tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdTorsoInst.setMatrixAt(i, tmpDummy.matrix);
 
-      // Kopf + Haare
-      tmpDummy.position.set(ag.x, ag.y + (1.52 + bob) * s, ag.z);
-      tmpDummy.rotation.set(0, ag.yaw, 0);
+      // Kopf + geschwungene 3D-Haare (Halsansatz y = 1.38 * s)
+      tmpDummy.position.set(ag.x, ag.y + (1.38 + bob) * s, ag.z);
+      tmpDummy.rotation.set(ag.isMoving ? 0.03 : Math.sin(elapsedTime * 0.8 + ag.phase) * 0.04, ag.yaw + Math.sin(elapsedTime * 0.5 + ag.phase) * 0.12, 0);
       tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdHeadInst.setMatrixAt(i, tmpDummy.matrix);
-      tmpDummy.position.y += 0.04 * s;
-      tmpDummy.updateMatrix();
-      crowdHairInst.setMatrixAt(i, tmpDummy.matrix);
+      if (ag.hairStyle === 'short') {
+        crowdHairShortInst.setMatrixAt(i, tmpDummy.matrix);
+        tmpDummy.scale.set(0, 0, 0);
+        tmpDummy.updateMatrix();
+        crowdHairLongInst.setMatrixAt(i, tmpDummy.matrix);
+      } else {
+        crowdHairLongInst.setMatrixAt(i, tmpDummy.matrix);
+        tmpDummy.scale.set(0, 0, 0);
+        tmpDummy.updateMatrix();
+        crowdHairShortInst.setMatrixAt(i, tmpDummy.matrix);
+      }
 
-      // Beine (L/R mit echtem Gegenschwung!)
-      const hipX = 0.095 * s;
-      tmpDummy.position.set(ag.x - cosY * hipX, ag.y + 0.36 * s, ag.z + sinY * hipX);
-      tmpDummy.rotation.set(swing, ag.yaw, 0);
+      // Organische Beine + Stiefel (Hüfte y = 0.78*s, Sohle exakt bei ag.y)
+      const hipX = 0.092 * s;
+      const kneeLiftL = ag.isMoving ? Math.max(0, Math.sin(ag.stride + ag.phase)) * 0.045 * s : 0;
+      const kneeLiftR = ag.isMoving ? Math.max(0, -Math.sin(ag.stride + ag.phase)) * 0.045 * s : 0;
+      tmpDummy.position.set(ag.x + cosY * hipX, ag.y + 0.78 * s + kneeLiftL, ag.z - sinY * hipX);
+      tmpDummy.rotation.set(-swing, ag.yaw, 0);
       tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdLegLInst.setMatrixAt(i, tmpDummy.matrix);
 
-      tmpDummy.position.set(ag.x + cosY * hipX, ag.y + 0.36 * s, ag.z - sinY * hipX);
-      tmpDummy.rotation.set(-swing, ag.yaw, 0);
+      tmpDummy.position.set(ag.x - cosY * hipX, ag.y + 0.78 * s + kneeLiftR, ag.z + sinY * hipX);
+      tmpDummy.rotation.set(swing, ag.yaw, 0);
+      tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdLegRInst.setMatrixAt(i, tmpDummy.matrix);
 
-      // Arme (L/R gegengleich zu den Beinen!)
-      const shX = 0.24 * s;
-      tmpDummy.position.set(ag.x - cosY * shX, ag.y + (1.04 + bob) * s, ag.z + sinY * shX);
-      tmpDummy.rotation.set(-swing * 0.8, ag.yaw, 0.08);
+      // Organische Arme (Schulter y = 1.27 * s)
+      const shX = 0.22 * s;
+      tmpDummy.position.set(ag.x + cosY * shX, ag.y + (1.27 + bob) * s, ag.z - sinY * shX);
+      tmpDummy.rotation.set(swing * 0.85, ag.yaw, 0.1);
+      tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdArmInst.setMatrixAt(i * 2, tmpDummy.matrix);
 
-      tmpDummy.position.set(ag.x + cosY * shX, ag.y + (1.04 + bob) * s, ag.z - sinY * shX);
-      tmpDummy.rotation.set(swing * 0.8, ag.yaw, -0.08);
+      tmpDummy.position.set(ag.x - cosY * shX, ag.y + (1.27 + bob) * s, ag.z + sinY * shX);
+      tmpDummy.rotation.set(-swing * 0.85, ag.yaw, -0.1);
+      tmpDummy.scale.set(s, s, s);
       tmpDummy.updateMatrix();
       crowdArmInst.setMatrixAt(i * 2 + 1, tmpDummy.matrix);
     }
@@ -2889,14 +3312,15 @@ export function buildWorld(): WorldData {
     if (anyCrowdUpdated) {
       crowdTorsoInst.instanceMatrix.needsUpdate = true;
       crowdHeadInst.instanceMatrix.needsUpdate = true;
-      crowdHairInst.instanceMatrix.needsUpdate = true;
+      crowdHairShortInst.instanceMatrix.needsUpdate = true;
+      crowdHairLongInst.instanceMatrix.needsUpdate = true;
       crowdLegLInst.instanceMatrix.needsUpdate = true;
       crowdLegRInst.instanceMatrix.needsUpdate = true;
       crowdArmInst.instanceMatrix.needsUpdate = true;
     }
   };
 
-  // Einmal vorab initialisieren, damit alle 102 Crowd-Bürger ab Frame 1 sichtbar stehen!
+  // Einmal vorab initialisieren, damit alle 118 Anime-Bürger ab Frame 1 sauber geerdet stehen!
   updateEnvironment(0, 0.016, playerSpawn);
 
   const questGuide = npcs.find((n) => n.id === 'quest_guide');
