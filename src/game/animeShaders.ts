@@ -22,6 +22,9 @@ export interface AnimeToonOptions {
   opacity?: number;
   alphaTest?: number;
   depthWrite?: boolean;
+  polygonOffset?: boolean;
+  polygonOffsetFactor?: number;
+  polygonOffsetUnits?: number;
 }
 
 export interface SkyAndLightingRig {
@@ -165,6 +168,9 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     opacity = 1.0,
     alphaTest = 0,
     depthWrite = true,
+    polygonOffset = false,
+    polygonOffsetFactor = -1,
+    polygonOffsetUnits = -1,
   } = options;
 
   const mat = new THREE.MeshToonMaterial({
@@ -182,6 +188,9 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     opacity,
     alphaTest,
     depthWrite,
+    polygonOffset,
+    polygonOffsetFactor,
+    polygonOffsetUnits,
   });
 
   const rimColorVec = new THREE.Color(rimColor);
@@ -392,6 +401,7 @@ export function createConfiguredRenderer(
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
+    logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
   const maxPR = quality === 'low' ? 1.0 : quality === 'high' ? 1.5 : 1.25;

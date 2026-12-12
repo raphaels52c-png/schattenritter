@@ -1,22 +1,14 @@
 import * as THREE from 'three';
 import {
-  createAnimeFaceTexture,
   createAnimeToonMaterial,
   createCanalWaterMaterial,
-  createClothingTexture,
   createGodRayMaterial,
   createRoseWindowTexture,
   createWorldTextures,
 } from './animeShaders';
 import {
-  createOrganicAnimeHeadGeometry,
-  createSculptedAnimeArmGeometry,
-  createSculptedAnimeHairGeometry,
-  createSculptedAnimeLegBootGeometry,
-  createSculptedAnimeTorsoGeometry,
   createSculptedProfileGeometry,
   loadVRMCharacterFromUrl,
-  type VRMCharacterRig,
 } from './characterSystem';
 import type {
   BannerRef,
@@ -79,6 +71,7 @@ interface BoatData {
   ry: number;
   hasSail: boolean;
   phase: number;
+  waterY?: number;
 }
 
 interface WayshrineVisual {
@@ -93,29 +86,6 @@ interface LODChunk {
   cz: number;
   detailGroup: THREE.Group; // sichtbar < 180m (Fachwerkbalken, Gauben, Balkone, Schornsteine, Fenster)
   propGroup: THREE.Group;   // sichtbar < 90m  (Fensterläden, Blumenkästen, Markisen, Schilder, Fässer, Kisten)
-}
-
-interface CrowdAgent {
-  waypoints: [number, number][];
-  wpIdx: number;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  speed: number;
-  waitTimer: number;
-  maxWait: number;
-  phase: number;
-  scale: number;
-  gender: 'male' | 'female';
-  hairStyle: 'short' | 'long';
-  boundVrmSlot: number;
-  tunicColor: number;
-  pantsColor: number;
-  hairColor: number;
-  skinColor: number;
-  stride: number;
-  isMoving: boolean;
 }
 
 function buildInstancedMesh(
@@ -152,6 +122,7 @@ function buildInstancedMesh(
   }
   inst.instanceMatrix.needsUpdate = true;
   if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  inst.frustumCulled = true;
   inst.computeBoundingSphere();
   return inst;
 }
@@ -535,6 +506,9 @@ export function buildWorld(): WorldData {
     color: 0xb69573,
     roughness: 0.96,
     rimStrength: 0.12,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   const plazaStoneMat = createAnimeToonMaterial({
@@ -692,8 +666,21 @@ export function buildWorld(): WorldData {
     roughness: 0.85,
     side: THREE.DoubleSide,
   });
-  const stainedGlassMat = new THREE.MeshBasicMaterial({ map: stainedGlassTex, side: THREE.DoubleSide });
-  const carpetMat = createAnimeToonMaterial({ map: carpetTex, roughness: 0.9, rimStrength: 0.14 });
+  const stainedGlassMat = new THREE.MeshBasicMaterial({
+    map: stainedGlassTex,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const carpetMat = createAnimeToonMaterial({
+    map: carpetTex,
+    roughness: 0.9,
+    rimStrength: 0.14,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   const bannerMat = createAnimeToonMaterial({
     map: bannerTex,
     roughness: 0.85,
@@ -742,38 +729,92 @@ export function buildWorld(): WorldData {
   };
 
   // =========================================================================
-  // 1. TERRAIN (STADT-EBENE + HÜGELIGES UMLAND), KANÄLE, WALDSEE & KURVIGE STRASSE
+  // 1. KONTINUIERLICHES TERRAIN (EINE EINZIGE GLATTE HEIGHTMAP + EXAKTE BARYZENTRISCHE INTERPOLATION)
   // =========================================================================
-  const cityGroundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1240, 1080), grassMat);
-  cityGroundMesh.name = 'CityGround';
-  cityGroundMesh.rotation.x = -Math.PI / 2;
-  cityGroundMesh.position.set(0, 0, -20);
-  cityGroundMesh.receiveShadow = true;
-  worldGroup.add(cityGroundMesh);
-  walkableMeshes.push(cityGroundMesh);
+  const TERRAIN_MIN_X = -820;
+  const TERRAIN_MAX_X = 820;
+  const TERRAIN_MIN_Z = -760;
+  const TERRAIN_MAX_Z = 1640;
+  const TERRAIN_W = TERRAIN_MAX_X - TERRAIN_MIN_X;
+  const TERRAIN_D = TERRAIN_MAX_Z - TERRAIN_MIN_Z;
+  const TERRAIN_CENTER_Z = (TERRAIN_MIN_Z + TERRAIN_MAX_Z) * 0.5; // 440
+  const SEGS_X = 164;
+  const SEGS_Z = 240;
+  const CELL_W = TERRAIN_W / SEGS_X; // 10m
+  const CELL_D = TERRAIN_D / SEGS_Z; // 10m
+  const terrainHeights = new Float32Array((SEGS_X + 1) * (SEGS_Z + 1));
 
-  // Unterteiltes Umland-Terrain (z = 480..1560) mit echten Hügeln, Wäldern & Serpentinen-Pass!
-  const countryGeo = new THREE.PlaneGeometry(760, 1080, 72, 108);
-  countryGeo.rotateX(-Math.PI / 2);
-  const cPosAttr = countryGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < cPosAttr.count; i++) {
-    const wx = cPosAttr.getX(i);
-    const wz = cPosAttr.getZ(i) + 1020;
-    let wy = getCountrysideHeight(wx, wz);
-    if (Math.abs(wz - RIVER_Z) < RIVER_HALF_W - 0.5) {
-      wy = -0.58; // Flussbett vertieft, damit kein Gras durch die Wasserfläche sticht
-    } else if (Math.hypot(wx - LAKE_CX, wz - LAKE_CZ) < LAKE_R - 1.2) {
-      wy = -0.65; // Seebett am Waldsee
+  const getRawTerrainHeight = (wx: number, wz: number): number => {
+    const r = Math.hypot(wx, wz);
+    // Tiefe Wasserbecken unter Kanälen, Burggraben, Fluss & Waldsee (kein Durchstechen von Gras!)
+    if (
+      (r > MOAT_INNER_R - 1.5 && r < MOAT_OUTER_R + 1.5) ||
+      (r > CANAL1_INNER_R - 1.0 && r < CANAL1_OUTER_R + 1.0) ||
+      (r > CANAL2_INNER_R - 1.0 && r < CANAL2_OUTER_R + 1.0) ||
+      (r > OUTER_MOAT_INNER_R - 1.0 && r < OUTER_MOAT_OUTER_R + 1.0)
+    ) {
+      return -0.62;
     }
-    cPosAttr.setY(i, wy);
+    if (Math.abs(wz - RIVER_Z) < RIVER_HALF_W - 0.5) return -0.62;
+    if (Math.hypot(wx - LAKE_CX, wz - LAKE_CZ) < LAKE_R - 0.8) return -0.65;
+
+    let h = wz > 495 ? getCountrysideHeight(wx, wz) : 0;
+
+    // Sanft verschmolzenes Panorama-Gebirge im fernen Norden & an den Flanken (KEINE kantigen Low-Poly-Kegel!)
+    if (r > 465) {
+      const mBlend = smooth01(465, 700, r);
+      const ridgeWave =
+        0.58 +
+        0.42 * Math.sin(wx * 0.013 + wz * 0.011) * Math.cos(wx * 0.009 - wz * 0.015) +
+        0.24 * Math.sin(wx * 0.025 - wz * 0.019);
+      const northBoost = wz < -180 ? 1.55 : wz > 410 && Math.abs(wx - getRoadCenterX(wz)) < 95 ? 0.0 : 0.88;
+      const roadValleyMask = wz > 405 ? smooth01(60, 175, Math.abs(wx - getRoadCenterX(wz))) : 1.0;
+      const villageHorizonMask = smooth01(105, 220, Math.hypot(wx, wz - VILLAGE_Z));
+      h = Math.max(h, mBlend * ridgeWave * 96.0 * northBoost * roadValleyMask * villageHorizonMask);
+    }
+    return h;
+  };
+
+  const terrainGeo = new THREE.PlaneGeometry(TERRAIN_W, TERRAIN_D, SEGS_X, SEGS_Z);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const tPosAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  for (let iz = 0; iz <= SEGS_Z; iz++) {
+    for (let ix = 0; ix <= SEGS_X; ix++) {
+      const idx = iz * (SEGS_X + 1) + ix;
+      const wx = tPosAttr.getX(idx);
+      const wz = tPosAttr.getZ(idx) + TERRAIN_CENTER_Z;
+      const wy = getRawTerrainHeight(wx, wz);
+      tPosAttr.setY(idx, wy);
+      terrainHeights[idx] = wy;
+    }
   }
-  countryGeo.computeVertexNormals();
-  const countryGroundMesh = new THREE.Mesh(countryGeo, grassMat);
-  countryGroundMesh.name = 'CountryGround';
-  countryGroundMesh.position.set(0, 0, 1020);
-  countryGroundMesh.receiveShadow = true;
-  worldGroup.add(countryGroundMesh);
-  walkableMeshes.push(countryGroundMesh);
+  terrainGeo.computeVertexNormals();
+  const terrainMesh = new THREE.Mesh(terrainGeo, grassMat);
+  terrainMesh.name = 'TerrainGround';
+  terrainMesh.position.set(0, 0, TERRAIN_CENTER_Z);
+  terrainMesh.receiveShadow = true;
+  worldGroup.add(terrainMesh);
+  walkableMeshes.push(terrainMesh);
+
+  // Exakte baryzentrische Dreiecks-Interpolation passend zum Three.js PlaneGeometry-Split (u + v <= 1)!
+  const sampleTerrainMeshHeight = (x: number, z: number): number => {
+    const gx = THREE.MathUtils.clamp((x - TERRAIN_MIN_X) / CELL_W, 0, SEGS_X - 0.0001);
+    const gz = THREE.MathUtils.clamp((z - TERRAIN_MIN_Z) / CELL_D, 0, SEGS_Z - 0.0001);
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const u = gx - ix;
+    const v = gz - iz;
+    const cols = SEGS_X + 1;
+    const i00 = iz * cols + ix;
+    const h00 = terrainHeights[i00];
+    const h10 = terrainHeights[i00 + 1];
+    const h01 = terrainHeights[i00 + cols];
+    const h11 = terrainHeights[i00 + cols + 1];
+    if (u + v <= 1) {
+      return h00 * (1 - u - v) + h10 * u + h01 * v;
+    }
+    return h11 * (u + v - 1) + h01 * (1 - u) + h10 * (1 - v);
+  };
 
   // Stadt-Pflaster-Fundamente für alle 5 konzentrischen Ringe!
   const addCityRingDisc = (innerR: number, outerR: number, segs = 72) => {
@@ -785,9 +826,9 @@ export function buildWorld(): WorldData {
     worldGroup.add(mesh);
     walkableMeshes.push(mesh);
   };
-  addCityRingDisc(MOAT_OUTER_R, CANAL1_INNER_R, 64);      // Ring 1
-  addCityRingDisc(CANAL1_OUTER_R, CANAL2_INNER_R, 72);    // Ring 2 & 3
-  addCityRingDisc(CANAL2_OUTER_R, OUTER_WALL_R + 2.5, 84); // Ring 4 & 5
+  addCityRingDisc(MOAT_OUTER_R, CANAL1_INNER_R, 64);
+  addCityRingDisc(CANAL1_OUTER_R, CANAL2_INNER_R, 72);
+  addCityRingDisc(CANAL2_OUTER_R, OUTER_WALL_R + 2.5, 84);
 
   // 3 Konzentrische Wasserkanäle (Burggraben, Innerer Kanal, Äußerer Kanal + Äußerer Graben)
   const canalWaterMat = createCanalWaterMaterial(0, 9999);
@@ -814,37 +855,53 @@ export function buildWorld(): WorldData {
   riverMesh.position.set(0, -0.18, RIVER_Z);
   worldGroup.add(riverMesh);
 
-  // Geschwungene, kurvige Landstraße (Alte Königsstraße) über Bergpass & durch Wälder (1 Draw-Call!)
+  // Gut sichtbare, geschwungene 3-Vertex-Königsstraße mit polygonOffset + Randsteinen (Dorf -> Südtor)!
   {
     const rPos: number[] = [];
     const rUvs: number[] = [];
     const rIdx: number[] = [];
-    const rSteps = 96;
+    const kerbInsts: InstanceTransform[] = [];
+    const rSteps = 180;
     const roadStartZ = 400;
     const roadEndZ = 1385;
-    const halfW = 5.4;
+    const halfW = 5.6;
 
     for (let i = 0; i <= rSteps; i++) {
       const z = THREE.MathUtils.lerp(roadStartZ, roadEndZ, i / rSteps);
       const cx = getRoadCenterX(z);
-      const cy = Math.max(0, getRoadElevation(z)) + 0.065;
       const slopeX = (getRoadCenterX(z + 2) - getRoadCenterX(z - 2)) / 4;
       const invLen = 1 / Math.hypot(slopeX, 1);
-      // Normale senkrecht zur Tangente (slopeX, 1) -> (1, -slopeX) * invLen
       const nx = invLen * halfW;
       const nz = -slopeX * invLen * halfW;
 
-      rPos.push(cx - nx, cy, z - nz);
-      rPos.push(cx + nx, cy, z + nz);
+      const lx = cx - nx;
+      const lz = z - nz;
+      const rx = cx + nx;
+      const rz = z + nz;
+      const ly = Math.max(-0.08, sampleTerrainMeshHeight(lx, lz)) + 0.095;
+      const cy = Math.max(-0.08, sampleTerrainMeshHeight(cx, z)) + 0.095;
+      const ry = Math.max(-0.08, sampleTerrainMeshHeight(rx, rz)) + 0.095;
+
+      rPos.push(lx, ly, lz);
+      rPos.push(cx, cy, z);
+      rPos.push(rx, ry, rz);
       const vCoord = (z - roadStartZ) / 9.0;
-      rUvs.push(0, vCoord, 1, vCoord);
+      rUvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
+
+      if (i % 4 === 0 && Math.abs(z - RIVER_Z) > RIVER_HALF_W + 3.0) {
+        const yawR = Math.atan2(slopeX, 1);
+        kerbInsts.push({ x: lx - nx * 0.08, y: ly + 0.14, z: lz - nz * 0.08, sx: 0.55, sy: 0.34, sz: 0.9, ry: yawR });
+        kerbInsts.push({ x: rx + nx * 0.08, y: ry + 0.14, z: rz + nz * 0.08, sx: 0.55, sy: 0.34, sz: 0.9, ry: yawR });
+      }
 
       if (i < rSteps) {
         const zNext = THREE.MathUtils.lerp(roadStartZ, roadEndZ, (i + 1) / rSteps);
         const zMid = 0.5 * (z + zNext);
-        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 0.5) {
-          const a = i * 2;
-          rIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 2.0) {
+          const a = i * 3;
+          // Linke Straßenspur + Rechte Straßenspur (3 Vertices breit!)
+          rIdx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
+          rIdx.push(a + 1, a + 2, a + 4, a + 2, a + 5, a + 4);
         }
       }
     }
@@ -855,7 +912,9 @@ export function buildWorld(): WorldData {
     roadGeo.computeVertexNormals();
     const countryRoadMesh = new THREE.Mesh(roadGeo, mudRoadMat);
     countryRoadMesh.receiveShadow = true;
+    countryRoadMesh.renderOrder = 1;
     worldGroup.add(countryRoadMesh);
+    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(0.55, 0), castleMossyMat, kerbInsts, false, true));
   }
 
   // =========================================================================
@@ -868,22 +927,24 @@ export function buildWorld(): WorldData {
     const castleRoofInsts: InstanceTransform[] = [];
     const castleGoldInsts: InstanceTransform[] = [];
     const castleWinInsts: InstanceTransform[] = [];
+    const castleGateLeafInsts: InstanceTransform[] = [];
 
-    // 2A. Massiver stufiger Festungsfelsen (Tier 1: r = 112m, y = 10.5m)
-    const rockBase = new THREE.Mesh(new THREE.CylinderGeometry(107, CASTLE_ROCK_R + 4, CASTLE_TIER1_Y + 2.5, 36), castleRockMat);
+    // 2A. Massiver stufiger Festungsfelsen (openEnded = true -> Null Z-Fighting mit baileyDeck!)
+    const rockBase = new THREE.Mesh(new THREE.CylinderGeometry(107, CASTLE_ROCK_R + 4, CASTLE_TIER1_Y + 2.5, 36, 1, true), castleRockMat);
     rockBase.position.y = CASTLE_TIER1_Y / 2 - 1.25;
     rockBase.receiveShadow = true;
     worldGroup.add(rockBase);
 
-    const baileyDeck = new THREE.Mesh(new THREE.CircleGeometry(106.5, 36), royalFloorMat);
+    // Äußeres Burghof-Ringdeck (RingGeometry 74.6..106.8m -> keine versteckte Scheibe unter Tier 2!)
+    const baileyDeck = new THREE.Mesh(new THREE.RingGeometry(74.6, 106.8, 36), royalFloorMat);
     baileyDeck.rotation.x = -Math.PI / 2;
     baileyDeck.position.y = CASTLE_TIER1_Y;
     baileyDeck.receiveShadow = true;
     worldGroup.add(baileyDeck);
     walkableMeshes.push(baileyDeck);
 
-    // Tier 2: Königliches Palast-Plateau (r = 76m, y = 20.0m, polierter Reflex-Marmor im Thronsaal!)
-    const tier2Base = new THREE.Mesh(new THREE.CylinderGeometry(75, 79, CASTLE_TIER2_Y - CASTLE_TIER1_Y, 32), castleWallMat);
+    // Tier 2: Königliches Palast-Plateau (openEnded = true -> Null Z-Fighting mit palacePlateau!)
+    const tier2Base = new THREE.Mesh(new THREE.CylinderGeometry(75, 79, CASTLE_TIER2_Y - CASTLE_TIER1_Y, 32, 1, true), castleWallMat);
     tier2Base.position.y = (CASTLE_TIER1_Y + CASTLE_TIER2_Y) / 2;
     tier2Base.receiveShadow = true;
     tier2Base.castShadow = true;
@@ -896,7 +957,7 @@ export function buildWorld(): WorldData {
     worldGroup.add(palacePlateau);
     walkableMeshes.push(palacePlateau);
 
-    // HeightZones für Schloss-Plateaus & Große Treppe
+    // HeightZones für Schloss-Plateaus, Große Treppe (z = 98.0 -> 74.5) & Thron-Podest
     heightZones.push({
       minX: -112,
       maxX: 112,
@@ -904,23 +965,22 @@ export function buildWorld(): WorldData {
       maxZ: 112,
       getHeight: (x, z) => {
         const r = Math.hypot(x, z);
-        // Thron-Podest im begehbaren Thronsaal (z = -28..-40, x ∈ [-12, 12], steigt auf 22.4m!)
         if (Math.abs(x) <= 12.2 && z >= -40.5 && z <= -27.5) {
           const t = THREE.MathUtils.clamp((-27.5 - z) / 5.5, 0, 1);
           return CASTLE_TIER2_Y + t * 2.4;
         }
-        if (r <= 75.2) return CASTLE_TIER2_Y;
-        // Große Zeremonien-Treppe im Süden (x ∈ [-11, 11], z = 92 -> 73)
-        if (Math.abs(x) <= 11.5 && z >= 73.0 && z <= 93.0) {
-          const t = THREE.MathUtils.clamp((93.0 - z) / 20.0, 0, 1);
+        // Treppe ZUERST prüfen (damit oben bei z = 74.5..75.2 kein vorzeitiger Snap stattfindet!)
+        if (Math.abs(x) <= 11.6 && z >= 74.5 && z <= 98.0) {
+          const t = THREE.MathUtils.clamp((98.0 - z) / 23.5, 0, 1);
           return CASTLE_TIER1_Y + t * (CASTLE_TIER2_Y - CASTLE_TIER1_Y);
         }
-        if (r <= 107.0) return CASTLE_TIER1_Y;
-        return WATER_Y;
+        if (r <= 75.5) return CASTLE_TIER2_Y;
+        if (r <= 107.2) return CASTLE_TIER1_Y;
+        return -999;
       },
     });
 
-    // 2B. Äußere Schloss-Ringmauer (r = 104m) mit 4 offenen Riesen-Portalen & 12 Bastionstürmen
+    // 2B. Äußere Schloss-Ringmauer (r = 103.5m) mit 4 offenen Riesen-Portalen & 12 Bastionstürmen
     const castleWallSegs = 36;
     for (let i = 0; i < castleWallSegs; i++) {
       const a0 = (i / castleWallSegs) * Math.PI * 2;
@@ -930,9 +990,9 @@ export function buildWorld(): WorldData {
       const mz = Math.sin(midA) * 103.5;
 
       // 4 monumentale Portal-Öffnungen bei N/S/E/W komplett frei lassen!
-      if (Math.abs(mx) < 11.5 || Math.abs(mz) < 11.5) continue;
+      if (Math.abs(mx) < 16.0 || Math.abs(mz) < 16.0) continue;
 
-      const segLen = 2 * 103.5 * Math.sin(Math.PI / castleWallSegs) + 1.4;
+      const segLen = 2 * 103.5 * Math.sin(Math.PI / castleWallSegs) + 1.6;
       const rotY = Math.atan2(mx, mz);
       castleStoneInsts.push({ x: mx, y: CASTLE_TIER1_Y + 5.2, z: mz, sx: segLen, sy: 10.4, sz: 4.0, ry: rotY });
       castleTrimInsts.push({ x: mx, y: CASTLE_TIER1_Y + 10.7, z: mz, sx: segLen + 0.3, sy: 1.0, sz: 4.5, ry: rotY });
@@ -945,7 +1005,7 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // 4 Monumentale Zwillings-Portal-Türme am äußeren Burghof (Offene Durchfahrt 18m breit!)
+    // 4 Monumentale Zwillings-Portal-Türme am äußeren Burghof (Offene Durchfahrt 15.5m breit + geöffnete Torflügel!)
     for (const [gx, gz, rotY] of [
       [0, 103.5, 0],
       [0, -103.5, Math.PI],
@@ -954,6 +1014,8 @@ export function buildWorld(): WorldData {
     ] as [number, number, number][]) {
       const cosR = Math.cos(rotY);
       const sinR = Math.sin(rotY);
+      const inX = -sinR;
+      const inZ = -cosR;
       for (const side of [-1, 1]) {
         const tx = gx + cosR * side * 12.0;
         const tz = gz - sinR * side * 12.0;
@@ -962,47 +1024,54 @@ export function buildWorld(): WorldData {
         castleGoldInsts.push({ x: tx, y: CASTLE_TIER1_Y + 43.2, z: tz, sx: 0.55, sy: 5.0, sz: 0.55, ry: rotY });
         braziers.push({ x: tx, y: CASTLE_TIER1_Y + 30.8, z: tz, scale: 2.1, phase: tx * 0.1 });
         colliders.push(createBoxCollider(tx, CASTLE_TIER1_Y + 15.0, tz, 9.6, 30.0, 9.6));
+
+        const lx = gx + cosR * side * 7.2 + inX * 2.2;
+        const lz = gz - sinR * side * 7.2 + inZ * 2.2;
+        castleGateLeafInsts.push({ x: lx, y: CASTLE_TIER1_Y + 5.4, z: lz, sx: 5.2, sy: 10.6, sz: 0.7, ry: rotY + side * 1.15 });
       }
-      // Hoher Torbogen-Sturz (Durchfahrtshöhe 15m -> völlig frei begehbar!)
       castleTrimInsts.push({ x: gx, y: CASTLE_TIER1_Y + 18.0, z: gz, sx: 24.0, sy: 4.5, sz: 6.2, ry: rotY });
       if (gz > 50) {
         addCastleBanner(gx - 12.0, CASTLE_TIER1_Y + 19.5, gz + 4.7, 3.2, 10.5, 1, 0);
         addCastleBanner(gx + 12.0, CASTLE_TIER1_Y + 19.5, gz + 4.7, 3.2, 10.5, 1, 0);
       }
     }
+    worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, castleGateLeafInsts, true, true));
 
-    // 2C. Große Zeremonien-Treppe zum Palast-Plateau (z = 93 -> 73, y = 10.5 -> 20.0m)
-    const stairSteps = 22;
+    // 2C. Große Zeremonien-Treppe zum Palast-Plateau (z = 98.0 -> 74.5, y = 10.5 -> 20.0m, 24 begehbare Stufen!)
+    const stairSteps = 24;
     for (let s = 0; s < stairSteps; s++) {
       const t = (s + 0.5) / stairSteps;
       const sy = CASTLE_TIER1_Y + t * (CASTLE_TIER2_Y - CASTLE_TIER1_Y);
-      const sz = 93.0 - t * 20.0;
-      castleTrimInsts.push({ x: 0, y: sy - 0.35, z: sz, sx: 22.0, sy: 0.72, sz: 1.15, ry: 0 });
+      const sz = 98.0 - t * 23.5;
+      castleTrimInsts.push({ x: 0, y: sy - 0.32, z: sz, sx: 22.0, sy: 0.68, sz: 1.2, ry: 0 });
     }
+    const stairWalkRamp = new THREE.Mesh(new THREE.BoxGeometry(22.0, 1.0, 24.5), castleTrimMat);
+    stairWalkRamp.position.set(0, (CASTLE_TIER1_Y + CASTLE_TIER2_Y) * 0.5 - 0.5, 86.25);
+    stairWalkRamp.rotation.x = Math.atan2(CASTLE_TIER2_Y - CASTLE_TIER1_Y, 23.5);
+    stairWalkRamp.visible = false;
+    worldGroup.add(stairWalkRamp);
+    walkableMeshes.push(stairWalkRamp);
+
     for (const side of [-11.8, 11.8]) {
-      castleStoneInsts.push({ x: side, y: (CASTLE_TIER1_Y + CASTLE_TIER2_Y) / 2 + 1.2, z: 83.0, sx: 2.0, sy: 12.0, sz: 21.0, ry: 0 });
-      colliders.push(createBoxCollider(side, CASTLE_TIER1_Y + 6.0, 83.0, 2.2, 14.0, 21.0));
-      braziers.push({ x: side, y: CASTLE_TIER1_Y + 3.2, z: 92.8, scale: 1.4, phase: side });
-      braziers.push({ x: side, y: CASTLE_TIER2_Y + 1.5, z: 73.5, scale: 1.5, phase: side + 2 });
+      castleStoneInsts.push({ x: side, y: (CASTLE_TIER1_Y + CASTLE_TIER2_Y) / 2 + 1.2, z: 86.25, sx: 2.0, sy: 12.0, sz: 24.5, ry: 0 });
+      colliders.push(createBoxCollider(side, CASTLE_TIER1_Y + 6.0, 86.25, 2.2, 14.0, 24.5));
+      braziers.push({ x: side, y: CASTLE_TIER1_Y + 3.2, z: 97.6, scale: 1.4, phase: side });
+      braziers.push({ x: side, y: CASTLE_TIER2_Y + 1.5, z: 74.8, scale: 1.5, phase: side + 2 });
     }
 
     // 2D. BEGEHBARER PALAST-KOMPLEX: GROSSE HALLE & THRONSAAL (52m × 90m, INNEN 100% BEGEHBAR!)
-    // Innenraum: x ∈ [-24, +24], z ∈ [-42, +45], Boden y = 20.0m, Gewölbedecke y = 44.0m
     const hallFloorY = CASTLE_TIER2_Y;
     const hallH = 24.0;
     const hallMidY = hallFloorY + hallH / 2;
 
-    // West- & Ost-Außenwände (Hohl gebaut -> Innenraum völlig frei!)
     castleStoneInsts.push({ x: -26.0, y: hallMidY, z: 1.0, sx: 3.2, sy: hallH, sz: 90.0, ry: 0 });
     castleStoneInsts.push({ x: 26.0, y: hallMidY, z: 1.0, sx: 3.2, sy: hallH, sz: 90.0, ry: 0 });
     colliders.push(createBoxCollider(-26.0, hallMidY, 1.0, 3.4, hallH, 90.0));
     colliders.push(createBoxCollider(26.0, hallMidY, 1.0, 3.4, hallH, 90.0));
 
-    // Nord-Apsis-Wand hinter dem Königsthron (z = -44)
     castleStoneInsts.push({ x: 0, y: hallMidY, z: -44.0, sx: 55.0, sy: hallH, sz: 3.4, ry: 0 });
     colliders.push(createBoxCollider(0, hallMidY, -44.0, 55.0, hallH, 3.4));
 
-    // Süd-Portal-Fassade (z = +46): Links & Rechts solide, MITTE x ∈ [-9, +9] KOMPLETT OFFEN & BEGEHBAR!
     castleStoneInsts.push({ x: -18.0, y: hallMidY, z: 46.0, sx: 18.0, sy: hallH, sz: 3.4, ry: 0 });
     castleStoneInsts.push({ x: 18.0, y: hallMidY, z: 46.0, sx: 18.0, sy: hallH, sz: 3.4, ry: 0 });
     colliders.push(createBoxCollider(-18.0, hallMidY, 46.0, 18.0, hallH, 3.4));
@@ -1031,10 +1100,10 @@ export function buildWorld(): WorldData {
     }
 
     // --- INNENRAUM DES THRONSAALS: SÄULEN, TEPPICH, BUNTGLAS, KRONLEUCHTER & THRON! ---
-    // 1. 82m langer königlicher Prachtteppich (Rot-Gold) vom offenen Portal bis zum Thronpodest!
+    // 1. 76m langer königlicher Prachtteppich (+0.10m über Marmor, kein Z-Fighting!)
     const royalCarpet = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 76.0), carpetMat);
     royalCarpet.rotation.x = -Math.PI / 2;
-    royalCarpet.position.set(0, hallFloorY + 0.06, 9.5);
+    royalCarpet.position.set(0, hallFloorY + 0.1, 9.5);
     royalCarpet.receiveShadow = true;
     worldGroup.add(royalCarpet);
 
@@ -1046,34 +1115,38 @@ export function buildWorld(): WorldData {
         castleGoldInsts.push({ x: side * 15.5, y: hallFloorY + 0.6, z: cz, sx: 2.7, sy: 1.2, sz: 2.7, ry: 0 });
         colliders.push(createBoxCollider(side * 15.5, hallMidY, cz, 2.3, hallH, 2.3));
 
-        // Innen-Feuerschalen an jedem zweiten Säulenpaar!
         if (Math.abs(cz) % 20 === 12 || cz === 38) {
           braziers.push({ x: side * 11.8, y: hallFloorY + 1.6, z: cz, scale: 0.95, phase: cz * 0.3 + side });
           castleTrimInsts.push({ x: side * 11.8, y: hallFloorY + 0.8, z: cz, sx: 1.3, sy: 1.6, sz: 1.3, ry: 0 });
         }
       }
     }
-    // Seitliche Emporen / Galerien links & rechts (y = 31m)
     castleTrimInsts.push({ x: -20.5, y: hallFloorY + 11.5, z: 1.0, sx: 8.5, sy: 1.0, sz: 82.0, ry: 0 });
     castleTrimInsts.push({ x: 20.5, y: hallFloorY + 11.5, z: 1.0, sx: 8.5, sy: 1.0, sz: 82.0, ry: 0 });
     castleGoldInsts.push({ x: -16.4, y: hallFloorY + 12.8, z: 1.0, sx: 0.45, sy: 1.4, sz: 82.0, ry: 0 });
     castleGoldInsts.push({ x: 16.4, y: hallFloorY + 12.8, z: 1.0, sx: 0.45, sy: 1.4, sz: 82.0, ry: 0 });
 
-    // 3. Hohe gotische Buntglasfenster an Ost- & Westwand (innen & außen sichtbar!)
+    // 3. Hohe gotische Buntglasfenster an Ost- & Westwand (+0.18m Abstand zur Wand gegen Flackern!)
     const sgGeo = new THREE.PlaneGeometry(4.4, 14.0);
     const sgInsts: InstanceTransform[] = [];
     for (let wz = -30; wz <= 30; wz += 12) {
-      sgInsts.push({ x: -24.25, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: Math.PI / 2 });
-      sgInsts.push({ x: 24.25, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: -Math.PI / 2 });
-      sgInsts.push({ x: -27.75, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: -Math.PI / 2 });
-      sgInsts.push({ x: 27.75, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: Math.PI / 2 });
+      sgInsts.push({ x: -24.18, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: Math.PI / 2 });
+      sgInsts.push({ x: 24.18, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: -Math.PI / 2 });
+      sgInsts.push({ x: -27.82, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: -Math.PI / 2 });
+      sgInsts.push({ x: 27.82, y: hallFloorY + 14.5, z: wz, sx: 1, sy: 1, sz: 1, ry: Math.PI / 2 });
     }
     worldGroup.add(buildInstancedMesh(sgGeo, stainedGlassMat, sgInsts, false, false));
 
-    // Monumentale goldene Buntglas-Rosette über dem Königsthron (Nordwand z = -42.1)!
-    const roseMat = new THREE.MeshBasicMaterial({ map: roseWindowTex, side: THREE.DoubleSide });
+    // Monumentale goldene Buntglas-Rosette über dem Königsthron (klar abgesetzt auf z = -41.9)
+    const roseMat = new THREE.MeshBasicMaterial({
+      map: roseWindowTex,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
     const throneRose = new THREE.Mesh(new THREE.CircleGeometry(7.2, 32), roseMat);
-    throneRose.position.set(0, hallFloorY + 15.2, -42.1);
+    throneRose.position.set(0, hallFloorY + 15.2, -41.9);
     worldGroup.add(throneRose);
 
     // 4. Hängende eiserne Kronleuchter mit Flammen-Ringen über dem roten Teppich!
@@ -1083,21 +1156,20 @@ export function buildWorld(): WorldData {
       braziers.push({ x: 0, y: hallFloorY + 17.2, z: lz, scale: 1.05, phase: lz * 0.2 });
     }
 
-    // 5. Stufen-Podest & Königlicher Feuer-Thron am Ende der Halle (z = -28..-40)!
+    // 5. Stufen-Podest & Königlicher Feuer-Thron am Ende der Halle (ohne Z-Fighting!)
     for (let st = 0; st < 4; st++) {
       const sy = hallFloorY + (st + 1) * 0.6;
       const depth = 13.0 - st * 1.4;
-      const cz = -40.5 + depth / 2;
+      const cz = -40.4 + depth / 2 + st * 0.04;
       castleTrimInsts.push({ x: 0, y: sy - 0.3, z: cz, sx: 24.0 - st * 1.6, sy: 0.6, sz: depth, ry: 0 });
     }
-    // Königsthron auf Podest (y = 22.4m, z = -37.2)
     const throneY = hallFloorY + 2.4;
-    castleGoldInsts.push({ x: 0, y: throneY + 1.0, z: -37.2, sx: 3.4, sy: 2.0, sz: 2.6, ry: 0 }); // Sitzblock
-    castleRedInsts.push({ x: 0, y: throneY + 1.5, z: -36.8, sx: 2.6, sy: 0.7, sz: 2.0, ry: 0 });  // Samtkissen
-    castleGoldInsts.push({ x: 0, y: throneY + 4.4, z: -38.3, sx: 3.6, sy: 6.4, sz: 0.7, ry: 0 }); // Hohe goldene Rückenlehne
-    castleRedInsts.push({ x: 0, y: throneY + 4.2, z: -37.9, sx: 2.4, sy: 5.0, sz: 0.3, ry: 0 });  // Rotes Lehnen-Inlay
-    castleGoldInsts.push({ x: -1.8, y: throneY + 2.1, z: -36.8, sx: 0.55, sy: 1.8, sz: 2.4, ry: 0 }); // Armlehne L
-    castleGoldInsts.push({ x: 1.8, y: throneY + 2.1, z: -36.8, sx: 0.55, sy: 1.8, sz: 2.4, ry: 0 });  // Armlehne R
+    castleGoldInsts.push({ x: 0, y: throneY + 1.0, z: -37.2, sx: 3.4, sy: 2.0, sz: 2.6, ry: 0 });
+    castleRedInsts.push({ x: 0, y: throneY + 1.5, z: -36.8, sx: 2.6, sy: 0.7, sz: 2.0, ry: 0 });
+    castleGoldInsts.push({ x: 0, y: throneY + 4.4, z: -38.3, sx: 3.6, sy: 6.4, sz: 0.7, ry: 0 });
+    castleRedInsts.push({ x: 0, y: throneY + 4.2, z: -37.9, sx: 2.4, sy: 5.0, sz: 0.3, ry: 0 });
+    castleGoldInsts.push({ x: -1.8, y: throneY + 2.1, z: -36.8, sx: 0.55, sy: 1.8, sz: 2.4, ry: 0 });
+    castleGoldInsts.push({ x: 1.8, y: throneY + 2.1, z: -36.8, sx: 0.55, sy: 1.8, sz: 2.4, ry: 0 });
     colliders.push(createBoxCollider(0, throneY + 2.5, -37.2, 4.0, 6.0, 3.2));
 
     // Königliche Prachtbanner im Thronsaal & am Außenportal
@@ -1129,14 +1201,11 @@ export function buildWorld(): WorldData {
       }
     };
 
-    // Zentraler Souverän-Bergfried im Norden (y = 20 + 82 + 38 + 8 = 148m — vom 1.35km entfernten Dorf aus sichtbar!)
     addRoyalSpire(0, -50.0, 21.0, 82.0, 38.0, true);
-    // 4 Gigantische Ecktürme des Palasts
     addRoyalSpire(-29.0, 44.0, 13.5, 58.0, 26.0, false);
     addRoyalSpire(29.0, 44.0, 13.5, 58.0, 26.0, true);
     addRoyalSpire(-29.0, -44.0, 14.5, 68.0, 29.0, true);
     addRoyalSpire(29.0, -44.0, 14.5, 68.0, 29.0, true);
-    // 2 Flankentürme am offenen Hauptportal
     addRoyalSpire(-14.5, 48.0, 8.5, 42.0, 18.0, false);
     addRoyalSpire(14.5, 48.0, 8.5, 42.0, 18.0, false);
 
@@ -1159,7 +1228,6 @@ export function buildWorld(): WorldData {
     braziers.push({ x: 84.0, y: CASTLE_TIER1_Y + 82.8, z: 6.0, scale: 5.2, phase: 1.1 });
     colliders.push(createBoxCollider(84.0, CASTLE_TIER1_Y + 40.0, 6.0, 15.5, 80.0, 15.5));
 
-    // Alle Schloss-Bauteile in nur 6 InstancedMeshes bündeln!
     const castleStoneMesh = buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), castleWallMat, castleStoneInsts, true, true);
     worldGroup.add(castleStoneMesh);
     cameraObstacleMeshes.push(castleStoneMesh);
@@ -1197,8 +1265,8 @@ export function buildWorld(): WorldData {
       const dirZ = Math.sin(angle);
       const span = endR - startR;
       const rotY = Math.atan2(dirX, dirZ);
-      const segs = 9;
-      const segLen = span / segs;
+      const segs = 12;
+      const segLen = Math.abs(span) / segs;
 
       for (let i = 0; i < segs; i++) {
         const t = (i + 0.5) / segs;
@@ -1208,11 +1276,11 @@ export function buildWorld(): WorldData {
         const bz = dirZ * r;
         const slopePitch = Math.atan2(endY - startY + Math.cos(t * Math.PI) * Math.PI * archRise, span);
 
-        bridgeDeckInsts.push({ x: bx, y: deckY - 0.35, z: bz, sx: width, sy: 0.7, sz: segLen + 0.35, ry: rotY, rx: -slopePitch });
+        bridgeDeckInsts.push({ x: bx, y: deckY - 0.35, z: bz, sx: width, sy: 0.7, sz: segLen + 0.45, ry: rotY, rx: -slopePitch });
         for (const side of [-1, 1]) {
           const rx = bx - dirZ * side * (width / 2 - 0.35);
           const rz = bz + dirX * side * (width / 2 - 0.35);
-          bridgeRailInsts.push({ x: rx, y: deckY + 0.52, z: rz, sx: 0.65, sy: 1.05, sz: segLen + 0.2, ry: rotY, rx: -slopePitch });
+          bridgeRailInsts.push({ x: rx, y: deckY + 0.52, z: rz, sx: 0.65, sy: 1.05, sz: segLen + 0.25, ry: rotY, rx: -slopePitch });
         }
       }
       for (const pt of [0.25, 0.5, 0.75]) {
@@ -1228,6 +1296,8 @@ export function buildWorld(): WorldData {
         bridges.push({ id, label, center: new THREE.Vector3(dirX * midR, midY, dirZ * midR), radius: 9.5 });
       }
 
+      const minR = Math.min(startR, endR);
+      const maxR = Math.max(startR, endR);
       heightZones.push({
         minX: Math.min(dirX * startR, dirX * endR) - width * 0.75,
         maxX: Math.max(dirX * startR, dirX * endR) + width * 0.75,
@@ -1236,7 +1306,7 @@ export function buildWorld(): WorldData {
         getHeight: (x, z) => {
           const along = x * dirX + z * dirZ;
           const perp = Math.abs(-x * dirZ + z * dirX);
-          if (perp <= width * 0.54 && along >= startR - 1.5 && along <= endR + 1.5) {
+          if (perp <= width * 0.56 && along >= minR - 1.5 && along <= maxR + 1.5) {
             const t = THREE.MathUtils.clamp((along - startR) / span, 0, 1);
             return THREE.MathUtils.lerp(startY, endY, t) + Math.sin(t * Math.PI) * archRise;
           }
@@ -1494,24 +1564,21 @@ export function buildWorld(): WorldData {
       const b = pickBucket(x, z);
       const isVillage = tier === 'village';
       const isPoor = tier === 'poor' || isVillage;
-      const baseH = isVillage ? h * 0.62 : h * 0.42;
-      const upperH = isVillage ? h * 0.38 : h * 0.58;
-      const roofH = isVillage ? 2.1 + (seed % 2) * 0.6 : 2.9 + (seed % 3) * 0.75;
-      const tiltZ = isVillage ? ((seed % 5) - 2) * 0.028 : 0; // Schiefe Hütten im Startdorf!
+      const baseH = isVillage ? 0.58 : h * 0.42;
+      const upperH = isVillage ? h - baseH : h * 0.58;
+      const roofH = isVillage ? 2.2 + (seed % 2) * 0.55 : 2.9 + (seed % 3) * 0.75;
 
-      // 1. Steinernes Erdgeschoss (im Dorf: dunkles Holz!)
+      // 1. Steinernes Erdgeschoss / bemooster Steinsockel
       if (isVillage) {
-        b.timbers.push({ x, y: groundY + baseH / 2, z, sx: w, sy: baseH, sz: d, ry, rz: tiltZ });
+        globalBaseStone.push({ x, y: groundY + baseH / 2, z, sx: w + 0.14, sy: baseH, sz: d + 0.14, ry });
       } else {
         globalBaseStone.push({ x, y: groundY + baseH / 2, z, sx: w, sy: baseH, sz: d, ry });
       }
 
-      // 2. Vorkragendes Fachwerk-Obergeschoss (Breiter als Erdgeschoss = echter Mittelalter-Überhang!)
-      const overhang = isPoor ? 0.25 : 0.68;
+      // 2. Vorkragendes Fachwerk-Obergeschoss (im Dorf: verputzte Hüttenwand über Steinsockel!)
+      const overhang = isVillage ? 0.08 : isPoor ? 0.25 : 0.68;
       const upperBucket = seed % 2 === 0 ? globalUpperCream : globalUpperOchre;
-      if (!isVillage) {
-        upperBucket.push({ x, y: groundY + baseH + upperH / 2, z, sx: w + overhang, sy: upperH, sz: d + overhang, ry });
-      }
+      upperBucket.push({ x, y: groundY + baseH + upperH / 2, z, sx: w + overhang, sy: upperH, sz: d + overhang, ry });
 
       // 3. Echtes Satteldach mit Giebel (Schiefer / Rot / Stroh je nach Stadtviertel!)
       const roofBucket = isVillage
@@ -1523,13 +1590,12 @@ export function buildWorld(): WorldData {
             : seed % 4 === 0 ? globalRoofSlate : globalRoofRed;
       roofBucket.push({
         x,
-        y: groundY + (isVillage ? baseH : h) - 0.08,
+        y: groundY + h - 0.08,
         z,
-        sx: w + overhang + 0.15,
+        sx: w + overhang + 0.28,
         sy: roofH,
-        sz: d + overhang + 0.15,
+        sz: d + overhang + 0.28,
         ry,
-        rz: tiltZ,
       });
 
       const cosR = Math.cos(ry);
@@ -1538,7 +1604,7 @@ export function buildWorld(): WorldData {
       const fx = x + sinR * frontOff;
       const fz = z + cosR * frontOff;
 
-      // 4. TIER-2 ARCHITECTURAL TRIM (< 180m): Fachwerkbalken, Dachgauben, Balkone, Schornsteine, Fenster
+      // 4. TIER-2 ARCHITECTURAL TRIM (< 180m): Fachwerkbalken, Türen, Dachgauben, Balkone, Schornsteine, Fenster
       if (!isVillage) {
         // Horizontale Gürtel- & Traufbalken
         b.timbers.push({ x, y: groundY + baseH, z, sx: w + overhang + 0.22, sy: 0.34, sz: d + overhang + 0.22, ry });
@@ -1590,22 +1656,81 @@ export function buildWorld(): WorldData {
             ry,
           });
         }
+      } else {
+        // Dorf-Hütte Fachwerkbalken, Holztür, Fensterläden & Brennholzstapel!
+        b.timbers.push({ x, y: groundY + h - 0.1, z, sx: w + overhang + 0.18, sy: 0.22, sz: d + overhang + 0.18, ry });
+        for (const px of [-0.46, 0.46]) {
+          b.timbers.push({
+            x: fx + cosR * (w * px),
+            y: groundY + baseH + upperH * 0.5,
+            z: fz - sinR * (w * px),
+            sx: 0.2,
+            sy: upperH,
+            sz: 0.2,
+            ry,
+          });
+        }
+        // Solide Holztür in der Front + kleiner Balken-Türsturz
+        b.shutters.push({
+          x: fx - cosR * (w * 0.18) + sinR * 0.04,
+          y: groundY + baseH + 0.92,
+          z: fz + sinR * (w * 0.18) + cosR * 0.04,
+          sx: 1.05,
+          sy: 1.85,
+          sz: 0.14,
+          ry,
+        });
+        // Warmes Hüttenfenster rechts der Tür mit Holz-Fensterläden
+        const vWinX = fx + cosR * (w * 0.22);
+        const vWinZ = fz - sinR * (w * 0.22);
+        b.windows.push({
+          x: vWinX,
+          y: groundY + baseH + upperH * 0.52,
+          z: vWinZ,
+          sx: 0.95,
+          sy: 0.88,
+          sz: 0.12,
+          ry,
+        });
+        for (const sSide of [-1, 1]) {
+          b.shutters.push({
+            x: vWinX + cosR * (sSide * 0.62),
+            y: groundY + baseH + upperH * 0.52,
+            z: vWinZ - sinR * (sSide * 0.62),
+            sx: 0.26,
+            sy: 0.9,
+            sz: 0.14,
+            ry,
+          });
+        }
+        // Brennholzstapel / Holzfass vor der Hütte
+        b.props.push({
+          x: fx + cosR * (w * 0.32) + sinR * 0.55,
+          y: groundY + 0.42,
+          z: fz - sinR * (w * 0.32) + cosR * 0.55,
+          sx: 1.15,
+          sy: 0.84,
+          sz: 0.72,
+          ry,
+        });
       }
 
-      // Warm glühendes Fenster + Schornstein
-      b.windows.push({
-        x: fx,
-        y: groundY + (isVillage ? baseH * 0.55 : baseH + upperH * 0.52),
-        z: fz,
-        sx: isVillage ? 1.1 : w * 0.28,
-        sy: isVillage ? 0.95 : 1.32,
-        sz: 0.12,
-        ry,
-      });
+      // Warm glühendes Fenster + Schornstein (Stadt: Obergeschoss)
+      if (!isVillage) {
+        b.windows.push({
+          x: fx,
+          y: groundY + baseH + upperH * 0.52,
+          z: fz,
+          sx: w * 0.28,
+          sy: 1.32,
+          sz: 0.12,
+          ry,
+        });
+      }
       if (seed % 2 === 0) {
         b.chimneys.push({
           x: x + cosR * (w * 0.26),
-          y: groundY + (isVillage ? baseH : h) + roofH * 0.75,
+          y: groundY + h + roofH * 0.75,
           z: z - sinR * (w * 0.26),
           sx: 0.85,
           sy: 2.8,
@@ -1753,7 +1878,7 @@ export function buildWorld(): WorldData {
     }
 
     // =========================================================================
-    // 6. NEUES START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + WALDSEE + FISCHERSTEG
+    // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + LAGERFEUER + WALDSEE-STEG
     // =========================================================================
     const villageHuts: [number, number, number, number, number][] = [
       [-15.5, VILLAGE_Z + 12.0, 1.35, 5.4, 4.8],
@@ -1769,28 +1894,77 @@ export function buildWorld(): WorldData {
       [12.5, VILLAGE_Z + 31.0, -2.6, 5.2, 4.6],
     ];
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
-      addDetailedMedievalHouse(vx, vz, vry, vw, 4.2 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
+      addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
     });
 
-    // Morsche Zäune, Dorfbrunnen-Trog, Holzkarren & Steg am Waldsee!
+    // Saubere Pfosten-und-Riegel-Holzzäune entlang des Dorfangers!
     const vb = buckets[6];
-    for (let i = 0; i < 16; i++) {
-      const side = i < 8 ? -1 : 1;
-      const fz = VILLAGE_Z - 24 + (i % 8) * 7.5;
-      vb.props.push({ x: side * 9.5, y: 0.55, z: fz, sx: 0.25, sy: 1.05, sz: 6.2, ry: (i % 3 - 1) * 0.08, rz: ((i % 3) - 1) * 0.09 });
+    for (const side of [-1, 1]) {
+      const fx = side * 10.6;
+      for (let i = 0; i < 8; i++) {
+        const fz = VILLAGE_Z - 22.0 + i * 5.2;
+        vb.timbers.push({ x: fx, y: 0.54, z: fz, sx: 0.22, sy: 1.08, sz: 0.22, ry: 0 });
+        if (i < 7) {
+          vb.props.push({ x: fx, y: 0.78, z: fz + 2.6, sx: 0.12, sy: 0.12, sz: 5.2, ry: 0 });
+          vb.props.push({ x: fx, y: 0.42, z: fz + 2.6, sx: 0.12, sy: 0.12, sz: 5.2, ry: 0 });
+        }
+      }
     }
-    // Alter Holzsteg am ruhigen Waldsee (-22..-31, z = 1362)
+
+    // Gemütliches Dorf-Lagerfeuer mit Steinring, Scheiten & Sitzbänken neben dem Spawn (-3.8, z = 1368.5)
+    {
+      const fireX = -3.8;
+      const fireZ = VILLAGE_Z + 18.5;
+      for (let s = 0; s < 8; s++) {
+        const a = (s / 8) * Math.PI * 2;
+        const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), castleRockMat);
+        stone.position.set(fireX + Math.cos(a) * 0.92, 0.14, fireZ + Math.sin(a) * 0.92);
+        stone.scale.set(1.2, 0.65, 1.0);
+        worldGroup.add(stone);
+      }
+      for (const lRot of [0.35, -0.55]) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.25, 6), darkTimberMat);
+        log.position.set(fireX, 0.16, fireZ);
+        log.rotation.set(Math.PI / 2 - 0.15, lRot, 0);
+        worldGroup.add(log);
+      }
+      const cOuter = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.15, 6), flameOuterMat);
+      cOuter.position.set(fireX, 0.68, fireZ);
+      const cInner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.78, 5), flameInnerMat);
+      cInner.position.set(fireX, 0.56, fireZ);
+      worldGroup.add(cOuter, cInner);
+
+      // Zwei rustikale Sitzstämme neben dem Lagerfeuer
+      for (const benchAng of [0.3, 2.2]) {
+        const bx = fireX + Math.cos(benchAng) * 2.15;
+        const bz = fireZ + Math.sin(benchAng) * 2.15;
+        vb.timbers.push({ x: bx, y: 0.24, z: bz, sx: 1.85, sy: 0.44, sz: 0.48, ry: -benchAng + Math.PI / 2 });
+        colliders.push(createBoxCollider(bx, 0.24, bz, 1.6, 0.55, 0.8));
+      }
+      colliders.push(createBoxCollider(fireX, 0.4, fireZ, 1.7, 1.2, 1.7));
+    }
+
+    // Alter Holzsteg am ruhigen Waldsee mit Stützpfählen & vertäutem Fischerboot!
     const lakePier = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.28, 3.2), woodMat);
-    lakePier.position.set(LAKE_CX + LAKE_R - 2.5, 0.12, LAKE_CZ);
+    lakePier.position.set(LAKE_CX + LAKE_R - 2.5, 0.14, LAKE_CZ);
     lakePier.receiveShadow = true;
     worldGroup.add(lakePier);
     walkableMeshes.push(lakePier);
+    for (const pxOff of [-4.4, -0.4, 3.4]) {
+      for (const pzOff of [-1.45, 1.45]) {
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.65, 6), darkTimberMat);
+        piling.position.set(LAKE_CX + LAKE_R - 2.5 + pxOff, -0.15, LAKE_CZ + pzOff);
+        piling.castShadow = true;
+        worldGroup.add(piling);
+      }
+    }
+    boats.push({ x: LAKE_CX + LAKE_R - 4.2, z: LAKE_CZ - 3.6, ry: 0.38, hasSail: false, phase: 0.65, waterY: -0.14 });
     heightZones.push({
       minX: LAKE_CX + LAKE_R - 8.2,
       maxX: LAKE_CX + LAKE_R + 3.2,
       minZ: LAKE_CZ - 2.0,
       maxZ: LAKE_CZ + 2.0,
-      getHeight: () => 0.26,
+      getHeight: () => 0.28,
     });
 
     // Globale Haus-Basis-InstancedMeshes (6 Draw-Calls für alle 560+ Häuser!)
@@ -1824,13 +1998,14 @@ export function buildWorld(): WorldData {
   }
 
   // =========================================================================
-  // 7. KOLOSSALE ÄUSSERE FESTUNGSMUER (r = 380m) MIT 36 TÖRMEN & 4 STADTTOREN
+  // 7. KOLOSSALE ÄUSSERE FESTUNGSMAUER (r = 380m) MIT 4 OFFENEN STADTTOREN
   // =========================================================================
   {
     const wallInsts: InstanceTransform[] = [];
     const towerInsts: InstanceTransform[] = [];
     const roofInsts: InstanceTransform[] = [];
-    const segs = 64;
+    const gateLeafInsts: InstanceTransform[] = [];
+    const segs = 72;
 
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
@@ -1839,10 +2014,10 @@ export function buildWorld(): WorldData {
       const mx = Math.cos(midA) * OUTER_WALL_R;
       const mz = Math.sin(midA) * OUTER_WALL_R;
 
-      // 4 riesige offene Stadttore (N/S/E/W) frei halten!
-      if (Math.abs(mx) < 15.0 || Math.abs(mz) < 15.0) continue;
+      // 4 riesige offene Stadttore (N/S/E/W): breiten Korridor ±30m komplett frei halten!
+      if (Math.abs(mx) < 30.0 || Math.abs(mz) < 30.0) continue;
 
-      const segLen = 2 * OUTER_WALL_R * Math.sin(Math.PI / segs) + 1.5;
+      const segLen = 2 * OUTER_WALL_R * Math.sin(Math.PI / segs) + 1.8;
       const rotY = Math.atan2(mx, mz);
       wallInsts.push({ x: mx, y: 7.5, z: mz, sx: segLen, sy: 15.0, sz: 5.0, ry: rotY });
       colliders.push(createBoxCollider(mx, 7.5, mz, 14.0, 15.0, 14.0));
@@ -1856,7 +2031,7 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // 4 Monumentale Stadttore (Zwillings-Tortürme + hoher Torbogen -> offene Durchfahrt!)
+    // 4 Monumentale Stadttore (Zwillings-Tortürme + Anschlussmauern + aufgestoßene Torflügel!)
     for (const [gx, gz, rotY] of [
       [0, OUTER_WALL_R, 0],
       [0, -OUTER_WALL_R, Math.PI],
@@ -1865,6 +2040,8 @@ export function buildWorld(): WorldData {
     ] as [number, number, number][]) {
       const cosR = Math.cos(rotY);
       const sinR = Math.sin(rotY);
+      const inX = -sinR;
+      const inZ = -cosR;
       for (const side of [-1, 1]) {
         const tx = gx + cosR * side * 13.0;
         const tz = gz - sinR * side * 13.0;
@@ -1872,6 +2049,17 @@ export function buildWorld(): WorldData {
         roofInsts.push({ x: tx, y: 37.5, z: tz, sx: 13.0, sy: 12.5, sz: 13.0, ry: rotY + Math.PI / 4 });
         braziers.push({ x: tx, y: 32.5, z: tz, scale: 2.3, phase: tx * 0.05 });
         colliders.push(createBoxCollider(tx, 16.0, tz, 11.0, 32.0, 11.0));
+
+        // Saubere Anschlussmauer vom Torturm bis zum ersten Ringsegment (±17..±36m -> 0 Lücken!)
+        const awx = gx + cosR * side * 26.5;
+        const awz = gz - sinR * side * 26.5;
+        wallInsts.push({ x: awx, y: 7.5, z: awz, sx: 21.0, sy: 15.0, sz: 5.0, ry: rotY });
+        colliders.push(createBoxCollider(awx, 7.5, awz, Math.abs(cosR) > 0.5 ? 21.0 : 5.4, 15.0, Math.abs(cosR) > 0.5 ? 5.4 : 21.0));
+
+        // Weit geöffnete massive Eichen- & Eisen-Torflügel an den inneren Torlaibungen!
+        const lx = gx + cosR * side * 7.2 + inX * 2.5;
+        const lz = gz - sinR * side * 7.2 + inZ * 2.5;
+        gateLeafInsts.push({ x: lx, y: 5.5, z: lz, sx: 5.6, sy: 10.8, sz: 0.72, ry: rotY + side * 1.18 });
       }
       wallInsts.push({ x: gx, y: 19.0, z: gz, sx: 26.0, sy: 5.5, sz: 6.5, ry: rotY });
       if (gz > 200) {
@@ -1885,6 +2073,7 @@ export function buildWorld(): WorldData {
     cameraObstacleMeshes.push(outerWallMesh);
     worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), castleTrimMat, towerInsts, true, true));
     worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(0.72, 1, 4), fireRoofMat, roofInsts, true, false));
+    worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, gateLeafInsts, true, true));
   }
 
   // =========================================================================
@@ -1965,14 +2154,26 @@ export function buildWorld(): WorldData {
   );
   worldGroup.add(flameOuterInst, flameInnerInst);
 
-  // Funken-Partikel für Feuerschalen (auf Low automatisch komplett deaktiviert -> 0 Overhead!)
+  // Funken-Partikel für Feuerschalen (mit großer BoundingSphere für sauberes Frustum Culling!)
   const maxSparks = 140;
   const sparkMesh = new THREE.InstancedMesh(
     new THREE.OctahedronGeometry(0.14, 0),
     new THREE.MeshBasicMaterial({ color: 0xffd27d }),
     maxSparks
   );
-  sparkMesh.frustumCulled = false;
+  {
+    const sDummy = new THREE.Object3D();
+    for (let i = 0; i < maxSparks; i++) {
+      const br = braziers[i % Math.max(1, braziers.length)];
+      if (br) sDummy.position.set(br.x, br.y + 1.5, br.z);
+      sDummy.updateMatrix();
+      sparkMesh.setMatrixAt(i, sDummy.matrix);
+    }
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkMesh.computeBoundingSphere();
+    if (sparkMesh.boundingSphere) sparkMesh.boundingSphere.radius = Math.max(sparkMesh.boundingSphere.radius, 1200);
+  }
+  sparkMesh.frustumCulled = true;
   worldGroup.add(sparkMesh);
 
   // 36 Vertäute Segel- & Ruderboote im Burggraben & Stadtkanälen (nur 3 InstancedMeshes!)
@@ -1991,7 +2192,7 @@ export function buildWorld(): WorldData {
   const boatHullInst = buildInstancedMesh(
     new THREE.BoxGeometry(1.8, 0.7, 4.4),
     woodMat,
-    boats.map((b) => ({ x: b.x, y: WATER_Y + 0.15, z: b.z, sx: 1, sy: 1, sz: 1, ry: b.ry })),
+    boats.map((b) => ({ x: b.x, y: (b.waterY ?? WATER_Y) + 0.15, z: b.z, sx: 1, sy: 1, sz: 1, ry: b.ry })),
     false,
     false
   );
@@ -2015,19 +2216,16 @@ export function buildWorld(): WorldData {
   // Volumetrische Sonnenlicht-Strahlen (God-Rays: Thronsaal, Skyline & Waldsee, 1 Draw-Call!)
   const godRayMat = createGodRayMaterial();
   const godRayInsts: InstanceTransform[] = [
-    // 6 goldene Lichtschächte durch die Buntglasfenster in den Großen Thronsaal
     { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: -22, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
     { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: -22, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
     { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: 2, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
     { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: 2, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
     { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: 26, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
     { x: 11.5, y: CASTLE_TIER2_Y + 13.0, z: 26, sx: 6.4, sy: 25.0, sz: 6.4, ry: -0.15, rz: 0.34, rx: 0.1 },
-    // 4 monumentale Lichtstrahlen über dem Königsschloss & Großen Marktplatz
     { x: 0, y: 56.0, z: 84, sx: 14.0, sy: 54.0, sz: 14.0, ry: 0.2, rz: -0.22, rx: 0.18 },
     { x: -18, y: 42.0, z: 218, sx: 12.0, sy: 48.0, sz: 12.0, ry: 0.1, rz: -0.2, rx: 0.18 },
     { x: 18, y: 42.0, z: 218, sx: 12.0, sy: 48.0, sz: 12.0, ry: -0.1, rz: -0.2, rx: 0.18 },
     { x: 0, y: 64.0, z: -28, sx: 16.0, sy: 60.0, sz: 16.0, ry: 0, rz: -0.18, rx: 0.16 },
-    // 4 warme Nachmittags-Strahlen über Dorf Aschenbach & dem Waldsee
     { x: LAKE_CX + 6, y: 16.0, z: LAKE_CZ - 4, sx: 8.5, sy: 28.0, sz: 8.5, ry: 0.15, rz: -0.24, rx: 0.16 },
     { x: -14, y: 15.5, z: VILLAGE_Z + 4, sx: 7.5, sy: 26.0, sz: 7.5, ry: -0.1, rz: -0.22, rx: 0.16 },
     { x: 12, y: 15.5, z: VILLAGE_Z - 6, sx: 7.5, sy: 26.0, sz: 7.5, ry: 0.1, rz: -0.22, rx: 0.16 },
@@ -2041,12 +2239,11 @@ export function buildWorld(): WorldData {
     false,
     false
   );
-  godRayMesh.frustumCulled = false;
   godRayMesh.renderOrder = 6;
   worldGroup.add(godRayMesh);
 
   // =========================================================================
-  // 9. UMLAND: HÜGEL, WÄLDER, WINDMÜHLEN, GRAS & VULKAN-GEBIRGE (INSTANCED!)
+  // 9. UMLAND: GLATTE BERGHÄNGE, WÄLDER, WINDMÜHLEN & GRAS (EXAKT GEERDET!)
   // =========================================================================
   {
     const trunkInsts: InstanceTransform[] = [];
@@ -2055,7 +2252,7 @@ export function buildWorld(): WorldData {
     const rockInsts: InstanceTransform[] = [];
 
     const addTree = (x: number, z: number, scale: number, seed: number) => {
-      const ty = z > 495 ? Math.max(0, getCountrysideHeight(x, z)) : 0;
+      const ty = sampleTerrainMeshHeight(x, z);
       const ry = (seed * 1.37) % (Math.PI * 2);
       trunkInsts.push({ x, y: ty + 2.2 * scale, z, sx: 0.55 * scale, sy: 4.4 * scale, sz: 0.55 * scale, ry });
       canopy1Insts.push({ x, y: ty + 5.0 * scale, z, sx: 2.7 * scale, sy: 2.2 * scale, sz: 2.7 * scale, ry });
@@ -2068,25 +2265,25 @@ export function buildWorld(): WorldData {
       const z = 420 + (i / 280) * 1010;
       const roadX = getRoadCenterX(z);
       const side = i % 2 === 0 ? -1 : 1;
-      const x = roadX + side * (11.5 + ((tSeed * 37) % 165));
+      const x = roadX + side * (12.0 + ((tSeed * 37) % 165));
       tSeed++;
-      // Dorfplatz, Waldsee, Fluss, kurvige Straße & Späher-Lager frei halten
-      if (Math.hypot(x, z - VILLAGE_Z) < 40) continue;
+      if (Math.hypot(x, z - VILLAGE_Z) < 42) continue;
       if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 4.5) continue;
       if (Math.abs(z - RIVER_Z) < RIVER_HALF_W + 5) continue;
-      if (Math.abs(x - roadX) < 10.5) continue;
+      if (Math.abs(x - roadX) < 11.0) continue;
       if (z < 495 && Math.abs(x) < 42) continue;
       addTree(x, z, 0.85 + (tSeed % 5) * 0.16, tSeed);
     }
 
-    // Wegmarkierungs-Felsen (Cairns) entlang des kurvigen Serpentinen-Passes!
+    // Wegmarkierungs-Felsen (Cairns) exakt auf Heightmap-Dreiecken entlang der Straße!
     for (let rz = 530; rz <= 1250; rz += 68) {
       const rx = getRoadCenterX(rz);
-      const ryBase = Math.max(0, getRoadElevation(rz));
       const side = (rz / 68) % 2 === 0 ? -1 : 1;
+      const cxRock = rx + side * 7.8;
+      const ryBase = sampleTerrainMeshHeight(cxRock, rz);
       rockInsts.push({
-        x: rx + side * 7.6,
-        y: ryBase + 0.72,
+        x: cxRock,
+        y: ryBase + 0.65,
         z: rz,
         sx: 1.45,
         sy: 1.45,
@@ -2102,10 +2299,12 @@ export function buildWorld(): WorldData {
       const tx = LAKE_CX + Math.cos(a) * (LAKE_R + 4.5 + (i % 3) * 2.4);
       const tz = LAKE_CZ + Math.sin(a) * (LAKE_R + 4.5 + (i % 3) * 2.4);
       addTree(tx, tz, 0.95 + (i % 3) * 0.2, 500 + i);
+      const rx = LAKE_CX + Math.cos(a + 0.12) * (LAKE_R + 1.2);
+      const rz = LAKE_CZ + Math.sin(a + 0.12) * (LAKE_R + 1.2);
       rockInsts.push({
-        x: LAKE_CX + Math.cos(a + 0.12) * (LAKE_R + 1.2),
-        y: 0.45,
-        z: LAKE_CZ + Math.sin(a + 0.12) * (LAKE_R + 1.2),
+        x: rx,
+        y: sampleTerrainMeshHeight(rx, rz) + 0.42,
+        z: rz,
         sx: 1.8 + (i % 3) * 0.6,
         sy: 1.1 + (i % 2) * 0.5,
         sz: 1.6,
@@ -2147,19 +2346,6 @@ export function buildWorld(): WorldData {
       windmillBlades.push(hub);
       colliders.push(createBoxCollider(wx, 7.5, wz, 8.6, 15.0, 8.6));
     }
-
-    // Dramatisches Nord- & Panorama-Gebirge am Horizont (1 InstancedMesh!)
-    const mtnInsts: InstanceTransform[] = [];
-    for (let i = 0; i < 26; i++) {
-      const ang = (i / 26) * Math.PI * 2;
-      const dist = 580 + (i % 3) * 90;
-      const mx = Math.cos(ang) * dist;
-      const mz = Math.sin(ang) * dist;
-      if (mz > 420 && Math.abs(mx) < 160) continue; // Landstraße nach Aschenbach frei halten!
-      const mh = mz < -200 ? 115 + (i % 4) * 35 : 65 + (i % 3) * 28;
-      mtnInsts.push({ x: mx, y: mh * 0.48, z: mz, sx: 110 + (i % 3) * 35, sy: mh, sz: 110 + (i % 2) * 35, ry: ang });
-    }
-    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), castleRockMat, mtnInsts, false, false));
   }
 
   // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (auf Low ausgeblendet!)
@@ -2175,10 +2361,10 @@ export function buildWorld(): WorldData {
     const roadX = getRoadCenterX(gz);
     const offset = i < 900 ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
     const gx = i < 1250 ? offset : roadX + offset;
-    if (Math.abs(gx - roadX) < 7.2) continue;
+    if (Math.abs(gx - roadX) < 7.5) continue;
     if (Math.abs(gz - RIVER_Z) < RIVER_HALF_W + 2.5) continue;
     if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.5) continue;
-    const gy = gz > 495 ? Math.max(0, getCountrysideHeight(gx, gz)) : 0;
+    const gy = sampleTerrainMeshHeight(gx, gz);
     grassInsts.push({ x: gx, y: gy + 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
   }
   const grassMesh = buildInstancedMesh(
@@ -2328,7 +2514,7 @@ export function buildWorld(): WorldData {
     npcs.push(npcData);
   };
 
-  // --- A. START-DORF ASCHENBACH (3 VRM-BEWOHNER!) ---
+  // --- A. START-DORF ASCHENBACH (8 PERMANENTE VRM-ANIME-BEWOHNER!) ---
   spawnNPC({
     id: 'village_elder_bram',
     name: 'Dorfältester Bram',
@@ -2359,8 +2545,8 @@ export function buildWorld(): WorldData {
     role: 'Waldsee-Bewohnerin',
     accentColor: '#38bdf8',
     modelUrl: 'models/npc_female.vrm',
-    x: LAKE_CX + LAKE_R + 2.5,
-    z: LAKE_CZ + 3.2,
+    x: LAKE_CX + LAKE_R + 3.2,
+    z: LAKE_CZ + 2.8,
     baseYaw: -1.4,
     poseStyle: 'idle_relaxed',
     clothingTintHex: 0x3b5249,
@@ -2384,8 +2570,87 @@ export function buildWorld(): WorldData {
       { speaker: 'Holzfäller Jost', role: 'Dorfbewohner', text: 'Über die Aschenfluss-Brücke dauert der Fußmarsch zur Hauptstadt eine Weile — drück [T], wenn du schneller ankommen willst!' },
     ],
   });
+  spawnNPC({
+    id: 'village_baker_greta',
+    name: 'Bäckerin Greta',
+    role: 'Dorfbewohnerin',
+    accentColor: '#fb923c',
+    modelUrl: 'models/npc_female.vrm',
+    x: -10.5,
+    z: VILLAGE_Z - 5.2,
+    baseYaw: 1.25,
+    poseStyle: 'merchant_gesture',
+    clothingTintHex: 0x6d4534,
+    dialogue: [
+      { speaker: 'Bäckerin Greta', role: 'Dorfbewohnerin', text: 'Nimm dir warmes Brot mit auf die lange Wanderung die Königsstraße hinauf, Kael!' },
+    ],
+  });
+  spawnNPC({
+    id: 'village_trader_matz',
+    name: 'Dorfhändler Matz',
+    role: 'Fahrender Händler am Lagerfeuer',
+    accentColor: '#facc15',
+    modelUrl: 'models/npc_merchant.vrm',
+    x: -5.8,
+    z: VILLAGE_Z + 18.2,
+    baseYaw: 0.9,
+    poseStyle: 'idle_relaxed',
+    clothingTintHex: 0x4f4638,
+    dialogue: [
+      { speaker: 'Dorfhändler Matz', role: 'Fahrender Händler', text: 'Wärm dich ruhig am Lagerfeuer auf. Vor dem Südtor von Sonnenfeste wimmelt es schon von Schatten-Spähern!' },
+    ],
+  });
+  spawnNPC({
+    id: 'village_shepherd_tobi',
+    name: 'Hirte Tobi',
+    role: 'Dorfjunge',
+    accentColor: '#4ade80',
+    modelUrl: 'models/npc_male.vrm',
+    x: 4.8,
+    z: VILLAGE_Z + 22.0,
+    baseYaw: -0.4,
+    poseStyle: 'stroll',
+    targetHeight: 1.68,
+    clothingTintHex: 0x4b5c3e,
+    patrolPoints: [[4.8, VILLAGE_Z + 22.0], [-5.2, VILLAGE_Z + 25.5], [3.5, VILLAGE_Z + 12.0]],
+    dialogue: [
+      { speaker: 'Hirte Tobi', role: 'Dorfjunge', text: 'Ich habe die riesigen Türme des Königsschlosses am Horizont funkeln sehen!' },
+    ],
+  });
+  spawnNPC({
+    id: 'village_herbalist_lin',
+    name: 'Kräuterkundige Lin',
+    role: 'Heilerin am See',
+    accentColor: '#f472b6',
+    modelUrl: 'models/npc_female.vrm',
+    x: LAKE_CX + LAKE_R + 6.5,
+    z: LAKE_CZ - 8.5,
+    baseYaw: 0.4,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x3f6250,
+    patrolPoints: [[LAKE_CX + LAKE_R + 6.5, LAKE_CZ - 8.5], [LAKE_CX + LAKE_R + 7.5, LAKE_CZ + 9.0]],
+    dialogue: [
+      { speaker: 'Kräuterkundige Lin', role: 'Heilerin am See', text: 'Am Ufer des Waldsees wachsen heilende Kräuter im sanften Nachmittagslicht.' },
+    ],
+  });
+  spawnNPC({
+    id: 'village_watch_kuno',
+    name: 'Dorfwächter Kuno',
+    role: 'Wachtposten Nordpfad',
+    accentColor: '#dc2626',
+    modelUrl: 'models/npc_male.vrm',
+    x: -3.2,
+    z: VILLAGE_Z - 31.0,
+    baseYaw: 0.25,
+    poseStyle: 'guard_ready',
+    clothingTintHex: 0x5c2727,
+    hasHalberd: true,
+    dialogue: [
+      { speaker: 'Dorfwächter Kuno', role: 'Wachtposten Nordpfad', text: 'Folge dem befestigten Pfad nach Norden zur Aschenfluss-Brücke und weiter nach Sonnenfeste.' },
+    ],
+  });
 
-  // --- B. GROSSER MARKTPLATZ & GILDENVIERTEL (6 VRM-NPCs!) ---
+  // --- B. GROSSER MARKTPLATZ, GILDENVIERTEL & STADTRINGE (12 VRM-NPCs!) ---
   spawnNPC({
     id: 'quest_guide',
     name: 'Gildenführer Aldric',
@@ -2456,7 +2721,7 @@ export function buildWorld(): WorldData {
     poseStyle: 'stroll',
     clothingTintHex: 0x0f766e,
     patrolPoints: [[-6.0, 226.0], [-6.0, 202.0], [6.0, 202.0], [6.0, 226.0]],
-    dialogue: [{ speaker: 'Bürgerin Elena', role: 'Stadtbewohnerin', text: 'Die Straßen sind so belebt heute! Hunderte Bürger strömen über die Kanalbrücken.' }],
+    dialogue: [{ speaker: 'Bürgerin Elena', role: 'Stadtbewohnerin', text: 'Die Straßen sind so belebt heute! Überall strömen Bürger über die offenen Kanalbrücken.' }],
   });
   spawnNPC({
     id: 'guard_market',
@@ -2472,8 +2737,89 @@ export function buildWorld(): WorldData {
     hasHalberd: true,
     dialogue: [{ speaker: 'Marktwache Dieter', role: 'Stadtwache', text: 'Nördlich hinter der Kanalbrücke liegt das Adelsviertel und die große Königsbrücke zum Schloss.' }],
   });
+  spawnNPC({
+    id: 'merch_armor_klara',
+    name: 'Rüstungshändlerin Klara',
+    role: 'Marktstand',
+    accentColor: '#fb7185',
+    modelUrl: 'models/npc_female.vrm',
+    x: -10.5,
+    z: 228.5,
+    baseYaw: 0.9,
+    poseStyle: 'merchant_gesture',
+    clothingTintHex: 0x581c87,
+    dialogue: [{ speaker: 'Rüstungshändlerin Klara', role: 'Marktstand', text: 'Feuergehärteter Stahl hält selbst Schattenklingen stand!' }],
+  });
+  spawnNPC({
+    id: 'cit_ring1_noble',
+    name: 'Edelfrau Vivien',
+    role: 'Adelsviertel',
+    accentColor: '#c084fc',
+    modelUrl: 'models/npc_female.vrm',
+    x: -18.0,
+    z: 158.0,
+    baseYaw: 1.5,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x6b21a8,
+    patrolPoints: [[-18.0, 158.0], [18.0, 158.0]],
+    dialogue: [{ speaker: 'Edelfrau Vivien', role: 'Adelsviertel', text: 'Im Adelsviertel vor den Königsbrücken herrscht festlicher Glanz.' }],
+  });
+  spawnNPC({
+    id: 'cit_ring2_scholar',
+    name: 'Chronist Aurel',
+    role: 'Gelehrter',
+    accentColor: '#60a5fa',
+    modelUrl: 'models/npc_merchant.vrm',
+    x: 5.5,
+    z: 232.0,
+    baseYaw: -0.8,
+    poseStyle: 'arms_crossed',
+    clothingTintHex: 0x1e3a8a,
+    dialogue: [{ speaker: 'Chronist Aurel', role: 'Gelehrter', text: 'Jede Welle deiner Schattenkraft stammt aus einer vergessenen Dynastie.' }],
+  });
+  spawnNPC({
+    id: 'cit_ring3_carpenter',
+    name: 'Zimmermann Hannes',
+    role: 'Handwerker',
+    accentColor: '#d97706',
+    modelUrl: 'models/npc_male.vrm',
+    x: -24.0,
+    z: 266.0,
+    baseYaw: 1.2,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x78350f,
+    patrolPoints: [[-24.0, 266.0], [24.0, 266.0]],
+    dialogue: [{ speaker: 'Zimmermann Hannes', role: 'Handwerker', text: 'Alle Fachwerkhäuser zwischen dem ersten und zweiten Kanal werden ständig gepflegt.' }],
+  });
+  spawnNPC({
+    id: 'cit_ring3_florist',
+    name: 'Blumenhändlerin Ida',
+    role: 'Marktstand',
+    accentColor: '#34d399',
+    modelUrl: 'models/npc_female.vrm',
+    x: 10.5,
+    z: 229.0,
+    baseYaw: -0.7,
+    poseStyle: 'idle_relaxed',
+    clothingTintHex: 0x065f46,
+    dialogue: [{ speaker: 'Blumenhändlerin Ida', role: 'Marktstand', text: 'Frische Sonnenblumen direkt vor dem Brunnenplatz!' }],
+  });
+  spawnNPC({
+    id: 'cit_ring4_courier',
+    name: 'Eilbote Jonas',
+    role: 'Bote der Unterstadt',
+    accentColor: '#fbbf24',
+    modelUrl: 'models/npc_male.vrm',
+    x: -4.2,
+    z: 325.0,
+    baseYaw: Math.PI,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x334155,
+    patrolPoints: [[-4.2, 325.0], [-4.2, 265.0]],
+    dialogue: [{ speaker: 'Eilbote Jonas', role: 'Bote der Unterstadt', text: 'Alle großen Stadttore stehen offen — freie Durchfahrt bis zum Schloss!' }],
+  });
 
-  // --- C. ÄUSSERES SÜDTOR & HAFENSTEG (3 VRM-NPCs!) ---
+  // --- C. ÄUSSERES SÜDTOR, BRÜCKEN & HAFENSTEG (6 VRM-NPCs!) ---
   spawnNPC({
     id: 'guard_captain_henrik',
     name: 'Hauptmann Henrik',
@@ -2501,7 +2847,7 @@ export function buildWorld(): WorldData {
     poseStyle: 'guard_ready',
     clothingTintHex: 0x7f1d1d,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Torwache Konrad', role: 'Stadtwache', text: 'Willkommen in Sonnenfeste! Direkt vor dem Tor steht der blaue Schnellreise-Wegschrein.' }],
+    dialogue: [{ speaker: 'Torwache Konrad', role: 'Stadtwache', text: 'Willkommen in Sonnenfeste! Direkt vor dem offenen Tor steht der blaue Schnellreise-Wegschrein.' }],
   });
   spawnNPC({
     id: 'harbor_master_finn',
@@ -2516,21 +2862,63 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x1e3a5f,
     dialogue: [{ speaker: 'Hafenmeister Finn', role: 'Hafenmeister', text: 'Draußen auf dem Holzsteg glitzern unheimliche violette Schatten-Kristalle!' }],
   });
+  spawnNPC({
+    id: 'guard_north_gate',
+    name: 'Nordtor-Wache Bodo',
+    role: 'Stadtwache',
+    accentColor: '#dc2626',
+    modelUrl: 'models/npc_male.vrm',
+    x: 7.5,
+    z: -372.0,
+    baseYaw: 0.25,
+    poseStyle: 'guard_ready',
+    clothingTintHex: 0x7f1d1d,
+    hasHalberd: true,
+    dialogue: [{ speaker: 'Nordtor-Wache Bodo', role: 'Stadtwache', text: 'Das Nordtor liegt genau vor dem großen Souverän-Bergfried des Feuer-Schlosses!' }],
+  });
+  spawnNPC({
+    id: 'guard_east_bridge',
+    name: 'Brückenwache Kaspar',
+    role: 'Brückengarde',
+    accentColor: '#dc2626',
+    modelUrl: 'models/npc_male.vrm',
+    x: 146.0,
+    z: 5.5,
+    baseYaw: Math.PI * 0.5,
+    poseStyle: 'guard_ready',
+    clothingTintHex: 0x881337,
+    hasHalberd: true,
+    dialogue: [{ speaker: 'Brückenwache Kaspar', role: 'Brückengarde', text: 'Die östliche Königsbrücke führt direkt hinauf in den Äußeren Burghof.' }],
+  });
+  spawnNPC({
+    id: 'cit_canal_walker',
+    name: 'Spaziergängerin Nora',
+    role: 'Stadtbewohnerin',
+    accentColor: '#38bdf8',
+    modelUrl: 'models/npc_female.vrm',
+    x: 4.5,
+    z: 196.0,
+    baseYaw: Math.PI,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x0e7490,
+    patrolPoints: [[4.5, 198.0], [4.5, 162.0]],
+    dialogue: [{ speaker: 'Spaziergängerin Nora', role: 'Stadtbewohnerin', text: 'Der Blick von den Kanalbrücken auf die Boote und Türme ist unvergleichlich.' }],
+  });
 
-  // --- D. KÖNIGLICHES FEUERSCHLOSS & BEGEHBARER THRONSAAL (6 VRM-NPCs!) ---
+  // --- D. KÖNIGLICHES FEUERSCHLOSS & BEGEHBARER THRONSAAL (10 VRM-NPCs!) ---
   spawnNPC({
     id: 'guard_castle_s1',
     name: 'Königsgardist Bram',
     role: 'Königsgarde',
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
-    x: -8.5,
-    z: 96.5,
+    x: -13.2,
+    z: 99.0,
     baseYaw: 0.15,
     poseStyle: 'guard_ready',
     clothingTintHex: 0x881337,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Königsgardist Bram', role: 'Königsgarde', text: 'Steig die Große Treppe hinauf! Das Hauptportal der Großen Thronhalle steht weit offen.' }],
+    dialogue: [{ speaker: 'Königsgardist Bram', role: 'Königsgarde', text: 'Steig die Große Treppe direkt hinauf! Das Hauptportal der Großen Thronhalle steht weit offen.' }],
   });
   spawnNPC({
     id: 'guard_castle_s2',
@@ -2538,8 +2926,8 @@ export function buildWorld(): WorldData {
     role: 'Königsgarde',
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
-    x: 8.5,
-    z: 96.5,
+    x: 13.2,
+    z: 99.0,
     baseYaw: -0.15,
     poseStyle: 'guard_ready',
     clothingTintHex: 0x881337,
@@ -2619,270 +3007,62 @@ export function buildWorld(): WorldData {
     hasHalberd: true,
     dialogue: [{ speaker: 'Thronwache Lukas', role: 'Leibgarde', text: 'Die Säulen dieser Großen Halle tragen die Krone des Feuerkönigreichs seit einem Jahrtausend.' }],
   });
-
-  // =========================================================================
-  // 11. 118 ORGANISCHE ANIME-CROWD-NPCs (0 RÖHREN/KAPSELN) + 3-SLOT VRM POOL!
-  // =========================================================================
-  const crowdAgents: CrowdAgent[] = [];
-  {
-    const tunicPalette = [0x9f2c3b, 0x346b59, 0x43598c, 0xa87536, 0x6b4735, 0x7a4786, 0x526072, 0xa83e19, 0x264b9e, 0x4b741c];
-    const pantsPalette = [0x2a2420, 0x36302a, 0x1f2937, 0x3b2f26];
-    const hairPalette = [0x1f1916, 0x4a3121, 0x8c5b2e, 0x2d2a32, 0xa8824c, 0x5e2c1e, 0x22273a];
-    const skinPalette = [0xfff2e8, 0xfbe9dc, 0xf4dccb, 0xedd0b9];
-
-    const addCrowdRoute = (waypoints: [number, number][], seed: number, maxWait = 2.0) => {
-      const [sx, sz] = waypoints[0];
-      const gender: 'male' | 'female' = seed % 2 === 0 ? 'male' : 'female';
-      crowdAgents.push({
-        waypoints,
-        wpIdx: waypoints.length > 1 ? 1 : 0,
-        x: sx,
-        y: 0,
-        z: sz,
-        yaw: (seed * 1.1) % (Math.PI * 2),
-        speed: 1.55 + (seed % 5) * 0.24,
-        waitTimer: (seed % 4) * 0.5,
-        maxWait,
-        phase: seed * 1.73,
-        scale: gender === 'female' ? 0.94 + (seed % 3) * 0.035 : 0.99 + (seed % 4) * 0.04,
-        gender,
-        hairStyle: gender === 'female' || seed % 5 === 0 ? 'long' : 'short',
-        boundVrmSlot: -1,
-        tunicColor: tunicPalette[seed % tunicPalette.length],
-        pantsColor: pantsPalette[seed % pantsPalette.length],
-        hairColor: hairPalette[seed % hairPalette.length],
-        skinColor: skinPalette[seed % skinPalette.length],
-        stride: 0,
-        isMoving: waypoints.length > 1,
-      });
-    };
-
-    let cSeed = 1;
-    // 1. 22 Marktplatz-Besucher & Händler im Großen Marktviertel (z = 196..240)
-    for (let i = 0; i < 22; i++) {
-      const a1 = (i / 22) * Math.PI * 2;
-      const r1 = 10 + (i % 4) * 5.2;
-      const a2 = a1 + 0.9 + (i % 3) * 0.4;
-      addCrowdRoute(
-        [
-          [Math.cos(a1) * r1, 218 + Math.sin(a1) * r1],
-          [Math.cos(a2) * (r1 + 3), 218 + Math.sin(a2) * (r1 + 3)],
-        ],
-        cSeed++,
-        2.8
-      );
-    }
-
-    // 2. 48 Spaziergänger entlang aller 5 konzentrischen Stadtringe & Hauptstraßen!
-    const ringPatrolRadii = [144, 160, 175, 200, 236, 265, 285, 312, 342, 360];
-    for (let i = 0; i < 48; i++) {
-      const r = ringPatrolRadii[i % ringPatrolRadii.length];
-      const baseA = (i / 48) * Math.PI * 2;
-      const arc = 0.22 + (i % 3) * 0.1;
-      addCrowdRoute(
-        [
-          [Math.cos(baseA) * r, Math.sin(baseA) * r],
-          [Math.cos(baseA + arc) * r, Math.sin(baseA + arc) * r],
-        ],
-        cSeed++,
-        1.6
-      );
-    }
-
-    // 3. 16 Brücken-Passanten auf den 4 Haupt-Alleen (N/S/E/W über Kanäle & Königsbrücken)
-    const avenueSpecs: [[number, number], [number, number]][] = [
-      [[-4.5, 145], [-4.5, 235]],
-      [[4.5, 235], [4.5, 145]],
-      [[-4.5, 255], [-4.5, 365]],
-      [[4.5, 365], [4.5, 255]],
-      [[-4.5, 138], [-4.5, 98]],
-      [[4.5, 98], [4.5, 138]],
-      [[145, -4.5], [235, -4.5]],
-      [[235, 4.5], [145, 4.5]],
-      [[255, -4.5], [355, -4.5]],
-      [[-145, 4.5], [-235, 4.5]],
-      [[-235, -4.5], [-145, -4.5]],
-      [[-255, 4.5], [-355, 4.5]],
-      [[-4.5, -145], [-4.5, -235]],
-      [[4.5, -235], [4.5, -145]],
-      [[-4.5, -255], [-4.5, -355]],
-      [[4.5, -355], [4.5, -255]],
-    ];
-    for (const [p0, p1] of avenueSpecs) {
-      addCrowdRoute([p0, p1], cSeed++, 1.2);
-    }
-
-    // 4. 12 Höflinge & Palastwachen im Äußeren Burghof & in der Begehbaren Großen Thronhalle!
-    for (let i = 0; i < 6; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const cz = -12 + Math.floor(i / 2) * 18;
-      addCrowdRoute(
-        [
-          [side * 8.5, cz],
-          [side * 8.5, cz + 12],
-        ],
-        cSeed++,
-        3.0
-      );
-    }
-    for (let i = 0; i < 6; i++) {
-      const a = 0.5 + (i / 6) * 2.1;
-      addCrowdRoute(
-        [
-          [Math.cos(a) * 86, Math.sin(a) * 86],
-          [Math.cos(a + 0.35) * 86, Math.sin(a + 0.35) * 86],
-        ],
-        cSeed++,
-        2.2
-      );
-    }
-
-    // 5. 20 Dorfbewohner in Aschenbach & am Waldsee (20+ echte Anime-Bürger im Start-Dorf!)
-    const villageRoutes: [number, number][][] = [
-      [[-7.5, VILLAGE_Z + 18], [-7.5, VILLAGE_Z - 14]],
-      [[7.5, VILLAGE_Z - 12], [7.5, VILLAGE_Z + 20]],
-      [[-11.0, VILLAGE_Z + 6], [-20.0, VILLAGE_Z + 8]],
-      [[11.0, VILLAGE_Z + 8], [22.0, VILLAGE_Z + 6]],
-      [[-3.0, VILLAGE_Z + 26], [4.0, VILLAGE_Z + 26]],
-      [[-4.0, VILLAGE_Z - 24], [4.0, VILLAGE_Z - 24]],
-      [[LAKE_CX + LAKE_R + 5, LAKE_CZ - 6], [LAKE_CX + LAKE_R + 5, LAKE_CZ + 8]],
-      [[-2.5, VILLAGE_Z - 35], [-2.5, VILLAGE_Z - 64]],
-      [[-12.0, VILLAGE_Z - 10], [-22.0, VILLAGE_Z - 18]],
-      [[12.5, VILLAGE_Z - 8], [24.0, VILLAGE_Z - 14]],
-      [[-5.0, VILLAGE_Z + 8], [-5.0, VILLAGE_Z + 24]],
-      [[5.5, VILLAGE_Z + 22], [5.5, VILLAGE_Z - 6]],
-      [[LAKE_CX + LAKE_R + 8, LAKE_CZ + 14], [LAKE_CX + LAKE_R + 14, LAKE_CZ - 10]],
-      [[LAKE_CX + LAKE_R - 1.5, LAKE_CZ + 0.2], [LAKE_CX + LAKE_R + 4.5, LAKE_CZ + 0.2]],
-      [[-14.0, VILLAGE_Z + 22], [-4.0, VILLAGE_Z + 32]],
-      [[14.0, VILLAGE_Z + 24], [4.5, VILLAGE_Z + 33]],
-      [[2.5, VILLAGE_Z - 18], [2.5, VILLAGE_Z - 52]],
-      [[-23.0, VILLAGE_Z + 18], [-15.0, VILLAGE_Z + 26]],
-      [[23.0, VILLAGE_Z - 18], [15.0, VILLAGE_Z - 25]],
-      [[-18.0, VILLAGE_Z - 26], [-9.0, VILLAGE_Z - 32]],
-    ];
-    for (const vr of villageRoutes) {
-      addCrowdRoute(vr, cSeed++, 2.4);
-    }
-  }
-
-  // 7 Organische Anime-Crowd-InstancedMeshes (Loft + CatmullRomCurve3-Haare + Anime-Gesicht + Faltenkleidung)
-  const crowdCount = crowdAgents.length;
-  const crowdFaceTex = createAnimeFaceTexture({
-    skinHex: '#f6d8be',
-    eyeMainHex: '#3b6ea5',
-    eyeDarkHex: '#182848',
-    browHex: '#3a2a20',
-    expression: 'gentle',
+  spawnNPC({
+    id: 'castle_courtier_selene',
+    name: 'Hofdame Selene',
+    role: 'Königlicher Hof',
+    accentColor: '#f472b6',
+    modelUrl: 'models/npc_female.vrm',
+    x: -9.0,
+    z: 8.0,
+    baseYaw: 0.1,
+    poseStyle: 'stroll',
+    clothingTintHex: 0x86198f,
+    patrolPoints: [[-9.0, 8.0], [-9.0, 26.0]],
+    dialogue: [{ speaker: 'Hofdame Selene', role: 'Königlicher Hof', text: 'Goldene Sonnenstrahlen fluten durch die hohen Buntglasfenster der Thronhalle.' }],
   });
-  const crowdClothBundle = createClothingTexture({
-    baseHex: '#dedad2',
-    vestHex: '#8d7b68',
-    trimHex: '#d4b47c',
-    beltHex: '#3e291b',
-    pattern: 'villager',
-    seed: 11,
+  spawnNPC({
+    id: 'castle_knight_roderic',
+    name: 'Palastritter Roderic',
+    role: 'Orden der Flamme',
+    accentColor: '#ef4444',
+    modelUrl: 'models/npc_male.vrm',
+    x: 9.0,
+    z: 24.0,
+    baseYaw: -0.45,
+    poseStyle: 'guard_ready',
+    clothingTintHex: 0x7f1d1d,
+    hasHalberd: true,
+    dialogue: [{ speaker: 'Palastritter Roderic', role: 'Orden der Flamme', text: 'Nur ein wahrer Ritter bezwingt die Stufen zur oberen Zitadelle.' }],
+  });
+  spawnNPC({
+    id: 'castle_guard_courtyard_w',
+    name: 'Burghof-Wache Timo',
+    role: 'Königsgarde',
+    accentColor: '#dc2626',
+    modelUrl: 'models/npc_male.vrm',
+    x: -9.5,
+    z: 102.5,
+    baseYaw: 0.35,
+    poseStyle: 'guard_ready',
+    clothingTintHex: 0x881337,
+    hasHalberd: true,
+    dialogue: [{ speaker: 'Burghof-Wache Timo', role: 'Königsgarde', text: 'Die Königsbrücke verbindet die innere Metropole direkt mit diesem Burghof.' }],
+  });
+  spawnNPC({
+    id: 'castle_scribe_otto',
+    name: 'Hofgelehrter Otto',
+    role: 'Königlicher Chronist',
+    accentColor: '#fbbf24',
+    modelUrl: 'models/npc_merchant.vrm',
+    x: 8.8,
+    z: -4.0,
+    baseYaw: -0.5,
+    poseStyle: 'arms_crossed',
+    clothingTintHex: 0x4338ca,
+    dialogue: [{ speaker: 'Hofgelehrter Otto', role: 'Königlicher Chronist', text: 'Deine Taten am Hafensteg und am Südtor werden bereits in den Annalen verzeichnet.' }],
   });
 
-  const crowdTunicMat = createAnimeToonMaterial({
-    color: 0xffffff,
-    map: crowdClothBundle.map,
-    normalMap: crowdClothBundle.normalMap,
-    normalScale: 0.45,
-    roughness: 0.78,
-    rimColor: 0xffe4b5,
-    rimStrength: 0.42,
-  });
-  const crowdHeadMat = createAnimeToonMaterial({
-    color: 0xffffff,
-    map: crowdFaceTex,
-    roughness: 0.75,
-    rimColor: 0xffecd2,
-    rimStrength: 0.34,
-  });
-  const crowdHairMat = createAnimeToonMaterial({
-    color: 0xffffff,
-    roughness: 0.68,
-    rimColor: 0xffe8c2,
-    rimStrength: 0.48,
-  });
-  const crowdPantsMat = createAnimeToonMaterial({
-    color: 0xffffff,
-    roughness: 0.85,
-    rimColor: 0xd8c8b8,
-    rimStrength: 0.25,
-  });
-
-  const crowdTorsoInst = new THREE.InstancedMesh(createSculptedAnimeTorsoGeometry(), crowdTunicMat, crowdCount);
-  const crowdHeadInst = new THREE.InstancedMesh(createOrganicAnimeHeadGeometry(), crowdHeadMat, crowdCount);
-  const crowdHairShortInst = new THREE.InstancedMesh(createSculptedAnimeHairGeometry('short'), crowdHairMat, crowdCount);
-  const crowdHairLongInst = new THREE.InstancedMesh(createSculptedAnimeHairGeometry('long'), crowdHairMat, crowdCount);
-  const crowdLegLInst = new THREE.InstancedMesh(createSculptedAnimeLegBootGeometry(), crowdPantsMat, crowdCount);
-  const crowdLegRInst = new THREE.InstancedMesh(createSculptedAnimeLegBootGeometry(), crowdPantsMat, crowdCount);
-  const crowdArmInst = new THREE.InstancedMesh(createSculptedAnimeArmGeometry(), crowdTunicMat, crowdCount * 2);
-
-  for (const inst of [
-    crowdTorsoInst,
-    crowdHeadInst,
-    crowdHairShortInst,
-    crowdHairLongInst,
-    crowdLegLInst,
-    crowdLegRInst,
-    crowdArmInst,
-  ]) {
-    inst.castShadow = false;
-    inst.receiveShadow = true;
-    inst.frustumCulled = false;
-    worldGroup.add(inst);
-  }
-
-  const cTmpCol = new THREE.Color();
-  crowdAgents.forEach((ag, i) => {
-    crowdTorsoInst.setColorAt(i, cTmpCol.setHex(ag.tunicColor));
-    crowdHeadInst.setColorAt(i, cTmpCol.setHex(ag.skinColor));
-    crowdHairShortInst.setColorAt(i, cTmpCol.setHex(ag.hairColor));
-    crowdHairLongInst.setColorAt(i, cTmpCol.setHex(ag.hairColor));
-    crowdLegLInst.setColorAt(i, cTmpCol.setHex(ag.pantsColor));
-    crowdLegRInst.setColorAt(i, cTmpCol.setHex(ag.pantsColor));
-    crowdArmInst.setColorAt(i * 2, cTmpCol.setHex(ag.tunicColor));
-    crowdArmInst.setColorAt(i * 2 + 1, cTmpCol.setHex(ag.tunicColor));
-  });
-  for (const inst of [
-    crowdTorsoInst,
-    crowdHeadInst,
-    crowdHairShortInst,
-    crowdHairLongInst,
-    crowdLegLInst,
-    crowdLegRInst,
-    crowdArmInst,
-  ]) {
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  }
-
-  // Dynamischer 3-Slot VRM-Pool für allernächste Spaziergänger (< 20m, Med/High)
-  interface DynamicVRMSlot {
-    group: THREE.Group;
-    rig: VRMCharacterRig | null;
-    assignedIdx: number;
-    isFemale: boolean;
-  }
-  const dynamicVrmPool: DynamicVRMSlot[] = (
-    [
-      { url: 'models/npc_male.vrm', isFemale: false },
-      { url: 'models/npc_female.vrm', isFemale: true },
-      { url: 'models/npc_merchant.vrm', isFemale: false },
-    ] as const
-  ).map((spec) => {
-    const group = new THREE.Group();
-    group.visible = false;
-    worldGroup.add(group);
-    const slot: DynamicVRMSlot = { group, rig: null, assignedIdx: -1, isFemale: spec.isFemale };
-    void loadVRMCharacterFromUrl(spec.url, { targetHeight: 1.72, rimRole: 'npc' }).then((rig) => {
-      if (!rig) return;
-      slot.rig = rig;
-      group.add(rig.wrapper);
-    });
-    return slot;
-  });
 
   // =========================================================================
   // 12. GEGNER-SPAWNS (KAPITEL 2: SPÄHER VOR DEM SÜDTOR · KAPITEL 3: SCHLOSS-BOSS VAEL)
@@ -2916,10 +3096,7 @@ export function buildWorld(): WorldData {
       (r >= MOAT_OUTER_R && r <= CANAL1_INNER_R) ||
       (r >= CANAL1_OUTER_R && r <= CANAL2_INNER_R) ||
       (r >= CANAL2_OUTER_R && r <= OUTER_WALL_R + 2.5);
-    let baseH = inCity ? ISLAND_Y : 0;
-    if (!inCity && z > 495) {
-      baseH = Math.max(0, getCountrysideHeight(x, z));
-    }
+    const baseH = inCity ? ISLAND_Y : sampleTerrainMeshHeight(x, z);
 
     let bestH = -Infinity;
     let matched = false;
@@ -3009,7 +3186,7 @@ export function buildWorld(): WorldData {
     return 'Mühlenfelder vor dem Südtor';
   };
 
-  // Alle VRM-NPCs & Crowd-NPCs exakt auf Bodenhöhe setzen!
+  // Alle permanenten 36 VRM-NPCs exakt auf Bodenhöhe setzen!
   for (const npc of npcs) {
     const gy = getGroundHeight(npc.position.x, npc.position.z);
     npc.position.y = gy;
@@ -3018,12 +3195,9 @@ export function buildWorld(): WorldData {
       for (const pt of npc.patrolPoints) pt.y = getGroundHeight(pt.x, pt.z);
     }
   }
-  for (const ag of crowdAgents) {
-    ag.y = getGroundHeight(ag.x, ag.z);
-  }
 
   // =========================================================================
-  // 14. PERFORMANCE-PRESET, DISTANCE-LOD, GOD-RAYS & 118-CROWD-UPDATE-LOOP!
+  // 14. PERFORMANCE-PRESET, DISTANCE + FRUSTUM-LOD, GOD-RAYS & ENVIRONMENT
   // =========================================================================
   let currentQuality: GraphicsQuality = 'medium';
   const setGraphicsQuality = (quality: GraphicsQuality) => {
@@ -3034,20 +3208,14 @@ export function buildWorld(): WorldData {
     grassMesh.count = quality === 'high' ? maxGrassCount : Math.floor(maxGrassCount * 0.55);
     godRayMesh.visible = quality !== 'low';
     godRayMesh.count = quality === 'high' ? maxGodRays : Math.ceil(maxGodRays * 0.65);
-    if (quality === 'low') {
-      for (const slot of dynamicVrmPool) {
-        slot.assignedIdx = -1;
-        slot.group.visible = false;
-      }
-      for (const ag of crowdAgents) ag.boundVrmSlot = -1;
-    }
   };
 
   const tmpDummy = new THREE.Object3D();
   tmpDummy.rotation.order = 'YXZ';
+  const tmpChunkSphere = new THREE.Sphere(new THREE.Vector3(), 160);
   let frameCounter = 0;
 
-  const updateEnvironment = (elapsedTime: number, dt: number, playerPos?: THREE.Vector3) => {
+  const updateEnvironment = (elapsedTime: number, dt: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum) => {
     frameCounter += 1;
     canalWaterMat.timeUniform.value = elapsedTime;
     godRayMat.timeUniform.value = elapsedTime;
@@ -3055,14 +3223,20 @@ export function buildWorld(): WorldData {
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
 
-    // 1. DISTANCE-LOD & CULLING (< 90m Kleindetails, < 180m Architektur-Trim, Low = ohne Kleindetails!)
+    // 1. DISTANCE- + FRUSTUM-CULLING (< 90m Kleindetails, < 180m Architektur-Trim, außerhalb Sichtfeld = visible=false!)
     const propRange = currentQuality === 'low' ? 0 : currentQuality === 'high' ? 105 : 90;
     const detailRange = currentQuality === 'low' ? 110 : currentQuality === 'high' ? 200 : 180;
     for (const chunk of lodChunks) {
       const dist = Math.hypot(px - chunk.cx, pz - chunk.cz);
-      const sectorPad = chunk.cz > 900 ? 35 : 68;
-      chunk.propGroup.visible = propRange > 0 && dist < propRange + sectorPad;
-      chunk.detailGroup.visible = dist < detailRange + sectorPad;
+      const sectorPad = chunk.cz > 900 ? 45 : 78;
+      let inView = true;
+      if (frustum) {
+        tmpChunkSphere.center.set(chunk.cx, chunk.cz > 900 ? 8 : 14, chunk.cz);
+        tmpChunkSphere.radius = chunk.cz > 900 ? 115 : 225;
+        inView = frustum.intersectsSphere(tmpChunkSphere);
+      }
+      chunk.propGroup.visible = inView && propRange > 0 && dist < propRange + sectorPad;
+      chunk.detailGroup.visible = inView && dist < detailRange + sectorPad;
     }
 
     // 2. Schnellreise-Wegschreine animieren
@@ -3079,7 +3253,7 @@ export function buildWorld(): WorldData {
     if (frameCounter % 2 === 0) {
       for (let i = 0; i < boats.length; i++) {
         const b = boats[i];
-        tmpDummy.position.set(b.x, WATER_Y + 0.15 + Math.sin(elapsedTime * 1.8 + b.phase) * 0.06, b.z);
+        tmpDummy.position.set(b.x, (b.waterY ?? WATER_Y) + 0.15 + Math.sin(elapsedTime * 1.8 + b.phase) * 0.06, b.z);
         tmpDummy.rotation.set(0, b.ry, Math.sin(elapsedTime * 1.4 + b.phase) * 0.04);
         tmpDummy.scale.set(1, 1, 1);
         tmpDummy.updateMatrix();
@@ -3124,203 +3298,9 @@ export function buildWorld(): WorldData {
       }
       sparkMesh.instanceMatrix.needsUpdate = true;
     }
-
-    // 5. DYNAMISCHER 3-SLOT VRM-POOL FÜR DIE NÄCHSTEN BÜRGER (< 20m, nur Med/High)
-    const hideCrowdInst = (idx: number) => {
-      tmpDummy.scale.set(0, 0, 0);
-      tmpDummy.updateMatrix();
-      crowdTorsoInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdHeadInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdHairShortInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdHairLongInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdLegLInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdLegRInst.setMatrixAt(idx, tmpDummy.matrix);
-      crowdArmInst.setMatrixAt(idx * 2, tmpDummy.matrix);
-      crowdArmInst.setMatrixAt(idx * 2 + 1, tmpDummy.matrix);
-    };
-
-    let anyCrowdUpdated = false;
-    if (currentQuality !== 'low' && playerPos && frameCounter > 2) {
-      for (let sIdx = 0; sIdx < dynamicVrmPool.length; sIdx++) {
-        const slot = dynamicVrmPool[sIdx];
-        if (slot.assignedIdx >= 0) {
-          const ag = crowdAgents[slot.assignedIdx];
-          const d = Math.hypot(px - ag.x, pz - ag.z);
-          if (d > 22.0 || Math.abs((playerPos.y ?? 0) - ag.y) > 8.0) {
-            ag.boundVrmSlot = -1;
-            slot.assignedIdx = -1;
-            slot.group.visible = false;
-          }
-        }
-      }
-
-      if (frameCounter % 6 === 0) {
-        for (let sIdx = 0; sIdx < dynamicVrmPool.length; sIdx++) {
-          const slot = dynamicVrmPool[sIdx];
-          if (slot.assignedIdx >= 0 || !slot.rig) continue;
-          let bestIdx = -1;
-          let bestScore = Infinity;
-          for (let i = 0; i < crowdCount; i++) {
-            const ag = crowdAgents[i];
-            if (ag.boundVrmSlot >= 0) continue;
-            if (Math.abs((playerPos.y ?? 0) - ag.y) > 6.5) continue;
-            const d = Math.hypot(px - ag.x, pz - ag.z);
-            if (d > 20.0) continue;
-            const genderMismatch = (ag.gender === 'female') !== slot.isFemale ? 4.0 : 0.0;
-            const score = d + genderMismatch;
-            if (score < bestScore) {
-              bestScore = score;
-              bestIdx = i;
-            }
-          }
-          if (bestIdx >= 0) {
-            slot.assignedIdx = bestIdx;
-            crowdAgents[bestIdx].boundVrmSlot = sIdx;
-            slot.group.visible = true;
-            hideCrowdInst(bestIdx);
-            anyCrowdUpdated = true;
-          }
-        }
-      }
-    }
-
-    // 6. 118 ORGANISCH MODELLIERTE ANIME-CROWD-BÜRGER (DISTANZ-GESTAFFELT BEI 60 FPS!)
-    const crowdVisDist = currentQuality === 'low' ? 140 : currentQuality === 'high' ? 260 : 195;
-    for (let i = 0; i < crowdCount; i++) {
-      const ag = crowdAgents[i];
-      const dist = Math.hypot(px - ag.x, pz - ag.z);
-
-      const stepFrames = ag.boundVrmSlot >= 0 ? 1 : dist < 45 ? 1 : dist < 110 ? 3 : 10;
-      if (frameCounter > 2 && (frameCounter + i) % stepFrames !== 0) continue;
-      anyCrowdUpdated = true;
-
-      const effDt = Math.min(0.2, dt * stepFrames);
-      const target = ag.waypoints[ag.wpIdx];
-      const dx = target[0] - ag.x;
-      const dz = target[1] - ag.z;
-      const dToWp = Math.hypot(dx, dz);
-
-      if (dToWp > 0.4) {
-        ag.isMoving = true;
-        const step = Math.min(dToWp, ag.speed * effDt);
-        ag.x += (dx / dToWp) * step;
-        ag.z += (dz / dToWp) * step;
-        ag.y = getGroundHeight(ag.x, ag.z);
-        ag.yaw = Math.atan2(dx, dz);
-        ag.stride += effDt * ag.speed * 3.8;
-      } else {
-        ag.isMoving = false;
-        ag.waitTimer += effDt;
-        if (ag.waitTimer >= ag.maxWait) {
-          ag.waitTimer = 0;
-          ag.wpIdx = (ag.wpIdx + 1) % ag.waypoints.length;
-        }
-      }
-
-      if (ag.boundVrmSlot >= 0) {
-        const slot = dynamicVrmPool[ag.boundVrmSlot];
-        if (slot && slot.rig) {
-          hideCrowdInst(i);
-          slot.group.position.set(ag.x, ag.y, ag.z);
-          slot.group.rotation.y = ag.yaw;
-          slot.rig.animator.update({
-            dt: effDt,
-            elapsed: elapsedTime + ag.phase,
-            moveSpeedNormalized: ag.isMoving ? 0.56 : 0,
-            actualGroundSpeed: ag.isMoving ? ag.speed : 0,
-            isGrounded: true,
-            verticalVelocity: 0,
-            actionState: ag.isMoving ? 'walk' : 'idle',
-            attackProgress: 0,
-            comboStep: 1,
-            isShadowAiming: false,
-            hasSwordInHand: false,
-            poseStyle: ag.gender === 'female' ? 'idle_relaxed' : 'arms_crossed',
-            skipSpringUpdate: false,
-          });
-          continue;
-        }
-      }
-
-      if (dist > crowdVisDist) {
-        hideCrowdInst(i);
-        continue;
-      }
-
-      const s = ag.scale;
-      const swing = ag.isMoving ? Math.sin(ag.stride + ag.phase) * 0.44 : 0;
-      const bob = ag.isMoving ? Math.abs(Math.sin(ag.stride + ag.phase)) * 0.036 : Math.sin(elapsedTime * 2.1 + ag.phase) * 0.008;
-      const cosY = Math.cos(ag.yaw);
-      const sinY = Math.sin(ag.yaw);
-
-      // Torso (Hüfte y = 0.78 * s)
-      tmpDummy.position.set(ag.x, ag.y + (0.78 + bob) * s, ag.z);
-      tmpDummy.rotation.set(ag.isMoving ? 0.065 : 0.015, ag.yaw, 0);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdTorsoInst.setMatrixAt(i, tmpDummy.matrix);
-
-      // Kopf + geschwungene 3D-Haare (Halsansatz y = 1.38 * s)
-      tmpDummy.position.set(ag.x, ag.y + (1.38 + bob) * s, ag.z);
-      tmpDummy.rotation.set(ag.isMoving ? 0.03 : Math.sin(elapsedTime * 0.8 + ag.phase) * 0.04, ag.yaw + Math.sin(elapsedTime * 0.5 + ag.phase) * 0.12, 0);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdHeadInst.setMatrixAt(i, tmpDummy.matrix);
-      if (ag.hairStyle === 'short') {
-        crowdHairShortInst.setMatrixAt(i, tmpDummy.matrix);
-        tmpDummy.scale.set(0, 0, 0);
-        tmpDummy.updateMatrix();
-        crowdHairLongInst.setMatrixAt(i, tmpDummy.matrix);
-      } else {
-        crowdHairLongInst.setMatrixAt(i, tmpDummy.matrix);
-        tmpDummy.scale.set(0, 0, 0);
-        tmpDummy.updateMatrix();
-        crowdHairShortInst.setMatrixAt(i, tmpDummy.matrix);
-      }
-
-      // Organische Beine + Stiefel (Hüfte y = 0.78*s, Sohle exakt bei ag.y)
-      const hipX = 0.092 * s;
-      const kneeLiftL = ag.isMoving ? Math.max(0, Math.sin(ag.stride + ag.phase)) * 0.045 * s : 0;
-      const kneeLiftR = ag.isMoving ? Math.max(0, -Math.sin(ag.stride + ag.phase)) * 0.045 * s : 0;
-      tmpDummy.position.set(ag.x + cosY * hipX, ag.y + 0.78 * s + kneeLiftL, ag.z - sinY * hipX);
-      tmpDummy.rotation.set(-swing, ag.yaw, 0);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdLegLInst.setMatrixAt(i, tmpDummy.matrix);
-
-      tmpDummy.position.set(ag.x - cosY * hipX, ag.y + 0.78 * s + kneeLiftR, ag.z + sinY * hipX);
-      tmpDummy.rotation.set(swing, ag.yaw, 0);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdLegRInst.setMatrixAt(i, tmpDummy.matrix);
-
-      // Organische Arme (Schulter y = 1.27 * s)
-      const shX = 0.22 * s;
-      tmpDummy.position.set(ag.x + cosY * shX, ag.y + (1.27 + bob) * s, ag.z - sinY * shX);
-      tmpDummy.rotation.set(swing * 0.85, ag.yaw, 0.1);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdArmInst.setMatrixAt(i * 2, tmpDummy.matrix);
-
-      tmpDummy.position.set(ag.x - cosY * shX, ag.y + (1.27 + bob) * s, ag.z + sinY * shX);
-      tmpDummy.rotation.set(-swing * 0.85, ag.yaw, -0.1);
-      tmpDummy.scale.set(s, s, s);
-      tmpDummy.updateMatrix();
-      crowdArmInst.setMatrixAt(i * 2 + 1, tmpDummy.matrix);
-    }
-
-    if (anyCrowdUpdated) {
-      crowdTorsoInst.instanceMatrix.needsUpdate = true;
-      crowdHeadInst.instanceMatrix.needsUpdate = true;
-      crowdHairShortInst.instanceMatrix.needsUpdate = true;
-      crowdHairLongInst.instanceMatrix.needsUpdate = true;
-      crowdLegLInst.instanceMatrix.needsUpdate = true;
-      crowdLegRInst.instanceMatrix.needsUpdate = true;
-      crowdArmInst.instanceMatrix.needsUpdate = true;
-    }
   };
 
-  // Einmal vorab initialisieren, damit alle 118 Anime-Bürger ab Frame 1 sauber geerdet stehen!
+  // Einmal vorab initialisieren, damit Effekte ab Frame 1 sauber platziert sind!
   updateEnvironment(0, 0.016, playerSpawn);
 
   const questGuide = npcs.find((n) => n.id === 'quest_guide');

@@ -35,6 +35,7 @@ export interface EnemyEntity {
   hasDealtAttackHit: boolean;
   telegraphRing: THREE.Mesh;
   vrmRig?: VRMCharacterRig;
+  hasInitialPose?: boolean;
   flashMaterials: (THREE.Material & { color?: THREE.Color })[];
   baseColors: THREE.Color[];
 }
@@ -78,9 +79,27 @@ interface PhantomAfterimage {
   lifetime: number;
 }
 
+interface ShadowWaveProjectile {
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  coreMat: THREE.MeshBasicMaterial;
+  wakeMat: THREE.MeshBasicMaterial;
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  speed: number;
+  traveled: number;
+  maxRange: number;
+  age: number;
+  lifetime: number;
+  attackPower: number;
+  hasAmbushBuff: boolean;
+  hitEnemyIds: Set<string>;
+  trailAccum: number;
+}
+
 /**
  * Verwaltet taktische Gegner-KI (Kapitel-2-Späher & mehrphasiger Schloss-Boss Vael),
- * Kampf-Skills (3-Hit-Kombo, Q Schattenhieb, E Schattenvorstoß inkl. Nachbildern,
+ * Kampf-Skills (3-Hit-Kombo, Q Schattenwelle, E Schattenvorstoß inkl. Nachbildern,
  * R Domäne der Schatten), Schatten-Teleportation & performante Partikel-VFX.
  */
 export class CombatAndVFXSystem {
@@ -93,6 +112,8 @@ export class CombatAndVFXSystem {
   private readonly particles: Particle[] = [];
   private readonly shockwaves: ShockwaveRing[] = [];
   private readonly afterimages: PhantomAfterimage[] = [];
+  private readonly projectiles: ShadowWaveProjectile[] = [];
+  private readonly tmpEnemySphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
   private graphicsQuality: GraphicsQuality = 'medium';
 
   // Dezenter dunkler Schatten-Zielkreis & schlanke Schatten-Linie
@@ -212,7 +233,7 @@ export class CombatAndVFXSystem {
       opacity: 0.65,
     });
     this.arcLine = new THREE.Line(arcGeo, this.arcMaterial);
-    this.arcLine.frustumCulled = false;
+    this.arcLine.frustumCulled = true;
     this.arcLine.visible = false;
     this.scene.add(this.arcLine);
 
@@ -578,38 +599,198 @@ export class CombatAndVFXSystem {
   }
 
   // -------------------------------------------------------------------------
-  // 2. [Q] Schattenhieb (Shadow Cleave — Weiter Rundum-Schlag + Schockwelle)
+  // 2. [Q] Schattenwelle — Fliegende dunkelviolette Energie-Sichel (28m Range!)
   // -------------------------------------------------------------------------
 
-  public executeSkillQ_ShadowCleave(
+  private createHorizontalCrescentGeo(innerR: number, outerR: number, arcRad: number, segs = 22): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const theta = (t - 0.5) * arcRad;
+      const sinT = Math.sin(t * Math.PI);
+      const rIn = THREE.MathUtils.lerp(outerR, innerR, sinT);
+      const sx = Math.sin(theta);
+      const sz = Math.cos(theta);
+      positions.push(sx * outerR, 0, sz * outerR);
+      positions.push(sx * rIn, 0, sz * rIn);
+      uvs.push(t, 1, t, 0);
+      if (i < segs) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
+  public spawnSkillQ_ShadowWave(
     playerPos: THREE.Vector3,
     playerYaw: number,
     attackPower: number,
     hasAmbushBuff: boolean
+  ): void {
+    const forward = new THREE.Vector3(Math.sin(playerYaw), 0, Math.cos(playerYaw));
+    const spawnPos = playerPos.clone().addScaledVector(forward, 1.3);
+    spawnPos.y += 1.15;
+
+    const group = new THREE.Group();
+    group.position.copy(spawnPos);
+    group.rotation.y = playerYaw;
+
+    const wakeMat = new THREE.MeshBasicMaterial({
+      color: 0x12061f,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x8b2cf5,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xf5edff,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const wakeMesh = new THREE.Mesh(this.createHorizontalCrescentGeo(0.65, 1.95, 1.8), wakeMat);
+    wakeMesh.position.y = -0.04;
+    const outerMesh = new THREE.Mesh(this.createHorizontalCrescentGeo(1.08, 2.25, 1.95), outerMat);
+    const coreMesh = new THREE.Mesh(this.createHorizontalCrescentGeo(1.66, 2.12, 1.72), coreMat);
+    coreMesh.position.y = 0.03;
+
+    group.add(wakeMesh, outerMesh, coreMesh);
+    this.scene.add(group);
+
+    this.projectiles.push({
+      group,
+      outerMat,
+      coreMat,
+      wakeMat,
+      position: spawnPos,
+      direction: forward.clone(),
+      speed: 34.0,
+      traveled: 0,
+      maxRange: 28.0,
+      age: 0,
+      lifetime: 0.86,
+      attackPower,
+      hasAmbushBuff,
+      hitEnemyIds: new Set<string>(),
+      trailAccum: 0,
+    });
+
+    this.spawnShadowBurst(spawnPos, 20, true, true);
+  }
+
+  public updateProjectiles(
+    worldDt: number,
+    colliders: BoxCollider[],
+    getGroundHeight: (x: number, z: number) => number
   ): PlayerHitEvent[] {
     const events: PlayerHitEvent[] = [];
-    const forward = new THREE.Vector3(Math.sin(playerYaw), 0, Math.cos(playerYaw));
-    const radius = 5.8;
+    if (worldDt <= 0 || this.projectiles.length === 0) return events;
 
-    this.spawnShockwave(playerPos.clone().setY(playerPos.y + 0.16), 5.6, 0x9333ea);
-    this.spawnShadowBurst(playerPos.clone().addScaledVector(forward, 1.6).add(new THREE.Vector3(0, 1.0, 0)), 26, true, true);
+    const removeProjectile = (idx: number) => {
+      const p = this.projectiles[idx];
+      this.scene.remove(p.group);
+      p.group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+      });
+      p.outerMat.dispose();
+      p.coreMat.dispose();
+      p.wakeMat.dispose();
+      this.projectiles.splice(idx, 1);
+    };
 
-    for (const enemy of this.enemies) {
-      if (enemy.state === 'dead') continue;
-      const toEnemy = this.tmpVec.subVectors(enemy.position, playerPos);
-      const horiz = Math.hypot(toEnemy.x, toEnemy.z);
-      if (horiz > radius || Math.abs(toEnemy.y) > 2.8) continue;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      const prevX = proj.position.x;
+      const prevZ = proj.position.z;
+      const stepDist = proj.speed * worldDt;
+      const nextX = prevX + proj.direction.x * stepDist;
+      const nextZ = prevZ + proj.direction.z * stepDist;
 
-      const dir = this.tmpDir.set(toEnemy.x, 0, toEnemy.z);
-      if (dir.lengthSq() > 0.0001) dir.normalize();
-      // 260° weiter Kegel vor & seitlich des Spielers
-      if (horiz > 1.2 && forward.dot(dir) < -0.58) continue;
+      proj.position.x = nextX;
+      proj.position.z = nextZ;
+      const gy = getGroundHeight(nextX, nextZ);
+      proj.position.y = Math.max(gy + 1.12, THREE.MathUtils.lerp(proj.position.y, gy + 1.15, Math.min(1, worldDt * 12)));
+      proj.traveled += stepDist;
+      proj.age += worldDt;
+      proj.group.position.copy(proj.position);
 
-      const variance = 0.94 + Math.random() * 0.14;
-      let damage = Math.round(attackPower * 2.25 * variance);
-      if (hasAmbushBuff) damage = Math.round(damage * 1.85);
+      // Solide Wand-/Gebäude-Kollision prüfen
+      let hitWall = false;
+      for (const c of colliders) {
+        if (proj.position.y >= c.maxY - 0.15 || proj.position.y + 0.4 <= c.minY) continue;
+        if (nextX > c.minX - 0.45 && nextX < c.maxX + 0.45 && nextZ > c.minZ - 0.45 && nextZ < c.maxZ + 0.45) {
+          hitWall = true;
+          break;
+        }
+      }
 
-      events.push(this.applyDamageToEnemy(enemy, damage, dir, 11.2, true, hasAmbushBuff, true, 0.62, 42));
+      // Gegner entlang der Flugstrecke durchschneiden (Segment-Distanz <= 2.35m)
+      const segX = nextX - prevX;
+      const segZ = nextZ - prevZ;
+      const segLenSq = segX * segX + segZ * segZ;
+      for (const enemy of this.enemies) {
+        if (enemy.state === 'dead' || proj.hitEnemyIds.has(enemy.id)) continue;
+        let tClosest = 0;
+        if (segLenSq > 0.00001) {
+          tClosest = THREE.MathUtils.clamp(((enemy.position.x - prevX) * segX + (enemy.position.z - prevZ) * segZ) / segLenSq, 0, 1);
+        }
+        const closestX = prevX + segX * tClosest;
+        const closestZ = prevZ + segZ * tClosest;
+        const segDist = Math.hypot(enemy.position.x - closestX, enemy.position.z - closestZ);
+        if (segDist <= 2.35 && Math.abs(enemy.position.y + 1.0 - proj.position.y) <= 2.6) {
+          proj.hitEnemyIds.add(enemy.id);
+          const variance = 0.94 + Math.random() * 0.14;
+          let damage = Math.round(proj.attackPower * 2.35 * variance);
+          if (proj.hasAmbushBuff) damage = Math.round(damage * 1.85);
+          events.push(
+            this.applyDamageToEnemy(enemy, damage, proj.direction, 9.5, true, proj.hasAmbushBuff, true, 0.55, 42)
+          );
+        }
+      }
+
+      proj.trailAccum += worldDt;
+      if (proj.trailAccum >= 0.035) {
+        proj.trailAccum = 0;
+        this.spawnShadowBurst(proj.position, 4, true, false);
+      }
+
+      const lifeT = Math.max(proj.age / proj.lifetime, proj.traveled / proj.maxRange);
+      if (lifeT > 0.75) {
+        const fade = THREE.MathUtils.clamp((1 - lifeT) / 0.25, 0, 1);
+        proj.outerMat.opacity = 0.88 * fade;
+        proj.coreMat.opacity = 0.95 * fade;
+        proj.wakeMat.opacity = 0.72 * fade;
+      }
+
+      if (hitWall || proj.traveled >= proj.maxRange || proj.age >= proj.lifetime) {
+        if (hitWall) {
+          this.spawnShadowBurst(proj.position, 14, true, false);
+          this.spawnShockwave(proj.position.clone().setY(gy + 0.14), 2.8, 0x9333ea);
+        }
+        removeProjectile(i);
+      }
     }
 
     return events;
@@ -769,9 +950,10 @@ export class CombatAndVFXSystem {
     playerPos: THREE.Vector3,
     colliders: BoxCollider[],
     getGroundHeight: (x: number, z: number) => number,
-    onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void
+    onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void,
+    frustum?: THREE.Frustum
   ): void {
-    const maxVisDist = this.graphicsQuality === 'low' ? 54 : this.graphicsQuality === 'high' ? 125 : 82;
+    const maxVisDist = 140;
 
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') {
@@ -1068,30 +1250,37 @@ export class CombatAndVFXSystem {
         enemy.yaw = this.lerpAngle(enemy.yaw, targetYaw, Math.min(1, worldDt * 9));
       }
 
-      // Sichtbarkeits- & Schatten-Culling für stabile Laptop-FPS, dabei JEDE Frame flüssige VRM-Animation für sichtbare Gegner!
-      const visRadius = enemy.isBoss ? Math.max(maxVisDist, 125) : maxVisDist;
-      const isVisible = distToPlayer < visRadius;
+      // Frustum- & Distanz-Culling (<= 140m & im Kamerabild) + VRM-Skelett-Pause > 30m (nach 1× Initial-Pose)
+      const inFrustum = frustum
+        ? (this.tmpEnemySphere.center.set(enemy.position.x, enemy.position.y + 1.05, enemy.position.z),
+          (this.tmpEnemySphere.radius = enemy.isBoss ? 2.6 : 1.7),
+          frustum.intersectsSphere(this.tmpEnemySphere))
+        : true;
+      const isVisible = distToPlayer <= maxVisDist && inFrustum;
       enemy.group.visible = isVisible;
 
       if (isVisible && enemy.vrmRig) {
         enemy.vrmRig.setShadowCasting(this.graphicsQuality !== 'low' && distToPlayer < 26);
-        enemy.animAccum = 0;
-        enemy.vrmRig.animator.update({
-          dt: worldDt,
-          elapsed: worldElapsed,
-          moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
-          actualGroundSpeed: moveSpeed,
-          isGrounded: true,
-          verticalVelocity: 0,
-          actionState: moveSpeed > 0.12 ? (moveSpeed < 2.6 ? 'walk' : 'run') : 'idle',
-          attackProgress: 0,
-          comboStep: 1,
-          isShadowAiming: false,
-          hasSwordInHand: true,
-          enemyPose,
-          enemyPoseProgress,
-          skipSpringUpdate: distToPlayer > 26,
-        });
+        if (!enemy.hasInitialPose || distToPlayer <= 30.0) {
+          enemy.hasInitialPose = true;
+          enemy.animAccum = 0;
+          enemy.vrmRig.animator.update({
+            dt: worldDt,
+            elapsed: worldElapsed,
+            moveSpeedNormalized: Math.min(1, moveSpeed / 4.4),
+            actualGroundSpeed: moveSpeed,
+            isGrounded: true,
+            verticalVelocity: 0,
+            actionState: moveSpeed > 0.12 ? (moveSpeed < 2.6 ? 'walk' : 'run') : 'idle',
+            attackProgress: 0,
+            comboStep: 1,
+            isShadowAiming: false,
+            hasSwordInHand: true,
+            enemyPose,
+            enemyPoseProgress,
+            skipSpringUpdate: distToPlayer > 22,
+          });
+        }
       }
 
       enemy.group.position.copy(enemy.position);
@@ -1183,7 +1372,7 @@ export class CombatAndVFXSystem {
     const end = this.tmpDir.copy(targetPos).add(new THREE.Vector3(0, 0.14, 0));
     const dist = start.distanceTo(end);
     this.tmpMid.addVectors(start, end).multiplyScalar(0.5);
-    this.tmpMid.y += Math.min(3.4, 0.9 + dist * 0.16);
+    this.tmpMid.y += Math.min(5.2, 1.0 + dist * 0.16);
 
     for (let i = 0; i <= this.arcSegments; i++) {
       const t = i / this.arcSegments;
@@ -1193,6 +1382,7 @@ export class CombatAndVFXSystem {
       this.arcPositions[i * 3 + 2] = inv * inv * start.z + 2 * inv * t * this.tmpMid.z + t * t * end.z;
     }
     this.arcLine.geometry.attributes.position.needsUpdate = true;
+    this.arcLine.geometry.computeBoundingSphere();
   }
 
   public spawnShadowBurst(origin: THREE.Vector3, count: number, subtleVioletHint: boolean, useRealTime = true): void {

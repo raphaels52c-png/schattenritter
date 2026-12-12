@@ -88,6 +88,7 @@ export interface NPCData {
   patrolWait: number;
   walkSpeed: number;
   animAccum: number;
+  hasInitialPose?: boolean;
   animator?: NPCAnimatorHook;
   setShadowCasting?: (enabled: boolean) => void;
   dialogue: NPCDialogueLine[];
@@ -142,7 +143,7 @@ export interface WorldData {
     banners: BannerRef[];
     questDiamond?: THREE.Mesh;
     setGraphicsQuality: (quality: GraphicsQuality) => void;
-    updateEnvironment: (elapsedTime: number, dt: number, playerPos?: THREE.Vector3) => void;
+    updateEnvironment: (elapsedTime: number, dt: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum) => void;
   };
   getGroundHeight: (x: number, z: number) => number;
   isWater: (x: number, z: number) => boolean;

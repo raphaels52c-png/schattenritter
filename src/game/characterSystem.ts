@@ -260,7 +260,7 @@ function enqueueBackgroundVRM<T>(task: () => Promise<T>): Promise<T | null> {
   const result = backgroundVRMQueue.then(async () => {
     await gateRef;
     if (capturedGen !== activeLoadGeneration) return null;
-    await new Promise<void>((r) => window.setTimeout(r, 65));
+    await new Promise<void>((r) => window.setTimeout(r, 15));
     if (capturedGen !== activeLoadGeneration) return null;
     return task();
   });
@@ -1235,12 +1235,15 @@ function mergeVRMStaticSkinnedPrimitives(root: THREE.Object3D, shadowMeshes: THR
 
     mergedGeo.computeBoundingBox();
     mergedGeo.computeBoundingSphere();
+    if (mergedGeo.boundingSphere) {
+      mergedGeo.boundingSphere.radius = Math.max(mergedGeo.boundingSphere.radius * 1.45, 1.35);
+    }
 
     const mergedMesh = new THREE.SkinnedMesh(mergedGeo, first.material);
     mergedMesh.name = `${first.name || 'Merged'}_Batched`;
     mergedMesh.castShadow = first.castShadow;
     mergedMesh.receiveShadow = first.receiveShadow;
-    mergedMesh.frustumCulled = false;
+    mergedMesh.frustumCulled = true;
     mergedMesh.bind(first.skeleton, first.bindMatrix.clone());
 
     parent.add(mergedMesh);
@@ -1284,7 +1287,14 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
       const mesh = obj as THREE.Mesh;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
+      if (mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        if (mesh.geometry.boundingSphere && (mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          mesh.geometry.boundingSphere.radius = Math.max(mesh.geometry.boundingSphere.radius * 1.45, 1.35);
+        }
+      }
+      mesh.frustumCulled = true;
 
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const isOutlineOnlyMesh =
@@ -1698,11 +1708,19 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     rimStrength: 0.56,
   });
   const darkSteelMat = createAnimeToonMaterial({
-    color: 0x323642,
+    color: 0x3b404d,
     map: ironTex,
-    roughness: 0.3,
-    rimColor: 0xd0b8ff,
-    rimStrength: 0.62,
+    roughness: 0.78,
+    rimColor: 0xc2b0ec,
+    rimStrength: 0.42,
+  });
+  const matteMailMat = createAnimeToonMaterial({
+    color: 0x26242c,
+    map: ironTex,
+    roughness: 0.90,
+    rimColor: 0xa69cc0,
+    rimStrength: 0.24,
+    side: THREE.DoubleSide,
   });
   const soleMat = createAnimeToonMaterial({
     color: 0x221c1e,
@@ -1746,8 +1764,8 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   });
 
   // -------------------------------------------------------------------------
-  // 0. ENG ANLIEGENDER, KANTIGER DUNKLER STAHL-VISIERHELM (KEINE HÖRNER!)
-  //    + GESCHLOSSENER DUNKLER KRAGEN & HALSBERGE (KEIN HALS-SPALT!)
+  // 0. SCHMALER, KANTIGER MATTE-STAHL GOTISCHER RITTERHELM (KEIN PLAYMOBIL-TOPF!)
+  //    Facettiertes Visier mit spitzem Kiel, violettem Augenschlitz & engem Kettenkragen
   // -------------------------------------------------------------------------
   {
     const helmGroup = new THREE.Group();
@@ -1755,115 +1773,141 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
     // 0a. Tief verschatteter Innenkern
     const innerShadow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.104, 14, 10),
-      new THREE.MeshBasicMaterial({ color: 0x07050c })
+      new THREE.DodecahedronGeometry(0.084, 0),
+      new THREE.MeshBasicMaterial({ color: 0x06040a })
     );
-    innerShadow.scale.set(0.9, 1.0, 0.96);
-    innerShadow.position.set(0, 0.012, f * 0.008);
+    innerShadow.scale.set(0.92, 1.05, 1.02);
+    innerShadow.position.set(0, 0.008, f * 0.008);
     helmGroup.add(innerShadow);
 
-    // 0b. Eng anliegende, kantig facettierte Stahl-Helmschale (8-Segment-Facetten, KEINE Hörner!)
-    const domeGeo = new THREE.SphereGeometry(0.114, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    const dome = new THREE.Mesh(domeGeo, darkSteelMat);
-    dome.scale.set(0.91, 1.02, 1.08);
-    dome.position.set(0, 0.032, -f * 0.006);
-    dome.castShadow = true;
-    const domeOut = new THREE.Mesh(domeGeo, outlineMat);
-    domeOut.scale.setScalar(1.035);
-    dome.add(domeOut);
-    helmGroup.add(dome);
-
-    // Scharfer Brauen-Schutz & geschwungener Nackenschurz
-    const browPlate = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.024, 0.052), ironArmorMat);
-    browPlate.position.set(0, 0.038, f * 0.098);
-    browPlate.rotation.x = f * 0.24;
-    browPlate.castShadow = true;
-    helmGroup.add(browPlate);
-
-    const neckGuard = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.105, 0.122, 0.105, 8, 1, true, -Math.PI * 0.45, Math.PI * 0.9),
-      darkSteelMat
+    // 0b. Schmale, scharf facettierte Schaller-/Armet-Helmschale (Flat-Facetted Steel)
+    const skullLoftRaw = createSmoothedLoftGeometry(
+      [
+        { y: -0.048, rx: 0.082, rz: 0.106, oz: -f * 0.018 },
+        { y: -0.002, rx: 0.088, rz: 0.105, oz: -f * 0.012 },
+        { y: 0.054, rx: 0.083, rz: 0.102, oz: -f * 0.008 },
+        { y: 0.098, rx: 0.058, rz: 0.088, oz: -f * 0.006 },
+        { y: 0.128, rx: 0.018, rz: 0.062, oz: -f * 0.004 },
+      ],
+      8,
+      0,
+      true,
+      true
     );
-    neckGuard.position.set(0, -0.04, -f * 0.02);
-    neckGuard.rotation.y = isVRM0 ? 0 : Math.PI;
-    neckGuard.rotation.x = -f * 0.22;
-    neckGuard.castShadow = true;
-    helmGroup.add(neckGuard);
+    const skullGeo = skullLoftRaw.toNonIndexed();
+    skullLoftRaw.dispose();
+    skullGeo.computeVertexNormals();
 
-    // Kantiger geschmiedeter Mittelgrat
-    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.026, 0.21), ironArmorMat);
-    ridge.position.set(0, 0.138, -f * 0.008);
-    ridge.rotation.x = f * 0.1;
-    helmGroup.add(ridge);
+    const skullMesh = new THREE.Mesh(skullGeo, darkSteelMat);
+    skullMesh.castShadow = true;
+    const skullOut = new THREE.Mesh(skullGeo, outlineMat);
+    skullOut.scale.setScalar(1.024);
+    skullMesh.add(skullOut);
+    helmGroup.add(skullMesh);
 
-    // 0c. Kantiges, enges Stahl-Visier mit schmalem glimmend violettem Augenschlitz
-    const visorUpper = new THREE.Mesh(new THREE.ConeGeometry(0.084, 0.108, 4), darkSteelMat);
-    visorUpper.position.set(0, 0.03, f * 0.098);
-    visorUpper.rotation.x = f * (Math.PI * 0.46);
+    // Schmaler, scharfkantiger Scheitelkiel von Stirn bis Nacken
+    const crestGeo = new THREE.BoxGeometry(0.012, 0.022, 0.175);
+    const crest = new THREE.Mesh(crestGeo, darkSteelMat);
+    crest.position.set(0, 0.125, -f * 0.01);
+    crest.rotation.x = f * 0.08;
+    crest.castShadow = true;
+    helmGroup.add(crest);
+
+    // Schräger Schaller-Nackenschirm (kein runder Topf, sauberer hinterer Abschlag)
+    const napeTailRaw = createSmoothedLoftGeometry(
+      [
+        { y: -0.062, rx: 0.082, rz: 0.048, oz: -f * 0.095 },
+        { y: -0.028, rx: 0.084, rz: 0.042, oz: -f * 0.072 },
+        { y: 0.004, rx: 0.082, rz: 0.036, oz: -f * 0.052 },
+      ],
+      6,
+      0,
+      true,
+      true
+    );
+    const napeTailGeo = napeTailRaw.toNonIndexed();
+    napeTailRaw.dispose();
+    napeTailGeo.computeVertexNormals();
+    const napeTail = new THREE.Mesh(napeTailGeo, darkSteelMat);
+    napeTail.castShadow = true;
+    helmGroup.add(napeTail);
+
+    // Spitz nach vorn geneigter Stirnschirm über dem Augenschlitz
+    const browBeak = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.056, 4), darkSteelMat);
+    browBeak.position.set(0, 0.036, f * 0.086);
+    browBeak.rotation.x = f * (Math.PI * 0.44);
+    browBeak.rotation.y = Math.PI / 4;
+    browBeak.scale.set(1.08, 0.92, 0.42);
+    browBeak.castShadow = true;
+    helmGroup.add(browBeak);
+
+    // Spitzes, scharf gekantetes Hundsgugel- / Rittervisier (flache schräge Seitenflächen!)
+    const visorUpper = new THREE.Mesh(new THREE.ConeGeometry(0.074, 0.092, 4), darkSteelMat);
+    visorUpper.position.set(0, 0.018, f * 0.095);
+    visorUpper.rotation.x = f * (Math.PI * 0.47);
     visorUpper.rotation.y = Math.PI / 4;
-    visorUpper.scale.set(1.02, 0.88, 0.54);
+    visorUpper.scale.set(1.04, 0.86, 0.48);
     visorUpper.castShadow = true;
     helmGroup.add(visorUpper);
 
-    const visorLower = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.122, 4), darkSteelMat);
-    visorLower.position.set(0, -0.04, f * 0.092);
-    visorLower.rotation.x = f * (Math.PI * 0.56);
+    const visorLower = new THREE.Mesh(new THREE.ConeGeometry(0.076, 0.115, 4), darkSteelMat);
+    visorLower.position.set(0, -0.044, f * 0.088);
+    visorLower.rotation.x = f * (Math.PI * 0.57);
     visorLower.rotation.y = Math.PI / 4;
-    visorLower.scale.set(0.98, 0.94, 0.68);
+    visorLower.scale.set(0.96, 0.95, 0.62);
     visorLower.castShadow = true;
     helmGroup.add(visorLower);
 
-    // Geschlossener Kinn- & Kehlenschutz (kein Gesicht oder Hals darunter sichtbar!)
-    const bevor = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.082, 0.115, 8), darkSteelMat);
-    bevor.position.set(0, -0.068, f * 0.018);
-    bevor.scale.set(0.95, 1.0, 1.06);
-    helmGroup.add(bevor);
-
-    // Schmale Wangenplatten
+    // Kantige Wangenschienen für sauberes, schlankes Profil
     for (const side of [-1, 1]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.108, 0.095), darkSteelMat);
-      cheek.position.set(side * 0.09, -0.026, f * 0.038);
-      cheek.rotation.y = side * f * 0.34;
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.088, 0.092), darkSteelMat);
+      cheek.position.set(side * 0.078, -0.032, f * 0.036);
+      cheek.rotation.y = side * f * 0.36;
+      cheek.rotation.z = -side * 0.08;
       cheek.castShadow = true;
       helmGroup.add(cheek);
     }
 
-    // Schmaler Augenschlitz mit geheimnisvollem violetten Schimmer
-    const slitDark = new THREE.Mesh(
-      new THREE.BoxGeometry(0.116, 0.013, 0.014),
-      new THREE.MeshBasicMaterial({ color: 0x05030a })
-    );
-    slitDark.position.set(0, 0.006, f * 0.122);
-    helmGroup.add(slitDark);
-
-    const eyeGlowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.45, 0.68, 2.2),
-    });
+    // Schmaler V-förmiger Augenschlitz mit feinem violetten Glimmen tief im Visier
     for (const side of [-1, 1]) {
-      const eyeDot = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.007, 0.008), eyeGlowMat);
-      eyeDot.position.set(side * 0.031, 0.006, f * 0.126);
-      eyeDot.rotation.z = -side * 0.16;
-      helmGroup.add(eyeDot);
+      const slitSlot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.052, 0.01, 0.014),
+        new THREE.MeshBasicMaterial({ color: 0x05030a })
+      );
+      slitSlot.position.set(side * 0.025, 0.008, f * 0.112);
+      slitSlot.rotation.y = side * f * -0.26;
+      slitSlot.rotation.z = -side * 0.12;
+      helmGroup.add(slitSlot);
+
+      const eyeGlint = new THREE.Mesh(
+        new THREE.BoxGeometry(0.021, 0.005, 0.006),
+        new THREE.MeshBasicMaterial({ color: 0xb875ff })
+      );
+      eyeGlint.position.set(side * 0.027, 0.008, f * 0.115);
+      eyeGlint.rotation.y = side * f * -0.26;
+      eyeGlint.rotation.z = -side * 0.14;
+      helmGroup.add(eyeGlint);
     }
 
-    // Geschlossener dunkler Stoffkragen direkt am Kopf-Hals-Übergang (schließt Spalt von oben!)
-    const headCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.112, 0.095, 12), mantleMat);
-    headCollar.position.set(0, -0.108, -f * 0.004);
-    helmGroup.add(headCollar);
+    // Eng anliegender dunkler Ketten-/Stoff-Kinnschutz am Kopf (kein dicker Ring!)
+    const headCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.084, 0.076, 10), matteMailMat);
+    headCoif.position.set(0, -0.088, -f * 0.004);
+    helmGroup.add(headCoif);
 
     rig.attachToHead(helmGroup);
   }
 
-  // Geschlossene dunkle Halsberge (Gorget) & hoher Kragen am Oberkörper (schließt Spalt von unten -> 0 Hals-Spalt!)
+  // Eng anliegende dunkle Ketten-Halsberge + kompakter V-Brustkragen (schließt Spalt nahtlos!)
   {
     const gorgetGroup = new THREE.Group();
-    const chestCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.132, 0.125, 12), mantleMat);
-    chestCollar.position.set(0, 0.125, -f * 0.004);
-    gorgetGroup.add(chestCollar);
-    const steelGorget = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.148, 0.07, 10), darkSteelMat);
-    steelGorget.position.set(0, 0.095, f * 0.006);
-    steelGorget.scale.set(1.06, 1.0, 0.96);
-    gorgetGroup.add(steelGorget);
+    const neckCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.104, 0.095, 10), matteMailMat);
+    neckCoif.position.set(0, 0.118, -f * 0.002);
+    gorgetGroup.add(neckCoif);
+
+    const gorgetPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.118, 0.044, 8), darkSteelMat);
+    gorgetPlate.position.set(0, 0.092, f * 0.004);
+    gorgetPlate.scale.set(1.02, 1.0, 0.92);
+    gorgetGroup.add(gorgetPlate);
     rig.attachToUpperChest(gorgetGroup);
   }
 
@@ -2624,7 +2668,14 @@ export class PlayerCharacterController {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
+        if (mesh.geometry) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+          if (mesh.geometry.boundingSphere && (mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+            mesh.geometry.boundingSphere.radius = Math.max(mesh.geometry.boundingSphere.radius * 1.45, 1.35);
+          }
+        }
+        mesh.frustumCulled = true;
 
         const convert = (oldMat: THREE.Material): THREE.MeshToonMaterial => {
           const std = oldMat as THREE.MeshStandardMaterial;

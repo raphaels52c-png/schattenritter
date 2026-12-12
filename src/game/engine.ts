@@ -177,13 +177,13 @@ export class SchattenritterEngine {
   private readonly skillRMaxCooldown = 16.0;
   private readonly skillRCost = 55;
 
-  // Spezialfähigkeit: Schatten-Teleportation (Shift, 0.1x Zeitlupe, max. 16m)
+  // Spezialfähigkeit: Schatten-Teleportation (Shift, 0.1x Zeitlupe, max. 35m)
   private isShadowAiming = false;
   private worldTimeScale = 1.0;
   private shadowCooldown = 0;
   private readonly shadowMaxCooldown = 4.0;
   private readonly shadowCost = 20;
-  private readonly shadowMaxRange = 16.0;
+  private readonly shadowMaxRange = 35.0;
   private readonly shadowTargetPos = new THREE.Vector3();
   private shadowTargetValid = false;
   private shadowTargetDist = 0;
@@ -228,6 +228,9 @@ export class SchattenritterEngine {
   private readonly tmpCamDesired = new THREE.Vector3();
   private readonly tmpProj = new THREE.Vector3();
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly camFrustum = new THREE.Frustum();
+  private readonly camProjScreenMatrix = new THREE.Matrix4();
+  private readonly tmpNPCSphere = new THREE.Sphere(new THREE.Vector3(), 1.5);
 
   constructor(container: HTMLElement, onHUDUpdate: (state: HUDState) => void) {
     this.container = container;
@@ -541,7 +544,7 @@ export class SchattenritterEngine {
       this.sprintToggled = !this.sprintToggled;
     }
 
-    // Kampf-Skills: [Q] Schattenhieb, [E] Schattenvorstoß, [R] Domäne der Schatten
+    // Kampf-Skills: [Q] Schattenwelle, [E] Schattenvorstoß, [R] Domäne der Schatten
     if (!e.repeat && !this.isShadowAiming && !this.isHoverMode) {
       if (code === 'KeyQ') {
         this.tryTriggerSkillQ();
@@ -675,11 +678,11 @@ export class SchattenritterEngine {
   private tryTriggerSkillQ(): void {
     if (this.activeSkill) return;
     if (this.skillQCooldown > 0) {
-      this.showToast(`Schattenhieb [Q] lädt noch (${this.skillQCooldown.toFixed(1)}s)`);
+      this.showToast(`Schattenwelle [Q] lädt noch (${this.skillQCooldown.toFixed(1)}s)`);
       return;
     }
     if (this.shadowEnergy < this.skillQCost) {
-      this.showToast('Nicht genug Schatten-Energie für Schattenhieb!');
+      this.showToast('Nicht genug Schatten-Energie für Schattenwelle!');
       return;
     }
 
@@ -688,17 +691,22 @@ export class SchattenritterEngine {
     this.attackTimer = 0;
     this.comboQueued = false;
     this.activeSkill = 'Q';
-    this.skillDuration = 0.48;
+    this.skillDuration = 0.44;
     this.skillTimer = this.skillDuration;
     this.skillHitTriggered = false;
 
-    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 6.8);
+    const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 24.0);
     if (autoTarget) {
       this.playerYaw = Math.atan2(autoTarget.position.x - this.playerPos.x, autoTarget.position.z - this.playerPos.z);
+    } else {
+      this.camera.getWorldDirection(this.tmpVecA);
+      if (Math.hypot(this.tmpVecA.x, this.tmpVecA.z) > 0.01) {
+        this.playerYaw = Math.atan2(this.tmpVecA.x, this.tmpVecA.z);
+      }
     }
 
-    this.playerVel.x = Math.sin(this.playerYaw) * 5.2;
-    this.playerVel.z = Math.cos(this.playerYaw) * 5.2;
+    this.playerVel.x = Math.sin(this.playerYaw) * 1.2;
+    this.playerVel.z = Math.cos(this.playerYaw) * 1.2;
     this.player.triggerSlashArc('skillQ', this.playerPos, this.playerYaw, this.ambushBuffRemaining > 0);
     this.emitHUD();
   }
@@ -876,7 +884,7 @@ export class SchattenritterEngine {
 
     for (const hit of hits) {
       if (hit.distance < 0.8) continue;
-      if (hit.face && hit.face.normal.y < 0.45 && hit.object.name !== 'MainGround') continue;
+      if (hit.face && hit.face.normal.y < 0.42 && hit.object.name !== 'TerrainGround') continue;
       candidate = hit.point.clone();
       break;
     }
@@ -1582,6 +1590,13 @@ export class SchattenritterEngine {
     this.updatePlayer(actionDt, worldDt);
     this.updateStoryExplorationTriggers();
 
+    // Kamera, Himmel & Sichtfeld-Frustum zuerst aktualisieren, damit Raycast & Frustum-Culling 0 Frame-Delay haben
+    this.updateCamera(rawDt);
+    this.skyRig.updateSky(this.worldElapsed, this.camera.position);
+    this.camera.updateMatrixWorld();
+    this.camProjScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.camFrustum.setFromProjectionMatrix(this.camProjScreenMatrix);
+
     if (this.isShadowAiming) {
       this.updateShadowAimRaycast();
     }
@@ -1593,6 +1608,11 @@ export class SchattenritterEngine {
       this.shadowTargetPos,
       this.shadowTargetValid
     );
+
+    const waveHits = this.combat.updateProjectiles(worldDt, this.world.colliders, this.world.getGroundHeight);
+    if (waveHits.length > 0) {
+      this.processHitEvents(waveHits, waveHits.some((h) => h.isAmbush), true, 'SCHATTENWELLE!');
+    }
 
     this.combat.updateEnemies(
       worldDt,
@@ -1623,7 +1643,8 @@ export class SchattenritterEngine {
           this.activeSkill = null;
           this.showToast('Du wurdest zum Gilden- & Marktplatz zurückgebracht.');
         }
-      }
+      },
+      this.camFrustum
     );
 
     this.combat.updateParticles(rawDt, worldDt);
@@ -1637,10 +1658,6 @@ export class SchattenritterEngine {
     this.skyRig.sunLight.target.position.set(sx, sy, sz);
     this.skyRig.sunLight.position.set(sx - 120, sy + 74, sz - 85);
     this.skyRig.sunLight.target.updateMatrixWorld();
-
-    this.updateCamera(rawDt);
-    // Sky-Dome JEDE Frame exakt auf die Kamera zentrieren -> NIEMALS schwarzer Clip-Kreis beim Fliegen!
-    this.skyRig.updateSky(this.worldElapsed, this.camera.position);
 
     for (let i = this.damageItems.length - 1; i >= 0; i--) {
       this.damageItems[i].age += rawDt;
@@ -1699,16 +1716,12 @@ export class SchattenritterEngine {
       this.skillTimer = Math.max(0, this.skillTimer - dt);
       skillProgress = 1 - this.skillTimer / Math.max(0.01, this.skillDuration);
 
-      if (this.activeSkill === 'Q' && !this.skillHitTriggered && skillProgress >= 0.28) {
+      if (this.activeSkill === 'Q' && !this.skillHitTriggered && skillProgress >= 0.22) {
         this.skillHitTriggered = true;
         const hadAmbush = this.ambushBuffRemaining > 0;
-        const hits = this.combat.executeSkillQ_ShadowCleave(
-          this.playerPos,
-          this.playerYaw,
-          this.attackPower,
-          hadAmbush
-        );
-        this.processHitEvents(hits, hadAmbush, true, 'SCHATTENHIEB!');
+        if (hadAmbush) this.ambushBuffRemaining = 0;
+        this.cameraShake = Math.max(this.cameraShake, 0.09);
+        this.combat.spawnSkillQ_ShadowWave(this.playerPos, this.playerYaw, this.attackPower, hadAmbush);
       } else if (this.activeSkill === 'R') {
         if (skillProgress >= 0.24) {
           const tempestPhase = THREE.MathUtils.clamp((skillProgress - 0.24) / 0.76, 0, 1);
@@ -1954,7 +1967,14 @@ export class SchattenritterEngine {
     nextX = resolved.x;
     nextZ = resolved.z;
 
-    const groundY = this.world.getGroundHeight(nextX, nextZ);
+    let groundY = this.world.getGroundHeight(nextX, nextZ);
+    if (this.wasGrounded && this.playerVel.y <= 0 && groundY - this.playerPos.y > 1.35) {
+      nextX = this.playerPos.x;
+      nextZ = this.playerPos.z;
+      this.playerVel.x = 0;
+      this.playerVel.z = 0;
+      groundY = this.world.getGroundHeight(nextX, nextZ);
+    }
     let nextY = this.playerPos.y + this.playerVel.y * dt;
 
     // Bergab-Bodenhaftung: Beim Herabgehen über gewölbte Brücken, Kathedralen-Stufen & Zitadellen-Rampe
@@ -2071,7 +2091,7 @@ export class SchattenritterEngine {
   // -------------------------------------------------------------------------
 
   private updateWorldAndNPCs(worldDt: number): void {
-    this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt, this.playerPos);
+    this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt, this.playerPos, this.camFrustum);
 
     // Banner wehen ausschließlich nach außen weg von Mauern/Türmen
     for (const banner of this.world.animatedObjects.banners) {
@@ -2132,26 +2152,15 @@ export class SchattenritterEngine {
       this.waypointGroup.visible = false;
     }
 
-    // PERFORMANCE-TRICK FÜR NPC-MASSEN (< 150 Draw-Calls garantiert!):
-    // 102 Instanced-Bürger laufen in nur 6 Draw-Calls; schwere VRM-Schlüssel-NPCs werden nach Distanz & Preset gebudgetet!
+    // ALLE 36 PERMANENTE VRM-ANIME-NPCs: Frustum + 140m Culling, > 30m Skelett-Pause (Null Pop-In!)
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const maxNPCVisDist = this.graphicsQuality === 'low' ? 30 : this.graphicsQuality === 'high' ? 88 : 48;
-    const maxNPCVisDistSq = maxNPCVisDist * maxNPCVisDist;
-    const maxVisibleVRMs = this.graphicsQuality === 'low' ? 3 : this.graphicsQuality === 'high' ? 9 : 5;
-    const fullAnimDistSq = 30 * 30;
+    const maxNPCVisDistSq = 140 * 140;
+    const animDistSq = 30 * 30;
     const shadowDistSq = 26 * 26;
 
-    const npcWithDist = this.world.npcs.map((npc) => ({
-      npc,
-      distSq: this.playerPos.distanceToSquared(npc.position),
-    }));
-    npcWithDist.sort((a, b) => a.distSq - b.distSq);
-
-    let visibleVRMCount = 0;
-    let fullVRMAnimatedCount = 0;
-
-    for (const { npc, distSq } of npcWithDist) {
+    for (const npc of this.world.npcs) {
+      const distSq = this.playerPos.distanceToSquared(npc.position);
       if (distSq < closestDistSq) {
         closestDistSq = distSq;
         closestNPC = npc;
@@ -2192,12 +2201,13 @@ export class SchattenritterEngine {
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      const visSq = npc.id === 'quest_guide' ? Math.max(maxNPCVisDistSq, 64 * 64) : maxNPCVisDistSq;
-      const isVisible = distSq < visSq && (visibleVRMCount < maxVisibleVRMs || isTalkingToThisNPC || npc.id === 'quest_guide');
+      this.tmpNPCSphere.center.set(npc.position.x, npc.position.y + 1.0, npc.position.z);
+      this.tmpNPCSphere.radius = 1.5;
+      const inFrustum = this.camFrustum.intersectsSphere(this.tmpNPCSphere);
+      const isVisible = (distSq <= maxNPCVisDistSq && inFrustum) || isTalkingToThisNPC;
       npc.group.visible = isVisible;
 
       if (isVisible) {
-        visibleVRMCount += 1;
         if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
           const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
           let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -2209,22 +2219,11 @@ export class SchattenritterEngine {
 
         npc.setShadowCasting?.(this.graphicsQuality !== 'low' && distSq < shadowDistSq);
 
-        if (npc.animator) {
+        if (npc.animator && (!npc.hasInitialPose || distSq <= animDistSq)) {
+          npc.hasInitialPose = true;
+          npc.animAccum = 0;
           const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-          const runFullRate = distSq < fullAnimDistSq && fullVRMAnimatedCount < 15;
-          if (runFullRate) {
-            fullVRMAnimatedCount += 1;
-            npc.animAccum = 0;
-            npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 22 * 22);
-          } else {
-            // Weiter entfernte VRM-NPCs laufen gedrosselt bei ~15 FPS ohne SpringBone-Last
-            npc.animAccum += worldDt;
-            if (npc.animAccum >= 0.066) {
-              const stepDt = npc.animAccum;
-              npc.animAccum = 0;
-              npc.animator.update(stepDt, this.worldElapsed, npcMoveNorm, 0, activePose, true);
-            }
-          }
+          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 22 * 22);
         }
       }
     }
@@ -2443,7 +2442,7 @@ export class SchattenritterEngine {
     const skills: SkillSlotHUD[] = [
       {
         key: 'Q',
-        name: 'Schattenhieb',
+        name: 'Schattenwelle',
         cooldown: this.skillQCooldown,
         maxCooldown: this.skillQMaxCooldown,
         energyCost: this.skillQCost,
