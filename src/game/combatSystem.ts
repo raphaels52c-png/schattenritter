@@ -1061,7 +1061,8 @@ export class CombatAndVFXSystem {
     onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void,
     frustum?: THREE.Frustum
   ): void {
-    const maxVisDist = 140;
+    const maxVisDist = 45;
+    let animatedEnemies = 0;
 
     for (const enemy of this.enemies) {
       if (enemy.state === 'dead') {
@@ -1107,6 +1108,11 @@ export class CombatAndVFXSystem {
 
       const toPlayer = this.tmpVec.subVectors(playerPos, enemy.position);
       const distToPlayer = Math.hypot(toPlayer.x, toPlayer.z);
+      const visCap = enemy.isBoss ? 60 : maxVisDist;
+      if (distToPlayer > visCap && enemy.state === 'patrol' && !enemy.isBoss) {
+        enemy.group.visible = false;
+        continue;
+      }
       const distFromHome = enemy.position.distanceTo(enemy.homePosition);
 
       const playerInZone =
@@ -1355,10 +1361,14 @@ export class CombatAndVFXSystem {
         nextZ = THREE.MathUtils.clamp(nextZ, 406.0, 515.0);
       }
 
+      const prevX = enemy.position.x;
+      const prevZ = enemy.position.z;
       const resolved = this.resolveCircleColliders(nextX, enemy.position.y, nextZ, 0.55, colliders);
       enemy.position.x = resolved.x;
       enemy.position.z = resolved.z;
-      enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+      if (Math.abs(enemy.position.x - prevX) > 0.002 || Math.abs(enemy.position.z - prevZ) > 0.002) {
+        enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+      }
 
       if (facePlayerDirectly) {
         const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
@@ -1368,18 +1378,21 @@ export class CombatAndVFXSystem {
         enemy.yaw = this.lerpAngle(enemy.yaw, targetYaw, Math.min(1, worldDt * 9));
       }
 
-      // Frustum- & Distanz-Culling (<= 140m & im Kamerabild) + VRM-Skelett-Pause > 30m (nach 1× Initial-Pose)
-      const inFrustum = frustum
-        ? (this.tmpEnemySphere.center.set(enemy.position.x, enemy.position.y + 1.05, enemy.position.z),
-          (this.tmpEnemySphere.radius = enemy.isBoss ? 2.6 : 1.7),
-          frustum.intersectsSphere(this.tmpEnemySphere))
-        : true;
-      const isVisible = distToPlayer <= maxVisDist && inFrustum;
+      // Frustum- & Distanz-Culling (<= 45m, Boss 60m & im Kamerabild) + max. 4 aktive VRM-Animationen!
+      const inFrustum =
+        distToPlayer <= visCap &&
+        (frustum
+          ? (this.tmpEnemySphere.center.set(enemy.position.x, enemy.position.y + 1.05, enemy.position.z),
+            (this.tmpEnemySphere.radius = enemy.isBoss ? 2.6 : 1.7),
+            frustum.intersectsSphere(this.tmpEnemySphere))
+          : true);
+      const isVisible = inFrustum;
       enemy.group.visible = isVisible;
 
       if (isVisible && enemy.vrmRig) {
-        enemy.vrmRig.setShadowCasting(this.graphicsQuality !== 'low' && distToPlayer < 26);
-        if (!enemy.hasInitialPose || distToPlayer <= 30.0) {
+        enemy.vrmRig.setShadowCasting(this.graphicsQuality === 'high' && distToPlayer < 26);
+        if (!enemy.hasInitialPose || enemy.isBoss || (distToPlayer <= 32.0 && animatedEnemies < 4)) {
+          animatedEnemies += 1;
           enemy.hasInitialPose = true;
           enemy.animAccum = 0;
           enemy.vrmRig.animator.update({
@@ -1396,7 +1409,7 @@ export class CombatAndVFXSystem {
             hasSwordInHand: true,
             enemyPose,
             enemyPoseProgress,
-            skipSpringUpdate: distToPlayer > 22,
+            skipSpringUpdate: distToPlayer > 18 || animatedEnemies > 2,
           });
         }
       }

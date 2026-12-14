@@ -393,6 +393,12 @@ export function createGodRayMaterial(): {
 /**
  * Konfiguriert den WebGLRenderer für hohe Laptop-FPS + scharfes Hardware-MSAA.
  */
+export function getQualityPixelRatio(quality: GraphicsQuality): number {
+  if (quality === 'low') return 0.85;
+  if (quality === 'medium') return 1.0;
+  return Math.min(window.devicePixelRatio || 1, 1.25);
+}
+
 export function createConfiguredRenderer(
   canvas: HTMLCanvasElement,
   width: number,
@@ -402,24 +408,17 @@ export function createConfiguredRenderer(
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
-  const maxPR = quality === 'low' ? 1.0 : quality === 'high' ? 1.5 : 1.25;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
+  renderer.setPixelRatio(getQualityPixelRatio(quality));
   renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.14;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = false;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   return renderer;
-}
-
-export function getQualityMaxPixelRatio(quality: GraphicsQuality): number {
-  if (quality === 'low') return 1.0;
-  if (quality === 'high') return 1.45;
-  return 1.15;
 }
 
 export function applyGraphicsQualityPreset(
@@ -432,20 +431,19 @@ export function applyGraphicsQualityPreset(
 ): void {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
-  const maxPR = getQualityMaxPixelRatio(quality);
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
+  renderer.setPixelRatio(getQualityPixelRatio(quality));
   renderer.setSize(safeW, safeH, false);
 
-  // Volle 3000m Sichtweite auf allen Stufen (Wuthering Waves Weitblick + Schwebemodus [V])
-  camera.far = 3000;
+  camera.near = 0.5;
+  camera.far = 1400;
   camera.aspect = safeW / safeH;
   camera.updateProjectionMatrix();
 
   skyRig.fog.density = quality === 'low' ? 0.00108 : quality === 'high' ? 0.00072 : 0.00085;
 
   const sun = skyRig.sunLight;
-  if (quality === 'low') {
+  if (quality !== 'high') {
     renderer.shadowMap.enabled = false;
     renderer.shadowMap.autoUpdate = false;
     sun.castShadow = false;
@@ -455,10 +453,10 @@ export function applyGraphicsQualityPreset(
     }
   } else {
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.autoUpdate = true;
+    renderer.shadowMap.autoUpdate = false;
     sun.castShadow = true;
-    const targetShadowSize = quality === 'high' ? 2048 : 1024;
-    const shadowSpan = quality === 'high' ? 120 : 52;
+    const targetShadowSize = 1024;
+    const shadowSpan = 60;
     if (sun.shadow.mapSize.width !== targetShadowSize) {
       sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
       sun.shadow.map?.dispose();
@@ -482,16 +480,15 @@ export function handleViewportResize(
 ): void {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
-  const pr = Math.min(window.devicePixelRatio || 1, getQualityMaxPixelRatio(quality));
   camera.aspect = safeW / safeH;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(pr);
+  renderer.setPixelRatio(getQualityPixelRatio(quality));
   renderer.setSize(safeW, safeH, false);
 }
 
 /**
  * Wuthering Waves / Feuerkönigreich Abendhimmel + atmosphärischer Tiefennebel (`FogExp2`).
- * Sky-Dome Radius 2450 (< camera.far 3000) folgt der Kamera ohne Clipping!
+ * Sky-Dome Radius 1150 (< camera.far 1400) folgt der Kamera ohne Clipping!
  */
 export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   const fog = new THREE.FogExp2(0x1b1224, 0.00085);
@@ -502,15 +499,15 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   const sunDirection = new THREE.Vector3(-120, 74, -85);
   const sunLight = new THREE.DirectionalLight(0xffcf90, 2.65);
   sunLight.position.copy(sunDirection);
-  sunLight.castShadow = true;
+  sunLight.castShadow = false;
   sunLight.shadow.mapSize.width = 1024;
   sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 420;
-  sunLight.shadow.camera.left = -52;
-  sunLight.shadow.camera.right = 52;
-  sunLight.shadow.camera.top = 52;
-  sunLight.shadow.camera.bottom = -52;
+  sunLight.shadow.camera.left = -60;
+  sunLight.shadow.camera.right = 60;
+  sunLight.shadow.camera.top = 60;
+  sunLight.shadow.camera.bottom = -60;
   sunLight.shadow.bias = -0.00045;
   sunLight.shadow.normalBias = 0.035;
   scene.add(sunLight);
@@ -532,8 +529,8 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
     uTime: { value: 0 },
   };
 
-  // Radius 2450 (< camera.far 3000) wandert stets mit camera.position mit!
-  const skyGeo = new THREE.SphereGeometry(2450, 40, 26);
+  // Radius 1150 (< camera.far 1400) wandert stets mit camera.position mit!
+  const skyGeo = new THREE.SphereGeometry(1150, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -628,7 +625,7 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   });
 
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-  skyMesh.frustumCulled = false;
+  skyMesh.frustumCulled = true;
   skyMesh.renderOrder = -100;
   scene.add(skyMesh);
 

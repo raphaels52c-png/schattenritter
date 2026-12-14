@@ -124,6 +124,13 @@ export class SchattenritterEngine {
   private lastDrawCalls = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
+  private lastPlayerGroundY = 0;
+  private lastCamGroundX = Number.NaN;
+  private lastCamGroundZ = Number.NaN;
+  private lastCamGroundY = 0;
+  private lastSunSnapX = Number.NaN;
+  private lastSunSnapZ = Number.NaN;
+  private readonly npcCandidates: { npc: NPCData; distSq: number; isTalking: boolean }[] = [];
 
   // Spieler-Physik & realistisches Movement (Start im abgeranzten Dorf Aschenbach mit Blick nach Norden)
   private readonly playerPos = new THREE.Vector3(0, 0, 1364);
@@ -279,8 +286,8 @@ export class SchattenritterEngine {
     this.canvas.style.display = 'block';
     this.container.appendChild(this.canvas);
 
-    // camera.far = 3000 -> Gigantisches Königsschloss ist sogar vom 1.35km entfernten Dorf aus sichtbar!
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.25, 3000);
+    // camera.near = 0.5, camera.far = 1400 für maximale Depth-Precision & Laptop-Performance
+    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.5, 1400);
     this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
     this.skyRig = setupLightingAndSky(this.scene);
 
@@ -291,6 +298,7 @@ export class SchattenritterEngine {
     this.player = new PlayerCharacterController(this.scene);
     this.playerPos.copy(this.world.playerSpawn);
     this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
+    this.lastPlayerGroundY = this.playerPos.y;
     this.player.root.position.copy(this.playerPos);
     this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.player.root.quaternion.copy(this.playerQuat);
@@ -768,13 +776,19 @@ export class SchattenritterEngine {
 
   public setGraphicsQuality(quality: GraphicsQuality, silent = false): void {
     this.graphicsQuality = quality;
+    this.lastSunSnapX = Number.NaN;
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     applyGraphicsQualityPreset(this.renderer, this.camera, this.skyRig, w, h, quality);
     this.world.animatedObjects.setGraphicsQuality(quality);
     this.combat.setGraphicsQuality(quality);
     if (!silent) {
-      const label = quality === 'low' ? 'Niedrig (Ohne Schatten · Max FPS)' : quality === 'high' ? 'Hoch (2048px Schatten)' : 'Mittel (1024px Schatten)';
+      const label =
+        quality === 'low'
+          ? 'Niedrig (0.85× · Keine Schatten)'
+          : quality === 'high'
+            ? 'Hoch (1.25× · 1024px Schatten)'
+            : 'Mittel (1.0× · Keine Schatten)';
       this.showToast(`Grafik-Qualität: ${label}`);
       this.emitHUD();
     }
@@ -2315,14 +2329,20 @@ export class SchattenritterEngine {
     this.combat.updateParticles(rawDt, worldDt);
     this.updateWorldAndNPCs(worldDt);
 
-    // Schattenkamera flüssig am Spieler mitführen (Abendsonne aus West-Nordwest, Texel-Snapping gegen Flimmern)
-    const snap = 2.0;
-    const sx = Math.round(this.playerPos.x / snap) * snap;
-    const sz = Math.round(this.playerPos.z / snap) * snap;
-    const sy = Math.min(this.playerPos.y, 24.0);
-    this.skyRig.sunLight.target.position.set(sx, sy, sz);
-    this.skyRig.sunLight.position.set(sx - 120, sy + 74, sz - 85);
-    this.skyRig.sunLight.target.updateMatrixWorld();
+    if (this.graphicsQuality === 'high') {
+      const snap = 2.0;
+      const sx = Math.round(this.playerPos.x / snap) * snap;
+      const sz = Math.round(this.playerPos.z / snap) * snap;
+      if (Number.isNaN(this.lastSunSnapX) || Math.hypot(sx - this.lastSunSnapX, sz - this.lastSunSnapZ) >= 6.0) {
+        this.lastSunSnapX = sx;
+        this.lastSunSnapZ = sz;
+        const sy = Math.min(this.playerPos.y, 24.0);
+        this.skyRig.sunLight.target.position.set(sx, sy, sz);
+        this.skyRig.sunLight.position.set(sx - 120, sy + 74, sz - 85);
+        this.skyRig.sunLight.target.updateMatrixWorld();
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
 
     for (let i = this.damageItems.length - 1; i >= 0; i--) {
       this.damageItems[i].age += rawDt;
@@ -2577,6 +2597,7 @@ export class SchattenritterEngine {
       nextZ = resolved.z;
 
       const groundY = this.world.getGroundHeight(nextX, nextZ);
+      this.lastPlayerGroundY = groundY;
       const minHoverY = groundY + 0.55;
       let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 210.0);
       if (nextY <= minHoverY + 0.01 && this.playerVel.y < 0) {
@@ -2710,6 +2731,7 @@ export class SchattenritterEngine {
       this.playerVel.z = 0;
       groundY = this.world.getGroundHeight(nextX, nextZ);
     }
+    this.lastPlayerGroundY = groundY;
     let nextY = this.playerPos.y + this.playerVel.y * dt;
 
     // Bergab-Bodenhaftung: Beim Herabgehen über gewölbte Brücken, Kathedralen-Stufen & Zitadellen-Rampe
@@ -2927,13 +2949,14 @@ export class SchattenritterEngine {
       this.waypointGroup.visible = false;
     }
 
-    // ALLE 36 PERMANENTE VRM-ANIME-NPCs: Frustum + 140m Culling, > 30m Skelett-Pause (Null Pop-In!)
+    // MAX 9 SICHTBARE VRM-NPCs (< 45m & im Frustum), MAX 4 MIT AKTIVEM VRM-SKELETT-UPDATE!
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const maxNPCVisDistSq = 140 * 140;
-    const animDistSq = 30 * 30;
-    const shadowDistSq = 26 * 26;
+    const maxNPCVisDistSq = 45 * 45;
+    const MAX_VISIBLE_NPCS = 9;
+    const MAX_ANIMATED_NPCS = 4;
 
+    this.npcCandidates.length = 0;
     for (const npc of this.world.npcs) {
       const distSq = this.playerPos.distanceToSquared(npc.position);
       if (distSq < closestDistSq) {
@@ -2941,11 +2964,40 @@ export class SchattenritterEngine {
         closestNPC = npc;
       }
 
-      const isTalkingToThisNPC = this.activeDialogue?.npcId === npc.id;
+      const isTalking = this.activeDialogue?.npcId === npc.id;
+      if (distSq > maxNPCVisDistSq && !isTalking) {
+        npc.group.visible = false;
+        continue;
+      }
+
+      this.tmpNPCSphere.center.set(npc.position.x, npc.position.y + 1.0, npc.position.z);
+      this.tmpNPCSphere.radius = 1.5;
+      const inFrustum = this.camFrustum.intersectsSphere(this.tmpNPCSphere);
+      if (!inFrustum && !isTalking) {
+        npc.group.visible = false;
+        continue;
+      }
+
+      this.npcCandidates.push({ npc, distSq, isTalking });
+    }
+
+    this.npcCandidates.sort((a, b) => {
+      if (a.isTalking !== b.isTalking) return a.isTalking ? -1 : 1;
+      return a.distSq - b.distSq;
+    });
+
+    for (let i = 0; i < this.npcCandidates.length; i++) {
+      const { npc, distSq, isTalking } = this.npcCandidates[i];
+      if (i >= MAX_VISIBLE_NPCS && !isTalking) {
+        npc.group.visible = false;
+        continue;
+      }
+
+      npc.group.visible = true;
       let npcMoveNorm = 0;
       let headLookYaw = 0;
 
-      if (npc.patrolPoints && npc.patrolPoints.length > 0 && !isTalkingToThisNPC) {
+      if (npc.patrolPoints && npc.patrolPoints.length > 0 && !isTalking) {
         const target = npc.patrolPoints[npc.patrolIndex];
         const dx = target.x - npc.position.x;
         const dz = target.z - npc.position.z;
@@ -2969,37 +3021,29 @@ export class SchattenritterEngine {
           }
         }
       } else {
-        const turnTowardPlayer = isTalkingToThisNPC || (npc.poseStyle !== 'blacksmith_work' && distSq < 18);
+        const turnTowardPlayer = isTalking || (npc.poseStyle !== 'blacksmith_work' && distSq < 18);
         const desiredYaw = turnTowardPlayer
           ? Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z)
           : npc.baseYaw;
         npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, desiredYaw, Math.min(1, worldDt * 5));
       }
 
-      this.tmpNPCSphere.center.set(npc.position.x, npc.position.y + 1.0, npc.position.z);
-      this.tmpNPCSphere.radius = 1.5;
-      const inFrustum = this.camFrustum.intersectsSphere(this.tmpNPCSphere);
-      const isVisible = (distSq <= maxNPCVisDistSq && inFrustum) || isTalkingToThisNPC;
-      npc.group.visible = isVisible;
-
-      if (isVisible) {
-        if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalkingToThisNPC)) {
-          const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
-          let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
-          if (rel < -Math.PI) rel += Math.PI * 2;
-          if (Math.abs(rel) < 1.25) {
-            headLookYaw = THREE.MathUtils.clamp(rel, -0.52, 0.52);
-          }
+      if (distSq < 64 && (npc.poseStyle !== 'blacksmith_work' || isTalking)) {
+        const angleToPlayer = Math.atan2(this.playerPos.x - npc.position.x, this.playerPos.z - npc.position.z);
+        let rel = ((angleToPlayer - npc.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (rel < -Math.PI) rel += Math.PI * 2;
+        if (Math.abs(rel) < 1.25) {
+          headLookYaw = THREE.MathUtils.clamp(rel, -0.52, 0.52);
         }
+      }
 
-        npc.setShadowCasting?.(this.graphicsQuality !== 'low' && distSq < shadowDistSq);
+      npc.setShadowCasting?.(this.graphicsQuality === 'high' && distSq < 26 * 26);
 
-        if (npc.animator && (!npc.hasInitialPose || distSq <= animDistSq)) {
-          npc.hasInitialPose = true;
-          npc.animAccum = 0;
-          const activePose = isTalkingToThisNPC && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 22 * 22);
-        }
+      if (npc.animator && (i < MAX_ANIMATED_NPCS || isTalking || !npc.hasInitialPose)) {
+        npc.hasInitialPose = true;
+        npc.animAccum = 0;
+        const activePose = isTalking && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
+        npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, i >= 2 || distSq > 18 * 18);
       }
     }
 
@@ -3081,9 +3125,16 @@ export class SchattenritterEngine {
       }
     }
 
-    const groundAtCam = this.world.getGroundHeight(this.tmpCamDesired.x, this.tmpCamDesired.z);
-    if (this.tmpCamDesired.y < groundAtCam + 0.45) {
-      this.tmpCamDesired.y = groundAtCam + 0.45;
+    if (
+      Number.isNaN(this.lastCamGroundX) ||
+      Math.hypot(this.tmpCamDesired.x - this.lastCamGroundX, this.tmpCamDesired.z - this.lastCamGroundZ) > 0.05
+    ) {
+      this.lastCamGroundX = this.tmpCamDesired.x;
+      this.lastCamGroundZ = this.tmpCamDesired.z;
+      this.lastCamGroundY = this.world.getGroundHeight(this.tmpCamDesired.x, this.tmpCamDesired.z);
+    }
+    if (this.tmpCamDesired.y < this.lastCamGroundY + 0.45) {
+      this.tmpCamDesired.y = this.lastCamGroundY + 0.45;
     }
 
     if (this.cameraShake > 0.001) {
@@ -3326,7 +3377,7 @@ export class SchattenritterEngine {
       isUltCinematic: this.ultCinematicTimer > 0,
       ultFlashAlpha: this.ultFlashAlpha,
       isHoverMode: this.isHoverMode,
-      altitude: Math.max(0, Math.round(this.playerPos.y - this.world.getGroundHeight(this.playerPos.x, this.playerPos.z))),
+      altitude: Math.max(0, Math.round(this.playerPos.y - this.lastPlayerGroundY)),
       quest: this.buildQuestState(),
       questLogOpen: this.questLogOpen,
       fastTravelOpen: this.fastTravelOpen,

@@ -358,6 +358,50 @@ export function buildWorld(): WorldData {
   const windmillBlades: THREE.Object3D[] = [];
   const wayshrineVisuals: WayshrineVisual[] = [];
   const lodChunks: LODChunk[] = [];
+  const smallPropCells: {
+    mesh: THREE.InstancedMesh;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    hideOnLow: boolean;
+  }[] = [];
+  const addSpatialSmallPropMesh = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    insts: InstanceTransform[],
+    hideOnLow: boolean,
+    receiveShadow = false,
+    cellSize = 60
+  ) => {
+    const cells = new Map<string, InstanceTransform[]>();
+    for (let i = 0; i < insts.length; i++) {
+      const it = insts[i];
+      const key = `${Math.floor(it.x / cellSize)},${Math.floor(it.z / cellSize)}`;
+      let arr = cells.get(key);
+      if (!arr) {
+        arr = [];
+        cells.set(key, arr);
+      }
+      arr.push(it);
+    }
+    for (const arr of cells.values()) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < arr.length; i++) {
+        const it = arr[i];
+        if (it.x < minX) minX = it.x;
+        if (it.x > maxX) maxX = it.x;
+        if (it.z < minZ) minZ = it.z;
+        if (it.z > maxZ) maxZ = it.z;
+      }
+      const mesh = buildInstancedMesh(geo, mat, arr, false, receiveShadow);
+      worldGroup.add(mesh);
+      smallPropCells.push({ mesh, minX, maxX, minZ, maxZ, hideOnLow });
+    }
+  };
   const worldPickups: WorldPickupItem[] = [];
   const fogWisps: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number }[] = [];
   let kaelHut!: KaelHutData;
@@ -3006,15 +3050,15 @@ export function buildWorld(): WorldData {
     worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.7, 1.0, 1, 6), treeTrunkMat, trunkInsts, false, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyDarkMat, canopy1Insts, true, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyLightMat, canopy2Insts, false, true));
-    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false, true));
+    addSpatialSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false, true);
     if (ruinInsts.length > 0) {
       worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, true, true));
     }
     if (signInsts.length > 0) {
-      worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false, true));
+      addSpatialSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false, true);
     }
     if (cartInsts.length > 0) {
-      worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, true, true));
+      addSpatialSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, false, true);
     }
 
     // Dichter Bodennebel-Schleier im Düsterwald (26 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
@@ -3072,7 +3116,7 @@ export function buildWorld(): WorldData {
     }
   }
 
-  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (auf Low ausgeblendet!)
+  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (60m Zellen + auf Low ausgeblendet!)
   const maxGrassCount = 1600;
   const grassInsts: InstanceTransform[] = [];
   for (let i = 0; i < maxGrassCount; i++) {
@@ -3091,14 +3135,13 @@ export function buildWorld(): WorldData {
     const gy = sampleTerrainMeshHeight(gx, gz);
     grassInsts.push({ x: gx, y: gy + 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
   }
-  const grassMesh = buildInstancedMesh(
+  addSpatialSmallPropMesh(
     new THREE.ConeGeometry(0.28, 1.0, 3),
     createAnimeToonMaterial({ color: 0x5c8b39, roughness: 0.9, rimColor: 0xffe49c, rimStrength: 0.24 }),
     grassInsts,
-    false,
+    true,
     false
   );
-  worldGroup.add(grassMesh);
 
   // =========================================================================
   // 10. 18 VRM-SCHLÜSSEL-NPCs (DORF, MARKT, SÜDTOR, HAFEN, SCHLOSS & THRONSAAL!)
@@ -3964,8 +4007,6 @@ export function buildWorld(): WorldData {
     currentQuality = quality;
     sparkMesh.visible = quality !== 'low';
     sparkMesh.count = quality === 'high' ? maxSparks : Math.floor(maxSparks * 0.55);
-    grassMesh.visible = quality !== 'low';
-    grassMesh.count = quality === 'high' ? maxGrassCount : Math.floor(maxGrassCount * 0.55);
     godRayMesh.visible = quality !== 'low';
     godRayMesh.count = quality === 'high' ? maxGodRays : Math.ceil(maxGodRays * 0.65);
   };
@@ -3973,6 +4014,7 @@ export function buildWorld(): WorldData {
   const tmpDummy = new THREE.Object3D();
   tmpDummy.rotation.order = 'YXZ';
   const tmpChunkSphere = new THREE.Sphere(new THREE.Vector3(), 160);
+  const nearbyBraziers: BrazierAnchor[] = [];
   let frameCounter = 0;
 
   const updateEnvironment = (elapsedTime: number, dt: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum) => {
@@ -3983,11 +4025,12 @@ export function buildWorld(): WorldData {
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
 
-    // 1. DISTANCE- + FRUSTUM-CULLING (< 90m Kleindetails, < 180m Architektur-Trim, außerhalb Sichtfeld = visible=false!)
-    const propRange = currentQuality === 'low' ? 0 : currentQuality === 'high' ? 105 : 90;
-    const detailRange = currentQuality === 'low' ? 110 : currentQuality === 'high' ? 200 : 180;
+    // 1. DISTANCE- + FRUSTUM-CULLING (<= 60m Kleindetails & kleine Props, <= 130..160m Architektur-Trim)
+    const propRange = currentQuality === 'low' ? 0 : 60;
+    const detailRange = currentQuality === 'low' ? 95 : currentQuality === 'high' ? 160 : 130;
     for (const chunk of lodChunks) {
       const dist = Math.hypot(px - chunk.cx, pz - chunk.cz);
+      const propPad = chunk.cz > 900 ? 18 : 30;
       const sectorPad = chunk.cz > 900 ? 45 : 78;
       let inView = true;
       if (frustum) {
@@ -3995,8 +4038,19 @@ export function buildWorld(): WorldData {
         tmpChunkSphere.radius = chunk.cz > 900 ? 115 : 225;
         inView = frustum.intersectsSphere(tmpChunkSphere);
       }
-      chunk.propGroup.visible = inView && propRange > 0 && dist < propRange + sectorPad;
+      chunk.propGroup.visible = inView && propRange > 0 && dist < propRange + propPad;
       chunk.detailGroup.visible = inView && dist < detailRange + sectorPad;
+    }
+
+    for (let i = 0; i < smallPropCells.length; i++) {
+      const c = smallPropCells[i];
+      if (c.hideOnLow && currentQuality === 'low') {
+        c.mesh.visible = false;
+        continue;
+      }
+      const cdx = Math.max(c.minX - px, 0, px - c.maxX);
+      const cdz = Math.max(c.minZ - pz, 0, pz - c.maxZ);
+      c.mesh.visible = cdx * cdx + cdz * cdz <= 60 * 60;
     }
 
     // 2. Schnellreise-Wegschreine & Rekrutierungs-Poster animieren
@@ -4020,7 +4074,7 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // 2B. Sammelbare 3D-Items animieren (Rotation & sanftes Schweben)
+    // 2B. Sammelbare 3D-Items animieren (<= 60m Sichtbarkeit)
     for (let i = 0; i < worldPickups.length; i++) {
       const p = worldPickups[i];
       if (p.collected) {
@@ -4028,7 +4082,7 @@ export function buildWorld(): WorldData {
         continue;
       }
       const dist = Math.hypot(px - p.position.x, pz - p.position.z);
-      p.group.visible = dist < 95;
+      p.group.visible = dist < 60;
       const iconObj = p.group.userData.iconMesh as THREE.Object3D | undefined;
       if (p.group.visible && iconObj) {
         iconObj.rotation.y = elapsedTime * 1.9 + p.phase;
@@ -4036,11 +4090,11 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // 2C. Gruselwald-Bodennebel leicht driften lassen
+    // 2C. Gruselwald-Bodennebel (<= 60m)
     if (pz > 440) {
       for (const w of fogWisps) {
         const dist = Math.hypot(px - w.baseX, pz - w.baseZ);
-        w.mesh.visible = currentQuality !== 'low' && dist < 130;
+        w.mesh.visible = currentQuality !== 'low' && dist < 60;
         if (w.mesh.visible) {
           w.mesh.position.x = w.baseX + Math.sin(elapsedTime * w.speed + w.phase) * 4.2;
           w.mesh.position.z = w.baseZ + Math.cos(elapsedTime * w.speed * 0.7 + w.phase) * 2.8;
@@ -4066,7 +4120,7 @@ export function buildWorld(): WorldData {
       boatHullInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 4. Flackernde Feuerschalen (alle 2 Frames) & Funken (nur auf Med/High!)
+    // 4. Flackernde Feuerschalen (alle 2 Frames) & Funken (nur <= 60m auf Med/High!)
     if (frameCounter % 2 === 0) {
       for (let i = 0; i < braziers.length; i++) {
         const br = braziers[i];
@@ -4087,22 +4141,49 @@ export function buildWorld(): WorldData {
       flameInnerInst.instanceMatrix.needsUpdate = true;
     }
 
-    if (sparkMesh.visible && braziers.length > 0) {
-      const activeSparks = sparkMesh.count;
-      for (let i = 0; i < activeSparks; i++) {
-        const br = braziers[i % braziers.length];
-        const cycle = (elapsedTime * (0.45 + (i % 5) * 0.08) + i * 0.37) % 1.0;
-        const swirl = elapsedTime * 2.2 + i * 1.7;
-        const rad = (0.3 + cycle * 1.1) * br.scale;
-        tmpDummy.position.set(br.x + Math.cos(swirl) * rad, br.y + cycle * (4.8 * br.scale), br.z + Math.sin(swirl) * rad);
-        tmpDummy.rotation.set(swirl, swirl * 0.6, 0);
-        tmpDummy.scale.setScalar(Math.max(0.02, Math.sin(cycle * Math.PI) * (0.55 + br.scale * 0.3)));
-        tmpDummy.updateMatrix();
-        sparkMesh.setMatrixAt(i, tmpDummy.matrix);
+    if (currentQuality !== 'low' && braziers.length > 0) {
+      nearbyBraziers.length = 0;
+      for (let i = 0; i < braziers.length; i++) {
+        const br = braziers[i];
+        const bdx = px - br.x;
+        const bdz = pz - br.z;
+        if (bdx * bdx + bdz * bdz <= 60 * 60) {
+          nearbyBraziers.push(br);
+        }
       }
-      sparkMesh.instanceMatrix.needsUpdate = true;
+      if (nearbyBraziers.length === 0) {
+        sparkMesh.visible = false;
+      } else {
+        sparkMesh.visible = true;
+        const cap = Math.min(
+          currentQuality === 'high' ? maxSparks : Math.floor(maxSparks * 0.55),
+          nearbyBraziers.length * 10
+        );
+        sparkMesh.count = cap;
+        for (let i = 0; i < cap; i++) {
+          const br = nearbyBraziers[i % nearbyBraziers.length];
+          const cycle = (elapsedTime * (0.45 + (i % 5) * 0.08) + i * 0.37) % 1.0;
+          const swirl = elapsedTime * 2.2 + i * 1.7;
+          const rad = (0.3 + cycle * 1.1) * br.scale;
+          tmpDummy.position.set(br.x + Math.cos(swirl) * rad, br.y + cycle * (4.8 * br.scale), br.z + Math.sin(swirl) * rad);
+          tmpDummy.rotation.set(swirl, swirl * 0.6, 0);
+          tmpDummy.scale.setScalar(Math.max(0.02, Math.sin(cycle * Math.PI) * (0.55 + br.scale * 0.3)));
+          tmpDummy.updateMatrix();
+          sparkMesh.setMatrixAt(i, tmpDummy.matrix);
+        }
+        sparkMesh.instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      sparkMesh.visible = false;
     }
   };
+
+  // Alle Meshes der Welt explizit für Frustum-Culling aktivieren!
+  worldGroup.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.frustumCulled = true;
+    }
+  });
 
   // Einmal vorab initialisieren, damit Effekte ab Frame 1 sauber platziert sind!
   updateEnvironment(0, 0.016, playerSpawn);

@@ -729,8 +729,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-1.5 border-r border-amber-500/25 pr-2 font-mono text-[10px]">
             <span className={`font-bold ${fpsColor}`}>{hud.fps} FPS</span>
             <span className="text-white/35">·</span>
-            <span className="text-amber-100/75" title="Aktive WebGL Draw-Calls">
-              {hud.drawCalls} DC
+            <span
+              className={`font-bold ${
+                hud.drawCalls <= 110 ? 'text-emerald-300' : hud.drawCalls <= 165 ? 'text-amber-300' : 'text-rose-400'
+              }`}
+              title="Aktive WebGL Draw-Calls (renderer.info.render.calls)"
+            >
+              {hud.drawCalls} Calls
             </span>
           </div>
 
