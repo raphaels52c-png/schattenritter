@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
 import { SchattenritterEngine } from './game/engine';
-import type { HUDState } from './game/types';
+import type { HUDState, InventoryItemId } from './game/types';
 
 const INITIAL_HUD: HUDState = {
+  gamePhase: 'title',
+  cutscene: null,
+  tutorialBanner: null,
   playerName: 'Kael',
   playerTitle: 'Junger Knappe',
   level: 1,
@@ -35,12 +38,12 @@ const INITIAL_HUD: HUDState = {
   isHoverMode: false,
   altitude: 0,
   quest: {
-    stepId: 'ch1_talk_aldric',
-    chapter: 1,
-    chapterTitle: 'Kapitel 1 · Aufbruch nach Sonnenfeste',
-    title: 'Ruf der Abenteurer-Gilde',
-    objective: 'Reise zur Hauptstadt und sprich mit Gildenführer Aldric [F] am Großen Marktplatz.',
-    hint: 'Folge der Landstraße nach Norden oder nutze den blauen Wegschrein [T] zur Schnellreise!',
+    stepId: 'prologue_leave_hut',
+    chapter: 0,
+    chapterTitle: 'Prolog · Dorf Aschenbach',
+    title: 'Erwachen in der Hütte',
+    objective: 'Tritt durch die offene Tür hinaus auf den Dorfplatz von Aschenbach.',
+    hint: 'Bewegen mit [WASD] · Inventar öffnen mit [I]',
     current: 0,
     target: 1,
     chapters: [],
@@ -48,6 +51,17 @@ const INITIAL_HUD: HUDState = {
   questLogOpen: false,
   fastTravelOpen: false,
   fastTravelPoints: [],
+  inventoryOpen: false,
+  inventory: [],
+  gold: 0,
+  audioMuted: false,
+  audioVolume: 0.7,
+  posterModalOpen: false,
+  prologueStats: {
+    banditsDefeated: 0,
+    itemsCollected: 0,
+    goldEarned: 0,
+  },
   currentRegion: 'Dorf Aschenbach',
   upgrades: {
     smithForgedBlade: false,
@@ -121,6 +135,17 @@ export const App: React.FC = () => {
       <GameHUD
         hud={hud}
         isDraggingFile={isDraggingFile}
+        onStartPrologue={() => engineRef.current?.startPrologue()}
+        onStartFreeMode={() => engineRef.current?.startFreeMode()}
+        onSkipCutscene={() => engineRef.current?.skipCutscene()}
+        onReturnToTitle={() => engineRef.current?.returnToTitle()}
+        onContinueFreeExplore={() => engineRef.current?.continueFreeExplore()}
+        onToggleInventory={(open) => engineRef.current?.toggleInventory(open)}
+        onUseInventoryItem={(itemId: InventoryItemId) => engineRef.current?.useInventoryItem(itemId)}
+        onClosePosterModal={() => engineRef.current?.closePosterModal()}
+        onToggleHoverMode={() => engineRef.current?.toggleHoverMode()}
+        onToggleAudioMute={() => engineRef.current?.toggleAudioMute()}
+        onSetAudioVolume={(vol) => engineRef.current?.setAudioVolume(vol)}
         onAdvanceDialogue={() => engineRef.current?.advanceDialogue()}
         onDialogueAction={() => engineRef.current?.handleDialogueAction()}
         onCloseDialogue={() => engineRef.current?.closeDialogue()}

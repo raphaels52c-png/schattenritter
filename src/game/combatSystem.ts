@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
 import { createSculptedProfileGeometry, loadVRMCharacterFromUrl, type VRMCharacterRig } from './characterSystem';
-import type { BossHUDInfo, BoxCollider, EnemySpawnPoint, GraphicsQuality } from './types';
+import type { BossHUDInfo, BoxCollider, DestructibleBarricade, EnemySpawnPoint, GraphicsQuality } from './types';
 
 export type EnemyAIState = 'patrol' | 'chase' | 'strafe' | 'windup' | 'attack' | 'recover' | 'stagger' | 'dead';
 
 export interface EnemyEntity {
   id: string;
   name: string;
-  zone: 'scouts' | 'citadel';
+  zone: 'scouts' | 'bandits' | 'citadel';
   level: number;
   isBoss: boolean;
   bossPhase: 1 | 2;
@@ -43,7 +43,7 @@ export interface EnemyEntity {
 export interface PlayerHitEvent {
   enemyId: string;
   enemyName: string;
-  zone: 'scouts' | 'citadel';
+  zone: 'scouts' | 'bandits' | 'citadel';
   isBoss: boolean;
   worldPosition: THREE.Vector3;
   damage: number;
@@ -115,6 +115,9 @@ export class CombatAndVFXSystem {
   private readonly projectiles: ShadowWaveProjectile[] = [];
   private readonly tmpEnemySphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
   private graphicsQuality: GraphicsQuality = 'medium';
+  private barricade: DestructibleBarricade | null = null;
+  private onBarricadeDamaged?: (damage: number, destroyed: boolean, pos: THREE.Vector3) => void;
+  private onEnemyAttackSound?: () => void;
 
   // Dezenter dunkler Schatten-Zielkreis & schlanke Schatten-Linie
   private readonly targetGroup = new THREE.Group();
@@ -258,6 +261,18 @@ export class CombatAndVFXSystem {
     this.graphicsQuality = quality;
   }
 
+  public setBarricade(
+    barricade: DestructibleBarricade | null,
+    onDamaged?: (damage: number, destroyed: boolean, pos: THREE.Vector3) => void
+  ): void {
+    this.barricade = barricade;
+    this.onBarricadeDamaged = onDamaged;
+  }
+
+  public setAudioHooks(onEnemyAttackSound?: () => void): void {
+    this.onEnemyAttackSound = onEnemyAttackSound;
+  }
+
   private scaleParticleCount(count: number): number {
     if (this.graphicsQuality === 'low') return Math.max(4, Math.round(count * 0.45));
     if (this.graphicsQuality === 'high') return count;
@@ -266,12 +281,46 @@ export class CombatAndVFXSystem {
 
   private createEnemyEntity(id: string, spawn: EnemySpawnPoint, index: number): EnemyEntity {
     const isBoss = Boolean(spawn.isBoss);
+    const isBandit = spawn.zone === 'bandits';
+    const isBanditBoss = isBandit && (spawn.name.includes('Hauptmann') || spawn.name.includes('Rädelsführer'));
     const isLeader = spawn.name.includes('Anführer');
     const isGuard = spawn.name.includes('Wächter');
-    const targetHeight = isBoss ? 2.14 : isLeader ? 1.88 : isGuard ? 1.82 : 1.72;
-    const maxHp = isBoss ? 650 : spawn.zone === 'citadel' ? 185 : isLeader ? 165 : isGuard ? 135 : 100;
-    const level = isBoss ? 12 : spawn.zone === 'citadel' ? 9 : isLeader ? 6 : isGuard ? 4 : 3;
-    const maxStagger = isBoss ? 220 : isLeader ? 90 : 60;
+    const targetHeight = isBoss
+      ? 2.14
+      : isBanditBoss
+        ? 1.84
+        : isBandit
+          ? 1.76 + (index % 2) * 0.04
+          : isLeader
+            ? 1.88
+            : isGuard
+              ? 1.82
+              : 1.72;
+    const maxHp = isBoss
+      ? 650
+      : isBandit
+        ? isBanditBoss
+          ? 135
+          : 92
+        : spawn.zone === 'citadel'
+          ? 185
+          : isLeader
+            ? 165
+            : isGuard
+              ? 135
+              : 100;
+    const level = isBoss ? 12 : isBandit ? 1 : spawn.zone === 'citadel' ? 9 : isLeader ? 6 : isGuard ? 4 : 3;
+    const maxStagger = isBoss ? 220 : isBanditBoss || isLeader ? 80 : 60;
+    const banditTints = [0x4a2518, 0x36241b, 0x5b1d1d];
+    const clothingTintHex = isBoss
+      ? 0x581028
+      : isBandit
+        ? banditTints[index % banditTints.length]
+        : isLeader
+          ? 0x6b1224
+          : isGuard
+            ? 0x3b1d52
+            : undefined;
 
     const group = new THREE.Group();
     group.position.copy(spawn.position);
@@ -327,7 +376,7 @@ export class CombatAndVFXSystem {
       targetHeight,
       athleticBuild: isBoss,
       rimRole: isBoss ? 'boss' : 'enemy',
-      clothingTintHex: isBoss ? 0x581028 : isLeader ? 0x6b1224 : isGuard ? 0x3b1d52 : undefined,
+      clothingTintHex,
       hairTintHex: isBoss ? 0x1c1228 : undefined,
     })
       .then((rig) => {
@@ -587,6 +636,21 @@ export class CombatAndVFXSystem {
       );
     }
 
+    if (this.barricade && !this.barricade.destroyed) {
+      const bDist = Math.hypot(this.barricade.position.x - playerPos.x, this.barricade.position.z - playerPos.z);
+      if (bDist <= reach + 2.8) {
+        const bDmg = Math.round(attackPower * mult);
+        const destroyed = this.barricade.takeDamage(bDmg);
+        const hitPos = this.barricade.position.clone().setY(playerPos.y + 1.15);
+        this.spawnSlashSparks(hitPos, destroyed ? 28 : 14, true);
+        if (destroyed) {
+          this.spawnShadowBurst(hitPos, 32, true, true);
+          this.spawnShockwave(hitPos.clone().setY(this.barricade.position.y), 6.2, 0x9333ea);
+        }
+        this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
+      }
+    }
+
     if (comboStep === 3) {
       this.spawnShockwave(
         playerPos.clone().addScaledVector(forward, 1.35).setY(playerPos.y + 0.12),
@@ -736,13 +800,33 @@ export class CombatAndVFXSystem {
       proj.age += worldDt;
       proj.group.position.copy(proj.position);
 
+      // Verfluchte Dornenbarrikade mit Schattenwelle treffen / zerschmettern
+      let hitBarricade = false;
+      if (this.barricade && !this.barricade.destroyed) {
+        const bc = this.barricade.collider;
+        const bHit =
+          (nextX > bc.minX - 0.8 && nextX < bc.maxX + 0.8 && nextZ > bc.minZ - 0.8 && nextZ < bc.maxZ + 0.8) ||
+          Math.hypot(nextX - this.barricade.position.x, nextZ - this.barricade.position.z) < 4.2;
+        if (bHit) {
+          hitBarricade = true;
+          const bDmg = Math.round(proj.attackPower * 2.6);
+          const destroyed = this.barricade.takeDamage(bDmg);
+          this.spawnShadowBurst(proj.position, destroyed ? 34 : 18, true, true);
+          this.spawnShockwave(proj.position.clone().setY(gy + 0.18), destroyed ? 6.4 : 3.2, 0x9333ea);
+          this.onBarricadeDamaged?.(bDmg, destroyed, proj.position.clone());
+        }
+      }
+
       // Solide Wand-/Gebäude-Kollision prüfen
-      let hitWall = false;
-      for (const c of colliders) {
-        if (proj.position.y >= c.maxY - 0.15 || proj.position.y + 0.4 <= c.minY) continue;
-        if (nextX > c.minX - 0.45 && nextX < c.maxX + 0.45 && nextZ > c.minZ - 0.45 && nextZ < c.maxZ + 0.45) {
-          hitWall = true;
-          break;
+      let hitWall = hitBarricade;
+      if (!hitWall) {
+        for (const c of colliders) {
+          if (c.disabled) continue;
+          if (proj.position.y >= c.maxY - 0.15 || proj.position.y + 0.4 <= c.minY) continue;
+          if (nextX > c.minX - 0.45 && nextX < c.maxX + 0.45 && nextZ > c.minZ - 0.45 && nextZ < c.maxZ + 0.45) {
+            hitWall = true;
+            break;
+          }
         }
       }
 
@@ -844,6 +928,20 @@ export class CombatAndVFXSystem {
       }
     }
 
+    if (this.barricade && !this.barricade.destroyed) {
+      this.tmpToEnemy.subVectors(this.barricade.position, startPos).setY(0);
+      const projT = THREE.MathUtils.clamp(this.tmpToEnemy.dot(this.tmpSeg) / segLenSq, 0, 1);
+      const cx = startPos.x + this.tmpSeg.x * projT;
+      const cz = startPos.z + this.tmpSeg.z * projT;
+      if (Math.hypot(this.barricade.position.x - cx, this.barricade.position.z - cz) <= 4.4) {
+        const bDmg = Math.round(attackPower * 2.5);
+        const destroyed = this.barricade.takeDamage(bDmg);
+        const hitPos = this.barricade.position.clone().setY(endPos.y + 1.15);
+        this.spawnSlashSparks(hitPos, destroyed ? 28 : 16, true);
+        this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
+      }
+    }
+
     return events;
   }
 
@@ -937,6 +1035,16 @@ export class CombatAndVFXSystem {
       );
     }
 
+    if (this.barricade && !this.barricade.destroyed) {
+      if (Math.hypot(this.barricade.position.x - playerPos.x, this.barricade.position.z - playerPos.z) <= radius + 2.4) {
+        const bDmg = Math.round(attackPower * 1.4);
+        const destroyed = this.barricade.takeDamage(bDmg);
+        const hitPos = this.barricade.position.clone().setY(playerPos.y + 1.15);
+        this.spawnSlashSparks(hitPos, destroyed ? 28 : 14, true);
+        this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
+      }
+    }
+
     return events;
   }
 
@@ -1004,9 +1112,11 @@ export class CombatAndVFXSystem {
       const playerInZone =
         enemy.zone === 'citadel'
           ? Math.hypot(playerPos.x - this.citadelCenter.x, playerPos.z - this.citadelCenter.z) < 42 && playerPos.y > 16.5
-          : playerPos.z > 400 && playerPos.z < 545;
-      const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : 16.0;
-      const leashRadius = enemy.isBoss ? 34.0 : 30.0;
+          : enemy.zone === 'bandits'
+            ? distToPlayer < 26.0
+            : playerPos.z > 400 && playerPos.z < 545;
+      const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : enemy.zone === 'bandits' ? 14.5 : 16.0;
+      const leashRadius = enemy.isBoss ? 34.0 : enemy.zone === 'bandits' ? 28.0 : 30.0;
       const attackRange = enemy.isBoss ? 3.2 : 2.45;
       const strafeEnterRange = enemy.isBoss ? 6.4 : 5.4;
 
@@ -1074,7 +1184,7 @@ export class CombatAndVFXSystem {
             break;
           }
           moveDir.set(toPlayer.x, 0, toPlayer.z).normalize();
-          moveSpeed = enemy.isBoss ? (enemy.bossPhase === 2 ? 5.1 : 4.45) : 4.25;
+          moveSpeed = enemy.isBoss ? (enemy.bossPhase === 2 ? 5.1 : 4.45) : enemy.zone === 'bandits' ? 3.8 : 4.25;
           break;
         }
 
@@ -1132,6 +1242,7 @@ export class CombatAndVFXSystem {
           if (enemy.stateTimer <= 0) {
             enemy.state = 'attack';
             enemy.stateTimer = enemy.isAoeAttack ? 0.36 : 0.28;
+            this.onEnemyAttackSound?.();
             if (!enemy.isAoeAttack) {
               const lungeDir = new THREE.Vector3(Math.sin(enemy.yaw), 0, Math.cos(enemy.yaw));
               enemy.velocity.addScaledVector(lungeDir, enemy.isBoss ? 6.8 : 5.2);
@@ -1166,9 +1277,13 @@ export class CombatAndVFXSystem {
                   : 17
                 : enemy.zone === 'citadel'
                   ? 15
-                  : enemy.name.includes('Anführer')
-                    ? 14
-                    : 11;
+                  : enemy.zone === 'bandits'
+                    ? enemy.name.includes('Hauptmann') || enemy.name.includes('Rädelsführer')
+                      ? 12
+                      : 9
+                    : enemy.name.includes('Anführer')
+                      ? 14
+                      : 11;
               onPlayerDamaged(dmg, knock);
             }
           }
@@ -1221,7 +1336,7 @@ export class CombatAndVFXSystem {
       let nextX = enemy.position.x + (moveDir.x * moveSpeed + enemy.velocity.x) * worldDt;
       let nextZ = enemy.position.z + (moveDir.z * moveSpeed + enemy.velocity.z) * worldDt;
 
-      // Zonen-spezifische Grenzen (Späher vor dem äußeren Südtor, Boss & Ritter auf dem Königlichen Palast-Vorplatz!)
+      // Zonen-spezifische Grenzen (Späher am Südtor, Wald-Banditen um ihr Lager, Boss & Ritter im Burghof!)
       if (enemy.zone === 'citadel') {
         const dxC = nextX - this.citadelCenter.x;
         const dzC = nextZ - this.citadelCenter.z;
@@ -1232,6 +1347,9 @@ export class CombatAndVFXSystem {
         }
         nextX = THREE.MathUtils.clamp(nextX, -28.0, 28.0);
         nextZ = THREE.MathUtils.clamp(nextZ, 49.0, 71.5);
+      } else if (enemy.zone === 'bandits') {
+        nextX = THREE.MathUtils.clamp(nextX, enemy.homePosition.x - 28.0, enemy.homePosition.x + 28.0);
+        nextZ = THREE.MathUtils.clamp(nextZ, enemy.homePosition.z - 28.0, enemy.homePosition.z + 28.0);
       } else {
         nextX = THREE.MathUtils.clamp(nextX, -185, 185);
         nextZ = THREE.MathUtils.clamp(nextZ, 406.0, 515.0);
@@ -1292,6 +1410,7 @@ export class CombatAndVFXSystem {
     let rx = x;
     let rz = z;
     for (const c of colliders) {
+      if (c.disabled) continue;
       if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
       const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
       const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
@@ -1584,6 +1703,55 @@ export class CombatAndVFXSystem {
       img.materials[0].opacity = fade * 0.55;
       img.materials[1].opacity = fade * 0.45;
       img.group.scale.setScalar(1 + (1 - fade) * 0.08);
+    }
+  }
+
+  public isInCombat(playerPos: THREE.Vector3): boolean {
+    for (const enemy of this.enemies) {
+      if (enemy.state === 'dead' || enemy.state === 'patrol') continue;
+      if (Math.hypot(enemy.position.x - playerPos.x, enemy.position.z - playerPos.z) < 28) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public resetAllEnemies(getGroundHeight: (x: number, z: number) => number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      this.scene.remove(p.group);
+      p.group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+      });
+      p.outerMat.dispose();
+      p.coreMat.dispose();
+      p.wakeMat.dispose();
+      this.projectiles.splice(i, 1);
+    }
+    for (const enemy of this.enemies) {
+      enemy.hp = enemy.maxHp;
+      enemy.stagger = 0;
+      enemy.brokenTimer = 0;
+      enemy.bossPhase = 1;
+      enemy.isAoeAttack = false;
+      enemy.hitFlashTimer = 0;
+      enemy.respawnTimer = 0;
+      enemy.velocity.set(0, 0, 0);
+      enemy.position.copy(enemy.homePosition);
+      enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+      enemy.patrolTarget.copy(enemy.position);
+      enemy.group.position.copy(enemy.position);
+      enemy.group.visible = true;
+      enemy.state = 'patrol';
+      enemy.stateTimer = 1.2;
+      (enemy.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+      enemy.flashMaterials.forEach((mat, i) => {
+        if (mat.color && enemy.baseColors[i]) {
+          mat.color.copy(enemy.baseColors[i]);
+        }
+      });
     }
   }
 }

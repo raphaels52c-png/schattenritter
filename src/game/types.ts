@@ -6,6 +6,12 @@ export type AnimationMode = 'vrm' | 'clips' | 'bones' | 'procedural';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
+export type GamePhase = 'title' | 'intro_cutscene' | 'playing' | 'finale_cutscene' | 'prologue_complete';
+
+export type SurfaceType = 'grass' | 'earth' | 'wood' | 'stone';
+
+export type AtmosphereMood = 'title' | 'daylight' | 'storm' | 'village' | 'forest' | 'city';
+
 export type CharacterActionState =
   | 'idle'
   | 'walk'
@@ -29,6 +35,7 @@ export interface BoxCollider {
   minZ: number;
   maxZ: number;
   walkableTop?: boolean;
+  disabled?: boolean;
 }
 
 export interface HeightZone {
@@ -98,7 +105,7 @@ export interface EnemySpawnPoint {
   position: THREE.Vector3;
   patrolRadius: number;
   name: string;
-  zone: 'scouts' | 'citadel';
+  zone: 'bandits' | 'scouts' | 'citadel';
   isBoss?: boolean;
 }
 
@@ -124,6 +131,83 @@ export interface FastTravelPoint {
   spawnYaw: number;
 }
 
+export type InventoryItemId =
+  | 'health_potion'
+  | 'shadow_elixir'
+  | 'rusty_whetstone'
+  | 'recruitment_poster';
+
+export interface InventoryItem {
+  id: InventoryItemId;
+  name: string;
+  category: 'consumable' | 'upgrade' | 'quest';
+  description: string;
+  effectText: string;
+  icon: 'potion' | 'elixir' | 'whetstone' | 'poster';
+  count: number;
+}
+
+export interface WorldPickupItem {
+  id: string;
+  itemId: InventoryItemId | 'gold';
+  amount: number;
+  name: string;
+  position: THREE.Vector3;
+  group: THREE.Group;
+  collected: boolean;
+  phase: number;
+}
+
+export interface DestructibleBarricade {
+  group: THREE.Group;
+  collider: BoxCollider;
+  position: THREE.Vector3;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  hitFlash: number;
+  takeDamage: (amount: number) => boolean;
+  reset: () => void;
+}
+
+export interface CutsceneHUDState {
+  kind: 'intro' | 'finale';
+  subtitleSpeaker: string;
+  subtitleText: string;
+  showCabinetSlit: boolean;
+  showTimeSkipCard: boolean;
+  timeSkipTitle: string;
+  blackoutAlpha: number;
+  lightningFlash: number;
+  progress: number;
+}
+
+export interface TutorialBannerState {
+  id: string;
+  title: string;
+  keys: string;
+  description: string;
+}
+
+export interface KaelHutData {
+  center: THREE.Vector3;
+  interiorSpawn: THREE.Vector3;
+  doorPivot: THREE.Group;
+  cabinetDoorPivot: THREE.Group;
+  cabinetPos: THREE.Vector3;
+  tableHelmProp: THREE.Group;
+  doorOpen: boolean;
+  setDoorOpen: (open: boolean) => void;
+}
+
+export interface RecruitmentPosterData {
+  id: string;
+  position: THREE.Vector3;
+  group: THREE.Group;
+  collected: boolean;
+}
+
 export interface WorldData {
   worldGroup: THREE.Group;
   colliders: BoxCollider[];
@@ -139,6 +223,17 @@ export interface WorldData {
   playerSpawn: THREE.Vector3;
   worldHalfExtent: number;
   bossArenaRadius: number;
+  kaelHut: KaelHutData;
+  recruitmentPoster: RecruitmentPosterData;
+  barricade: DestructibleBarricade;
+  pickups: WorldPickupItem[];
+  obstaclePositions: {
+    chasm: THREE.Vector3;
+    barricade: THREE.Vector3;
+    collapsedBridge: THREE.Vector3;
+    cityGateTrigger: THREE.Vector3;
+  };
+  spawnWorldPickup: (itemId: InventoryItemId | 'gold', amount: number, pos: THREE.Vector3) => WorldPickupItem;
   animatedObjects: {
     banners: BannerRef[];
     questDiamond?: THREE.Mesh;
@@ -146,11 +241,16 @@ export interface WorldData {
     updateEnvironment: (elapsedTime: number, dt: number, playerPos?: THREE.Vector3, frustum?: THREE.Frustum) => void;
   };
   getGroundHeight: (x: number, z: number) => number;
+  getSurfaceType: (x: number, z: number) => SurfaceType;
+  isInsideKaelHut: (x: number, z: number) => boolean;
   isWater: (x: number, z: number) => boolean;
   getRegionName: (x: number, z: number) => string;
 }
 
 export type StoryStepId =
+  | 'prologue_leave_hut'
+  | 'prologue_read_poster'
+  | 'prologue_forest_journey'
   | 'ch1_talk_aldric'
   | 'ch1_patrol_bridges'
   | 'ch1_talk_captain'
@@ -163,7 +263,7 @@ export type StoryStepId =
   | 'campaign_completed';
 
 export interface StoryChapterSummary {
-  chapter: 1 | 2 | 3;
+  chapter: 0 | 1 | 2 | 3;
   title: string;
   subtitle: string;
   status: 'locked' | 'active' | 'completed';
@@ -173,7 +273,7 @@ export interface StoryChapterSummary {
 
 export interface QuestState {
   stepId: StoryStepId;
-  chapter: 1 | 2 | 3;
+  chapter: 0 | 1 | 2 | 3;
   chapterTitle: string;
   title: string;
   objective: string;
@@ -260,6 +360,20 @@ export interface PlayerUpgrades {
 }
 
 export interface HUDState {
+  gamePhase: GamePhase;
+  cutscene: CutsceneHUDState | null;
+  tutorialBanner: TutorialBannerState | null;
+  inventoryOpen: boolean;
+  inventory: InventoryItem[];
+  gold: number;
+  audioMuted: boolean;
+  audioVolume: number;
+  posterModalOpen: boolean;
+  prologueStats: {
+    banditsDefeated: number;
+    itemsCollected: number;
+    goldEarned: number;
+  };
   playerName: string;
   playerTitle: string;
   level: number;

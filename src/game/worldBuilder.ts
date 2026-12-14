@@ -8,20 +8,27 @@ import {
 } from './animeShaders';
 import {
   createSculptedProfileGeometry,
+  createTableHelmetProp,
   loadVRMCharacterFromUrl,
 } from './characterSystem';
 import type {
   BannerRef,
   BoxCollider,
   BridgeZone,
+  DestructibleBarricade,
   EnemySpawnPoint,
   FastTravelPoint,
   GraphicsQuality,
   HeightZone,
+  InventoryItemId,
+  KaelHutData,
   NPCData,
   NPCDialogueLine,
   NPCPoseStyle,
+  RecruitmentPosterData,
+  SurfaceType,
   WorldData,
+  WorldPickupItem,
 } from './types';
 
 function createBoxCollider(
@@ -351,6 +358,15 @@ export function buildWorld(): WorldData {
   const windmillBlades: THREE.Object3D[] = [];
   const wayshrineVisuals: WayshrineVisual[] = [];
   const lodChunks: LODChunk[] = [];
+  const worldPickups: WorldPickupItem[] = [];
+  const fogWisps: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number }[] = [];
+  let kaelHut!: KaelHutData;
+  let recruitmentPoster!: RecruitmentPosterData;
+  let posterBeacon: THREE.Mesh | null = null;
+  let posterRing: THREE.Mesh | null = null;
+  let pickupSeq = 0;
+  let destructibleBarricade!: DestructibleBarricade;
+  let spawnWorldPickup!: (itemId: InventoryItemId | 'gold', amount: number, position: THREE.Vector3) => WorldPickupItem;
 
   // =========================================================================
   // ZENTRALE WELT-KOORDINATEN & RADIEN
@@ -433,7 +449,7 @@ export function buildWorld(): WorldData {
   const riverBridgeX = getRoadCenterX(RIVER_Z);
   const riverBridgeYaw = Math.atan2(getRoadCenterX(RIVER_Z + 4) - getRoadCenterX(RIVER_Z - 4), 8);
 
-  const playerSpawn = new THREE.Vector3(0, 0, VILLAGE_Z + 14.0);
+  const playerSpawn = new THREE.Vector3(0.4, 0.08, VILLAGE_Z + 28.2);
   const citadelCourtyardCenter = new THREE.Vector3(0, CASTLE_TIER2_Y, 58.0);
 
   // 4 Schnellreise-Wegschreine (Explorer-TP-Spots!)
@@ -760,6 +776,13 @@ export function buildWorld(): WorldData {
 
     let h = wz > 495 ? getCountrysideHeight(wx, wz) : 0;
 
+    // Hindernis 1: Steiler Schluchtspalt quer über die Königsstraße (z ≈ 1161) für Sprint + Sprung!
+    const ravineDistZ = Math.abs(wz - 1161.0);
+    if (ravineDistZ < 7.4 && Math.abs(wx - getRoadCenterX(1161.0)) < 28.0) {
+      const chasmMask = 1.0 - smooth01(1.8, 7.4, ravineDistZ);
+      h -= chasmMask * 5.8;
+    }
+
     // Sanft verschmolzenes Panorama-Gebirge im fernen Norden & an den Flanken (KEINE kantigen Low-Poly-Kegel!)
     if (r > 465) {
       const mBlend = smooth01(465, 700, r);
@@ -897,7 +920,7 @@ export function buildWorld(): WorldData {
       if (i < rSteps) {
         const zNext = THREE.MathUtils.lerp(roadStartZ, roadEndZ, (i + 1) / rSteps);
         const zMid = 0.5 * (z + zNext);
-        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 2.0) {
+        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 2.0 && Math.abs(zMid - 1161.0) > 4.6) {
           const a = i * 3;
           // Linke Straßenspur + Rechte Straßenspur (3 Vertices breit!)
           rIdx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
@@ -1338,12 +1361,14 @@ export function buildWorld(): WorldData {
       addRadialBridge(`outer_gate_b_${idx}`, 'Festungstor-Brücke', ang, OUTER_MOAT_INNER_R - 2.0, OUTER_MOAT_OUTER_R + 2.0, ISLAND_Y, 0, 0.8, 13.5, false);
     }
 
-    // Alte Steinbrücke über den Aschenfluss entlang der kurvigen Straße (z = 826..854)
+    // Alte Steinbrücke über den Aschenfluss — MITTELTEIL EINGESTÜRZT (Hindernis 3: Shift-Teleport über 14m!)
     const rSegs = 8;
     const rSpan = 28.0;
     const cosB = Math.cos(riverBridgeYaw);
     const sinB = Math.sin(riverBridgeYaw);
     for (let i = 0; i < rSegs; i++) {
+      // Nur Nord-Brückenkopf (0,1) und Süd-Brückenkopf (6,7) intakt; Mitte eingestürzt!
+      if (i >= 2 && i <= 5) continue;
       const t = (i + 0.5) / rSegs;
       const localZ = -14.0 + t * rSpan;
       const by = Math.sin(t * Math.PI) * 1.65;
@@ -1353,8 +1378,54 @@ export function buildWorld(): WorldData {
       bridgeRailInsts.push({ x: bx - cosB * 5.4, y: by + 0.5, z: bz + sinB * 5.4, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: riverBridgeYaw });
       bridgeRailInsts.push({ x: bx + cosB * 5.4, y: by + 0.5, z: bz - sinB * 5.4, sx: 0.55, sy: 0.95, sz: rSpan / rSegs + 0.15, ry: riverBridgeYaw });
     }
-    bridgePierInsts.push({ x: riverBridgeX - sinB * 6, y: 0.4, z: RIVER_Z - cosB * 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: riverBridgeYaw });
-    bridgePierInsts.push({ x: riverBridgeX + sinB * 6, y: 0.4, z: RIVER_Z + cosB * 6, sx: 12.0, sy: 3.0, sz: 1.6, ry: riverBridgeYaw });
+    bridgePierInsts.push({ x: riverBridgeX - sinB * 9.0, y: 0.4, z: RIVER_Z - cosB * 9.0, sx: 12.0, sy: 3.0, sz: 1.8, ry: riverBridgeYaw });
+    bridgePierInsts.push({ x: riverBridgeX + sinB * 9.0, y: 0.4, z: RIVER_Z + cosB * 9.0, sx: 12.0, sy: 3.0, sz: 1.8, ry: riverBridgeYaw });
+    // Eingestürzte Trümmer-Blöcke im Aschenfluss
+    for (const [rOffsetZ, rOffsetX, rTilt] of [
+      [-3.8, -1.8, 0.36],
+      [0.4, 2.1, -0.44],
+      [3.9, -1.4, 0.28],
+    ] as [number, number, number][]) {
+      const rx = riverBridgeX + sinB * rOffsetZ + cosB * rOffsetX;
+      const rz = RIVER_Z + cosB * rOffsetZ - sinB * rOffsetX;
+      bridgePierInsts.push({
+        x: rx,
+        y: -0.15,
+        z: rz,
+        sx: 3.8,
+        sy: 1.4,
+        sz: 2.6,
+        ry: riverBridgeYaw + rTilt,
+        rx: rTilt * 0.7,
+        rz: -rTilt * 0.5,
+      });
+    }
+    // Leuchtender violetter Schatten-Teleport-Zielring auf dem Nord-Brückenkopf (localZ = -9.6)
+    {
+      const tx = riverBridgeX + sinB * -9.6;
+      const tz = RIVER_Z + cosB * -9.6;
+      const targetY = Math.sin(((4.4) / 28.0) * Math.PI) * 1.65 + 0.08;
+      const shiftPad = new THREE.Mesh(
+        new THREE.RingGeometry(1.4, 2.05, 24),
+        new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+      );
+      shiftPad.rotation.x = -Math.PI / 2;
+      shiftPad.position.set(tx, targetY, tz);
+      worldGroup.add(shiftPad);
+      const shiftBeacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.38, 4.5, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xa855f7,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      shiftBeacon.position.set(tx, targetY + 2.2, tz);
+      worldGroup.add(shiftBeacon);
+    }
     heightZones.push({
       minX: riverBridgeX - 20.0,
       maxX: riverBridgeX + 20.0,
@@ -1365,7 +1436,7 @@ export function buildWorld(): WorldData {
         const dz = z - RIVER_Z;
         const localX = dx * cosB - dz * sinB;
         const localZ = dx * sinB + dz * cosB;
-        if (Math.abs(localX) <= 6.2 && Math.abs(localZ) <= 14.5) {
+        if (Math.abs(localX) <= 6.2 && Math.abs(localZ) >= 6.4 && Math.abs(localZ) <= 14.5) {
           const t = THREE.MathUtils.clamp((localZ + 14.5) / 29.0, 0, 1);
           return Math.sin(t * Math.PI) * 1.65;
         }
@@ -1878,7 +1949,7 @@ export function buildWorld(): WorldData {
     }
 
     // =========================================================================
-    // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + LAGERFEUER + WALDSEE-STEG
+    // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + KAELS HÜTTE + POSTER + PROLOG-HINDERNISSE
     // =========================================================================
     const villageHuts: [number, number, number, number, number][] = [
       [-15.5, VILLAGE_Z + 12.0, 1.35, 5.4, 4.8],
@@ -1890,12 +1961,557 @@ export function buildWorld(): WorldData {
       [-28.0, VILLAGE_Z - 16.0, 0.75, 5.4, 4.6],
       [30.0, VILLAGE_Z + 8.0, -0.9, 5.2, 4.6],
       [29.0, VILLAGE_Z - 12.0, -2.1, 4.8, 4.4],
-      [-9.5, VILLAGE_Z + 30.0, 2.7, 5.5, 4.8],
-      [12.5, VILLAGE_Z + 31.0, -2.6, 5.2, 4.6],
+      [-14.5, VILLAGE_Z + 30.0, 2.7, 5.5, 4.8],
+      [15.5, VILLAGE_Z + 31.0, -2.6, 5.2, 4.6],
     ];
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
       addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
     });
+
+    // 6B. KAELS BEGEHBARE ELTERNHÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378)
+    {
+      const hutX = 0;
+      const hutZ = VILLAGE_Z + 28.0; // 1378
+      const hutGroup = new THREE.Group();
+      worldGroup.add(hutGroup);
+
+      // Holzdielen-Boden (Top y = 0.08) + Eingangsschwelle
+      const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
+      hutFloor.position.set(hutX, 0.0, hutZ);
+      hutFloor.receiveShadow = true;
+      hutGroup.add(hutFloor);
+      walkableMeshes.push(hutFloor);
+
+      const stoop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.6), woodMat);
+      stoop.position.set(hutX, 0.04, hutZ - 4.2);
+      stoop.receiveShadow = true;
+      hutGroup.add(stoop);
+
+      heightZones.push({
+        minX: hutX - 4.3,
+        maxX: hutX + 4.3,
+        minZ: hutZ - 4.8,
+        maxZ: hutZ + 3.7,
+        getHeight: (_x, z) => (z < hutZ - 3.6 ? 0.04 : 0.08),
+      });
+
+      // Solide Fachwerkwände + offene 2.5m Türöffnung im Norden (z = 1374.4)
+      const addHutWall = (wx: number, wy: number, wz: number, ww: number, wh: number, wd: number, addCol = true) => {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), plasterCreamMat);
+        wall.position.set(wx, wy, wz);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        hutGroup.add(wall);
+        cameraObstacleMeshes.push(wall);
+        if (addCol) colliders.push(createBoxCollider(wx, wy, wz, ww, wh, wd));
+      };
+      addHutWall(hutX - 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Westwand
+      addHutWall(hutX + 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Ostwand
+      addHutWall(hutX, 1.85, hutZ + 3.55, 8.4, 3.6, 0.28); // Südwand
+      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West
+      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost
+      addHutWall(hutX, 3.15, hutZ - 3.55, 2.6, 1.0, 0.28, false); // Türsturz
+
+      // Eckbalken & Dachsparren
+      for (const sx of [-4.08, 4.08]) {
+        for (const sz of [hutZ - 3.52, hutZ + 3.52]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.65, 0.32), darkTimberMat);
+          post.position.set(sx, 1.85, sz);
+          hutGroup.add(post);
+        }
+      }
+
+      // Scharnier-Haustür (Schwingt in Akt 3 auf / steht im Gameplay offen!)
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(-1.18, 0.08, hutZ - 3.55);
+      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.55, 0.14), darkTimberMat);
+      doorLeaf.position.set(1.15, 1.28, 0);
+      doorLeaf.castShadow = true;
+      doorPivot.add(doorLeaf);
+      doorPivot.rotation.y = -1.35;
+      hutGroup.add(doorPivot);
+
+      // Stroh-Giebeldach über der Hütte (hoch genug für Innenkamera)
+      const hutRoofL = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
+      hutRoofL.position.set(hutX, 4.45, hutZ - 1.9);
+      hutRoofL.rotation.x = 0.44;
+      hutRoofL.castShadow = true;
+      hutGroup.add(hutRoofL);
+      const hutRoofR = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
+      hutRoofR.position.set(hutX, 4.45, hutZ + 1.9);
+      hutRoofR.rotation.x = -0.44;
+      hutRoofR.castShadow = true;
+      hutGroup.add(hutRoofR);
+
+      // Großer Holzkasten / Kleiderschrank (links hinten, für Akt 2 & Akt 3 Kastenschlitz-POV!)
+      const wardrobePos = new THREE.Vector3(-2.6, 0.08, hutZ + 0.4);
+      const cabW = 1.45;
+      const cabH = 2.05;
+      const cabD = 1.2;
+      const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.12), darkTimberMat);
+      cabBack.position.set(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z + cabD / 2);
+      hutGroup.add(cabBack);
+      const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.12, cabD), darkTimberMat);
+      cabTop.position.set(wardrobePos.x, wardrobePos.y + cabH, wardrobePos.z);
+      hutGroup.add(cabTop);
+      for (const s of [-1, 1]) {
+        const cabSide = new THREE.Mesh(new THREE.BoxGeometry(0.12, cabH, cabD), darkTimberMat);
+        cabSide.position.set(wardrobePos.x + s * (cabW / 2 - 0.06), wardrobePos.y + cabH / 2, wardrobePos.z);
+        hutGroup.add(cabSide);
+      }
+      const cabinetDoorPivot = new THREE.Group();
+      cabinetDoorPivot.position.set(wardrobePos.x - cabW / 2 + 0.08, wardrobePos.y, wardrobePos.z - cabD / 2);
+      const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.46, cabH - 0.12, 0.1), woodMat);
+      cabDoorL.position.set(cabW * 0.23, cabH / 2, 0);
+      cabinetDoorPivot.add(cabDoorL);
+      hutGroup.add(cabinetDoorPivot);
+      const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.46, cabH - 0.12, 0.1), woodMat);
+      cabDoorR.position.set(wardrobePos.x + cabW * 0.24, wardrobePos.y + cabH / 2, wardrobePos.z - cabD / 2);
+      hutGroup.add(cabDoorR);
+      colliders.push(createBoxCollider(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z, cabW, cabH, cabD));
+
+      // Holztisch rechts vorne + Helm darauf (für Akt 5)
+      const helmetTablePos = new THREE.Vector3(1.55, 0.08, hutZ - 1.15);
+      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.05), woodMat);
+      tableTop.position.set(helmetTablePos.x, helmetTablePos.y + 0.78, helmetTablePos.z);
+      tableTop.castShadow = true;
+      hutGroup.add(tableTop);
+      for (const lx of [-0.72, 0.72]) {
+        for (const lz of [-0.42, 0.42]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.76, 0.1), darkTimberMat);
+          leg.position.set(helmetTablePos.x + lx, helmetTablePos.y + 0.38, helmetTablePos.z + lz);
+          hutGroup.add(leg);
+        }
+      }
+      colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.75, 0.9, 1.1));
+
+      const tableHelmetProp = createTableHelmetProp();
+      tableHelmetProp.position.set(helmetTablePos.x - 0.24, helmetTablePos.y + 0.96, helmetTablePos.z);
+      tableHelmetProp.rotation.y = -0.35;
+      hutGroup.add(tableHelmetProp);
+
+      // Warme Kerze auf dem Tisch
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.2, 7), plasterCreamMat);
+      candle.position.set(helmetTablePos.x + 0.5, helmetTablePos.y + 0.94, helmetTablePos.z - 0.22);
+      hutGroup.add(candle);
+      const candleFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), flameInnerMat);
+      candleFlame.position.set(helmetTablePos.x + 0.5, helmetTablePos.y + 1.08, helmetTablePos.z - 0.22);
+      hutGroup.add(candleFlame);
+
+      // Einfaches Strohbett in der Südwest-Ecke
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 2.2), darkTimberMat);
+      bedFrame.position.set(-2.6, 0.25, hutZ + 2.0);
+      hutGroup.add(bedFrame);
+      const strawMat = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.14, 2.0), thatchRoofMat);
+      strawMat.position.set(-2.6, 0.45, hutZ + 2.0);
+      hutGroup.add(strawMat);
+      colliders.push(createBoxCollider(-2.6, 0.35, hutZ + 2.0, 1.5, 0.8, 2.3));
+
+      kaelHut = {
+        center: new THREE.Vector3(hutX, 0.08, hutZ),
+        interiorSpawn: new THREE.Vector3(hutX + 0.4, 0.08, hutZ + 0.2),
+        doorPivot,
+        cabinetDoorPivot,
+        cabinetPos: wardrobePos,
+        tableHelmProp: tableHelmetProp,
+        doorOpen: true,
+        setDoorOpen: (open: boolean) => {
+          kaelHut.doorOpen = open;
+          doorPivot.rotation.y = open ? -1.38 : 0;
+        },
+      };
+    }
+
+    // 6C. LEUCHTENDES REKRUTIERUNGS-POSTER AM DORFPLATZ ("LEIBWACHE DES KÖNIGS")
+    {
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 256;
+      pCanvas.height = 320;
+      const pCtx = pCanvas.getContext('2d')!;
+      pCtx.fillStyle = '#e7d3ad';
+      pCtx.fillRect(0, 0, 256, 320);
+      pCtx.strokeStyle = '#7c2d12';
+      pCtx.lineWidth = 8;
+      pCtx.strokeRect(10, 10, 236, 300);
+      pCtx.fillStyle = '#b91c1c';
+      pCtx.beginPath();
+      pCtx.moveTo(128, 28);
+      pCtx.lineTo(156, 62);
+      pCtx.lineTo(128, 96);
+      pCtx.lineTo(100, 62);
+      pCtx.closePath();
+      pCtx.fill();
+      pCtx.fillStyle = '#29170b';
+      pCtx.font = 'bold 20px serif';
+      pCtx.textAlign = 'center';
+      pCtx.fillText('BEKANNTMACHUNG', 128, 128);
+      pCtx.font = 'bold 16px serif';
+      pCtx.fillStyle = '#7f1d1d';
+      pCtx.fillText('FEUER-DYNASTIE', 128, 156);
+      pCtx.fillStyle = '#1f1610';
+      pCtx.font = '14px serif';
+      pCtx.fillText('Qualifikation für die', 128, 196);
+      pCtx.fillText('KÖNIGLICHE LEIBWACHE', 128, 218);
+      pCtx.fillText('Prüfung am Südtor', 128, 246);
+      pCtx.fillStyle = '#991b1b';
+      pCtx.beginPath();
+      pCtx.arc(198, 272, 20, 0, Math.PI * 2);
+      pCtx.fill();
+
+      const posterTex = new THREE.CanvasTexture(pCanvas);
+      posterTex.colorSpace = THREE.SRGBColorSpace;
+      const posterGroup = new THREE.Group();
+      const posterPos = new THREE.Vector3(-2.9, 0.0, VILLAGE_Z + 4.2);
+      posterGroup.position.copy(posterPos);
+      posterGroup.rotation.y = Math.PI * 0.18;
+
+      for (const sx of [-0.68, 0.68]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.35, 6), darkTimberMat);
+        post.position.set(sx, 1.15, 0);
+        post.castShadow = true;
+        posterGroup.add(post);
+      }
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.38, 0.12), woodMat);
+      board.position.set(0, 1.65, 0);
+      board.castShadow = true;
+      posterGroup.add(board);
+      const boardRoof = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.14, 0.56), thatchRoofMat);
+      boardRoof.position.set(0, 2.42, 0);
+      posterGroup.add(boardRoof);
+
+      const posterSheet = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 1.15),
+        new THREE.MeshBasicMaterial({ map: posterTex })
+      );
+      posterSheet.position.set(0, 1.64, 0.07);
+      posterGroup.add(posterSheet);
+      const posterSheetBack = posterSheet.clone();
+      posterSheetBack.position.set(0, 1.64, -0.07);
+      posterSheetBack.rotation.y = Math.PI;
+      posterGroup.add(posterSheetBack);
+
+      const pRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 1.48, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      pRing.rotation.x = -Math.PI / 2;
+      pRing.position.set(0, 0.08, 0);
+      posterGroup.add(pRing);
+
+      const pBeacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.34, 4.8, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      pBeacon.position.set(0, 3.1, 0);
+      posterGroup.add(pBeacon);
+
+      posterBeacon = pBeacon;
+      posterRing = pRing;
+
+      worldGroup.add(posterGroup);
+      colliders.push(createBoxCollider(posterPos.x, 1.2, posterPos.z, 1.6, 2.5, 0.7));
+      recruitmentPoster = {
+        id: 'village_recruitment_poster',
+        position: posterPos.clone(),
+        group: posterGroup,
+        collected: false,
+      };
+    }
+
+    // 6D. SAMMELBARE 3D-WELT-ITEMS (HEILTRÄNKE, SCHATTEN-ELIXIERE, WETZSTEIN, MÜNZEN)
+    const pickupBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const pickupColors: Record<InventoryItemId | 'gold', number> = {
+      health_potion: 0xef4444,
+      shadow_elixir: 0xa855f7,
+      rusty_whetstone: 0x94a3b8,
+      recruitment_poster: 0xf59e0b,
+      gold: 0xfacc15,
+    };
+
+    const getPickupDisplayName = (itemId: InventoryItemId | 'gold', amount: number): string => {
+      switch (itemId) {
+        case 'health_potion':
+          return 'Heiltrank';
+        case 'shadow_elixir':
+          return 'Schatten-Elixier';
+        case 'rusty_whetstone':
+          return 'Rostiger Wetzstein';
+        case 'recruitment_poster':
+          return 'Königlicher Aushang';
+        case 'gold':
+          return `${amount} Goldmünzen`;
+      }
+    };
+
+    spawnWorldPickup = (
+      itemId: InventoryItemId | 'gold',
+      amount: number,
+      position: THREE.Vector3
+    ): WorldPickupItem => {
+      pickupSeq += 1;
+      const id = `pickup_${pickupSeq}`;
+      const name = getPickupDisplayName(itemId, amount);
+      const g = new THREE.Group();
+      g.position.copy(position);
+      const colHex = pickupColors[itemId];
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.45, 0.65, 18),
+        new THREE.MeshBasicMaterial({
+          color: colHex,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.05;
+      g.add(ring);
+
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.28, 2.8, 8, 1, true), pickupBeamMat);
+      beam.position.y = 1.45;
+      g.add(beam);
+
+      const iconMesh = new THREE.Group();
+      iconMesh.position.y = 0.72;
+      const itemMat = createAnimeToonMaterial({
+        color: colHex,
+        emissive: colHex,
+        emissiveIntensity: 0.45,
+        rimColor: 0xffffff,
+        rimStrength: 0.7,
+      });
+
+      if (itemId === 'health_potion' || itemId === 'shadow_elixir') {
+        const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), itemMat);
+        body.scale.set(1.0, 1.25, 1.0);
+        iconMesh.add(body);
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.18, 6), woodMat);
+        neck.position.y = 0.28;
+        iconMesh.add(neck);
+      } else if (itemId === 'rusty_whetstone') {
+        const stone = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), itemMat);
+        stone.rotation.set(0.3, 0.4, 0.25);
+        iconMesh.add(stone);
+      } else {
+        const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 12), goldMat);
+        coin.rotation.x = Math.PI / 2;
+        iconMesh.add(coin);
+      }
+      g.add(iconMesh);
+      g.userData.iconMesh = iconMesh;
+      worldGroup.add(g);
+
+      const pickup: WorldPickupItem = {
+        id,
+        itemId,
+        amount,
+        name,
+        position: position.clone(),
+        group: g,
+        collected: false,
+        phase: pickupSeq * 0.9,
+      };
+      worldPickups.push(pickup);
+      return pickup;
+    };
+
+    // Start-Items in Hütte, Dorf & Gruselwald verteilen
+    spawnWorldPickup('health_potion', 1, new THREE.Vector3(2.2, 0.08, VILLAGE_Z + 26.8));
+    spawnWorldPickup('shadow_elixir', 1, new THREE.Vector3(LAKE_CX + LAKE_R - 1.5, 0.28, LAKE_CZ));
+    spawnWorldPickup('gold', 15, new THREE.Vector3(-8.5, sampleTerrainMeshHeight(-8.5, VILLAGE_Z + 8), VILLAGE_Z + 8));
+    spawnWorldPickup('gold', 20, new THREE.Vector3(9.0, sampleTerrainMeshHeight(9.0, VILLAGE_Z - 14), VILLAGE_Z - 14));
+    for (const [iId, amt, pz, offX] of [
+      ['health_potion', 1, 1225, 2.2],
+      ['shadow_elixir', 1, 1135, -2.5],
+      ['health_potion', 1, 1035, 3.0],
+      ['rusty_whetstone', 1, 962, -5.8],
+      ['gold', 25, 868, 2.4],
+      ['shadow_elixir', 1, 790, -2.2],
+      ['health_potion', 1, 690, 2.5],
+    ] as [InventoryItemId | 'gold', number, number, number][]) {
+      const px = getRoadCenterX(pz) + offX;
+      spawnWorldPickup(iId, amt, new THREE.Vector3(px, sampleTerrainMeshHeight(px, pz), pz));
+    }
+
+    // 6E. HINDERNIS 1: UMGESTÜRZTER RIESENBAUM & SCHLUCHTSPALT (z ≈ 1161, Sprint + Sprung!)
+    {
+      const rz = 1161.0;
+      const rx = getRoadCenterX(rz);
+      const rYaw = Math.atan2(getRoadCenterX(rz + 4) - getRoadCenterX(rz - 4), 8);
+      const logZ = 1166.0;
+      const logX = getRoadCenterX(logZ);
+      const edgeY = sampleTerrainMeshHeight(logX, logZ);
+
+      // Umgestürzter knorriger Riesenstamm über den südlichen Rand des Spalts
+      const fallenLog = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.78, 17.5, 9), darkTimberMat);
+      fallenLog.rotation.order = 'YXZ';
+      fallenLog.rotation.y = rYaw;
+      fallenLog.rotation.z = Math.PI / 2;
+      fallenLog.position.set(logX, edgeY + 0.56, logZ);
+      fallenLog.castShadow = true;
+      fallenLog.receiveShadow = true;
+      worldGroup.add(fallenLog);
+      colliders.push(createBoxCollider(logX, edgeY + 0.52, logZ, 16.5, 1.05, 1.45));
+
+      // Leuchtende Wind-/Sprung-Rune als visuelle Hilfestellung vor dem Stamm
+      const leapRune = new THREE.Mesh(
+        new THREE.RingGeometry(1.1, 1.55, 24),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+      );
+      leapRune.rotation.x = -Math.PI / 2;
+      leapRune.position.set(getRoadCenterX(1171.0), sampleTerrainMeshHeight(getRoadCenterX(1171.0), 1171.0) + 0.1, 1171.0);
+      worldGroup.add(leapRune);
+
+      // Flankierende Canyon-Felsen rechts & links, plus Ausstiegs-Steinstufen falls man in die Schlucht fällt
+      for (const side of [-1, 1]) {
+        const fx = rx + side * 11.5;
+        const fRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.8, 0), castleRockMat);
+        fRock.position.set(fx, edgeY + 1.8, rz);
+        fRock.scale.set(1.4, 1.6, 2.2);
+        fRock.castShadow = true;
+        worldGroup.add(fRock);
+        colliders.push(createBoxCollider(fx, edgeY + 2.0, rz, 7.2, 7.0, 12.0));
+      }
+      // Kletterstufen aus flachen Felsen auf der Südost-Seite für sicheres Entkommen aus der Schlucht
+      for (let st = 0; st < 3; st++) {
+        const sx = rx - 4.2 + st * 2.2;
+        const sz = rz + 1.5 + st * 1.8;
+        const sy = sampleTerrainMeshHeight(sx, sz);
+        const stepRock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 2.2), castleRockMat);
+        stepRock.position.set(sx, sy + 0.45, sz);
+        worldGroup.add(stepRock);
+      }
+    }
+
+    // 6F. HINDERNIS 2: VERFLUCHTE HOLZ- & DORNENBARRIKADE (z = 1005, zerstörbar per Schwert / Q!)
+    {
+      const bz = 1005.0;
+      const bx = getRoadCenterX(bz);
+      const by = sampleTerrainMeshHeight(bx, bz);
+      const bYaw = Math.atan2(getRoadCenterX(bz + 4) - getRoadCenterX(bz - 4), 8);
+
+      const barGroup = new THREE.Group();
+      barGroup.position.set(bx, by, bz);
+      barGroup.rotation.y = bYaw;
+
+      const visualGroup = new THREE.Group();
+      const curseMat = createAnimeToonMaterial({
+        color: 0x3b0764,
+        emissive: 0x9333ea,
+        emissiveIntensity: 0.72,
+        rimColor: 0xe9d5ff,
+        rimStrength: 0.85,
+      });
+
+      // Gekreuzte schwere Palisaden-Pfähle & Dornenranken über den gesamten Weg
+      for (let s = -6.0; s <= 6.0; s += 1.5) {
+        const stakeL = new THREE.Mesh(new THREE.ConeGeometry(0.24, 3.2, 6), darkTimberMat);
+        stakeL.position.set(s, 1.35, -0.35);
+        stakeL.rotation.set(0.45, 0, (s % 2) * 0.14);
+        stakeL.castShadow = true;
+        visualGroup.add(stakeL);
+
+        const stakeR = new THREE.Mesh(new THREE.ConeGeometry(0.22, 3.0, 6), woodMat);
+        stakeR.position.set(s + 0.55, 1.25, 0.42);
+        stakeR.rotation.set(-0.42, 0, -0.15);
+        stakeR.castShadow = true;
+        visualGroup.add(stakeR);
+
+        const thorn = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 6, 12), curseMat);
+        thorn.position.set(s * 0.85, 1.1 + (Math.abs(s) % 1.2) * 0.4, 0);
+        thorn.rotation.set(s * 0.4, s * 0.3, 0.25);
+        visualGroup.add(thorn);
+      }
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.48, 0.52), darkTimberMat);
+      crossBeam.position.set(0, 1.25, 0);
+      crossBeam.castShadow = true;
+      visualGroup.add(crossBeam);
+
+      barGroup.add(visualGroup);
+
+      // Zersplitterte Überreste (zunächst unsichtbar, nach Zerstörung sichtbar)
+      const rubbleGroup = new THREE.Group();
+      rubbleGroup.visible = false;
+      for (let s = -5.5; s <= 5.5; s += 1.8) {
+        const shard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 0.42), darkTimberMat);
+        shard.position.set(s, 0.12, (s % 2) * 0.5);
+        shard.rotation.y = s * 0.7;
+        rubbleGroup.add(shard);
+      }
+      barGroup.add(rubbleGroup);
+      worldGroup.add(barGroup);
+
+      // Unpassierbare Fels-Flanken neben der Barrikade
+      for (const side of [-1, 1]) {
+        const rxSide = bx + Math.cos(bYaw) * side * 9.8;
+        const rzSide = bz - Math.sin(bYaw) * side * 9.8;
+        const flank = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2, 0), castleRockMat);
+        flank.position.set(rxSide, sampleTerrainMeshHeight(rxSide, rzSide) + 1.6, rzSide);
+        flank.scale.set(1.3, 1.6, 1.4);
+        worldGroup.add(flank);
+        colliders.push(createBoxCollider(rxSide, by + 2.0, rzSide, 6.2, 6.0, 6.2));
+      }
+
+      const barCollider = createBoxCollider(bx, by + 1.5, bz, 13.5, 3.6, 3.2);
+      colliders.push(barCollider);
+
+      destructibleBarricade = {
+        group: barGroup,
+        collider: barCollider,
+        position: new THREE.Vector3(bx, by + 1.1, bz),
+        radius: 6.8,
+        hp: 90,
+        maxHp: 90,
+        destroyed: false,
+        hitFlash: 0,
+        takeDamage: (dmg: number) => {
+          if (destructibleBarricade.destroyed) return false;
+          destructibleBarricade.hp = Math.max(0, destructibleBarricade.hp - dmg);
+          destructibleBarricade.hitFlash = 0.25;
+          visualGroup.scale.setScalar(0.96 + Math.random() * 0.06);
+          if (destructibleBarricade.hp <= 0) {
+            destructibleBarricade.destroyed = true;
+            barCollider.disabled = true;
+            visualGroup.visible = false;
+            rubbleGroup.visible = true;
+            return true;
+          }
+          return false;
+        },
+        reset: () => {
+          destructibleBarricade.hp = destructibleBarricade.maxHp;
+          destructibleBarricade.destroyed = false;
+          destructibleBarricade.hitFlash = 0;
+          barCollider.disabled = false;
+          visualGroup.visible = true;
+          visualGroup.scale.setScalar(1);
+          visualGroup.position.set(0, 0, 0);
+          rubbleGroup.visible = false;
+        },
+      };
+    }
 
     // Saubere Pfosten-und-Riegel-Holzzäune entlang des Dorfangers!
     const vb = buckets[6];
@@ -2253,29 +2869,46 @@ export function buildWorld(): WorldData {
 
     const addTree = (x: number, z: number, scale: number, seed: number) => {
       const ty = sampleTerrainMeshHeight(x, z);
+      const isSpooky = z >= 510 && z <= 1285;
+      const effScale = isSpooky ? scale * 1.28 : scale;
       const ry = (seed * 1.37) % (Math.PI * 2);
-      trunkInsts.push({ x, y: ty + 2.2 * scale, z, sx: 0.55 * scale, sy: 4.4 * scale, sz: 0.55 * scale, ry });
-      canopy1Insts.push({ x, y: ty + 5.0 * scale, z, sx: 2.7 * scale, sy: 2.2 * scale, sz: 2.7 * scale, ry });
-      canopy2Insts.push({ x: x + Math.cos(ry) * 0.5, y: ty + 6.8 * scale, z: z + Math.sin(ry) * 0.5, sx: 2.0 * scale, sy: 1.9 * scale, sz: 2.0 * scale, ry: ry + 1.0 });
+      const canopyCol = isSpooky ? (seed % 2 === 0 ? 0x6f847c : 0x7e948c) : 0xffffff;
+      const crownCol = isSpooky ? 0x758880 : 0xffffff;
+      trunkInsts.push({ x, y: ty + 2.2 * effScale, z, sx: 0.55 * effScale, sy: 4.4 * effScale, sz: 0.55 * effScale, ry });
+      canopy1Insts.push({ x, y: ty + 5.0 * effScale, z, sx: 2.7 * effScale, sy: 2.2 * effScale, sz: 2.7 * effScale, ry, color: canopyCol });
+      canopy2Insts.push({
+        x: x + Math.cos(ry) * 0.5,
+        y: ty + 6.8 * effScale,
+        z: z + Math.sin(ry) * 0.5,
+        sx: 2.0 * effScale,
+        sy: 1.9 * effScale,
+        sz: 2.0 * effScale,
+        ry: ry + 1.0,
+        color: crownCol,
+      });
     };
 
     // Dichte Wälder rund um Dorf Aschenbach & entlang der kurvigen Serpentinen-Königsstraße!
     let tSeed = 1;
-    for (let i = 0; i < 280; i++) {
-      const z = 420 + (i / 280) * 1010;
+    for (let i = 0; i < 310; i++) {
+      const z = 420 + (i / 310) * 1010;
       const roadX = getRoadCenterX(z);
       const side = i % 2 === 0 ? -1 : 1;
-      const x = roadX + side * (12.0 + ((tSeed * 37) % 165));
+      const x = roadX + side * (11.5 + ((tSeed * 37) % 165));
       tSeed++;
       if (Math.hypot(x, z - VILLAGE_Z) < 42) continue;
       if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 4.5) continue;
       if (Math.abs(z - RIVER_Z) < RIVER_HALF_W + 5) continue;
-      if (Math.abs(x - roadX) < 11.0) continue;
+      if (Math.abs(x - roadX) < 10.5) continue;
       if (z < 495 && Math.abs(x) < 42) continue;
-      addTree(x, z, 0.85 + (tSeed % 5) * 0.16, tSeed);
+      addTree(x, z, 0.88 + (tSeed % 5) * 0.16, tSeed);
     }
 
-    // Wegmarkierungs-Felsen (Cairns) exakt auf Heightmap-Dreiecken entlang der Straße!
+    // Wegmarkierungs-Felsen (Cairns), alte Ruinen-Säulen, schiefe Wegweiser & verlassene Karren im Düsterwald!
+    const ruinInsts: InstanceTransform[] = [];
+    const signInsts: InstanceTransform[] = [];
+    const cartInsts: InstanceTransform[] = [];
+
     for (let rz = 530; rz <= 1250; rz += 68) {
       const rx = getRoadCenterX(rz);
       const side = (rz / 68) % 2 === 0 ? -1 : 1;
@@ -2289,6 +2922,56 @@ export function buildWorld(): WorldData {
         sy: 1.45,
         sz: 1.35,
         ry: rz * 0.11,
+      });
+
+      // Verwitterte Ruinen-Säulen entlang des Gruselwalds
+      const ruinX = rx - side * 9.5;
+      const ruinY = sampleTerrainMeshHeight(ruinX, rz + 14);
+      ruinInsts.push({
+        x: ruinX,
+        y: ruinY + 2.2,
+        z: rz + 14,
+        sx: 1.15,
+        sy: 4.4 + (rz % 3) * 0.7,
+        sz: 1.15,
+        ry: rz * 0.25,
+        rx: (side * 0.08),
+      });
+    }
+
+    // Schiefe hölzerne Wegweiser an den Biegungen der Königsstraße
+    for (const [sz, sSide] of [
+      [1272, 1],
+      [1190, -1],
+      [1055, 1],
+      [940, -1],
+      [785, 1],
+      [625, -1],
+    ] as [number, number][]) {
+      const sx = getRoadCenterX(sz) + sSide * 6.8;
+      const sy = sampleTerrainMeshHeight(sx, sz);
+      signInsts.push({ x: sx, y: sy + 1.35, z: sz, sx: 0.18, sy: 2.7, sz: 0.18, ry: sz * 0.1, rz: sSide * 0.14 });
+      signInsts.push({ x: sx - sSide * 0.28, y: sy + 2.15, z: sz, sx: 1.15, sy: 0.28, sz: 0.08, ry: -0.25 * sSide, rz: -0.1 * sSide });
+    }
+
+    // Verlassene umgestürzte Karren an Banditen-Spuren
+    for (const [cz, cSide] of [
+      [1112, -1],
+      [958, 1],
+      [720, -1],
+      [602, 1],
+    ] as [number, number][]) {
+      const cxCart = getRoadCenterX(cz) + cSide * 7.4;
+      const cyCart = sampleTerrainMeshHeight(cxCart, cz);
+      cartInsts.push({
+        x: cxCart,
+        y: cyCart + 0.55,
+        z: cz,
+        sx: 2.4,
+        sy: 1.1,
+        sz: 1.6,
+        ry: cSide * 0.85,
+        rz: cSide * 0.42,
       });
     }
 
@@ -2324,6 +3007,47 @@ export function buildWorld(): WorldData {
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyDarkMat, canopy1Insts, true, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyLightMat, canopy2Insts, false, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false, true));
+    if (ruinInsts.length > 0) {
+      worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, true, true));
+    }
+    if (signInsts.length > 0) {
+      worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false, true));
+    }
+    if (cartInsts.length > 0) {
+      worldGroup.add(buildInstancedMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, true, true));
+    }
+
+    // Dichter Bodennebel-Schleier im Düsterwald (26 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
+    const mistCanvas = document.createElement('canvas');
+    mistCanvas.width = 128;
+    mistCanvas.height = 128;
+    const mCtx = mistCanvas.getContext('2d')!;
+    const mGrad = mCtx.createRadialGradient(64, 64, 6, 64, 64, 64);
+    mGrad.addColorStop(0, 'rgba(175, 198, 218, 0.34)');
+    mGrad.addColorStop(0.5, 'rgba(130, 152, 175, 0.16)');
+    mGrad.addColorStop(1, 'rgba(130, 152, 175, 0.0)');
+    mCtx.fillStyle = mGrad;
+    mCtx.fillRect(0, 0, 128, 128);
+    const mistTex = new THREE.CanvasTexture(mistCanvas);
+    mistTex.colorSpace = THREE.SRGBColorSpace;
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mistGeo = new THREE.PlaneGeometry(34, 34);
+    for (let m = 0; m < 26; m++) {
+      const mz = 535 + (m / 25) * 740;
+      const mx = getRoadCenterX(mz) + ((m % 3) - 1) * 14.0;
+      const my = sampleTerrainMeshHeight(mx, mz) + 1.05;
+      const wisp = new THREE.Mesh(mistGeo, mistMat);
+      wisp.rotation.x = -Math.PI / 2;
+      wisp.position.set(mx, my, mz);
+      wisp.frustumCulled = true;
+      worldGroup.add(wisp);
+      fogWisps.push({ mesh: wisp, baseX: mx, baseZ: mz, phase: m * 0.9, speed: 0.35 + (m % 4) * 0.12 });
+    }
 
     // 2 Windmühlen vor dem äußeren Südtor (z = 445..475)
     for (const [wx, wz] of [[-48, 455], [52, 468]] as [number, number][]) {
@@ -3080,6 +3804,26 @@ export function buildWorld(): WorldData {
     enemySpawns.push({ position: new THREE.Vector3(ex, 0, ez), patrolRadius: 7.5, name: ename, zone: 'scouts' });
   }
 
+  // Prolog-Hinterhalte im Düsterwald (3 Gruppen, 8 echte VRM-Anime-Banditen!)
+  const banditSpecs: [number, number, string][] = [
+    // Hinterhalt 1 (nach Schluchtspalt, z ≈ 1092)
+    [-3.8, 1094, 'Waldbandit'],
+    [4.4, 1089, 'Banditen-Plünderer'],
+    // Hinterhalt 2 (nach Barrikade, z ≈ 924)
+    [-5.0, 926, 'Düsterwald-Wegelagerer'],
+    [4.6, 922, 'Banditen-Klingenläufer'],
+    [0.2, 916, 'Räuber-Rädelsführer'],
+    // Hinterhalt 3 (im nördlichen Gruselwald vor der Stadt, z ≈ 665)
+    [-5.5, 668, 'Finsterwald-Bandit'],
+    [5.2, 664, 'Banditen-Scharfrichter'],
+    [0.0, 656, 'Banditen-Hauptmann'],
+  ];
+  for (const [offX, bz, bname] of banditSpecs) {
+    const bx = getRoadCenterX(bz) + offX;
+    const by = sampleTerrainMeshHeight(bx, bz);
+    enemySpawns.push({ position: new THREE.Vector3(bx, by, bz), patrolRadius: 6.5, name: bname, zone: 'bandits' });
+  }
+
   // Kapitel 3: Königlicher Palast-Vorplatz vor dem offenen Thronsaal-Portal (y = 20.0m, z = 54..66)!
   enemySpawns.push(
     { position: new THREE.Vector3(-12, CASTLE_TIER2_Y, 63), patrolRadius: 4.5, name: 'Zitadellen-Schattenwächter', zone: 'citadel' },
@@ -3149,14 +3893,15 @@ export function buildWorld(): WorldData {
       if (Math.abs(x) < 7.0 || Math.abs(z) < 7.0) return false;
       return true;
     }
-    // 5. Aschenfluss (außer gedrehter Steinbrücke entlang der kurvigen Straße!)
+    // 5. Aschenfluss (außer erhaltene Nord/Süd-Brückenköpfe entlang der Straße — Mitte eingestürzt!)
     if (Math.abs(z - RIVER_Z) < RIVER_HALF_W) {
       const dxR = x - riverBridgeX;
       const dzR = z - RIVER_Z;
       const cosB = Math.cos(riverBridgeYaw);
       const sinB = Math.sin(riverBridgeYaw);
       const localX = dxR * cosB - dzR * sinB;
-      if (Math.abs(localX) > 6.2) return true;
+      const localZ = dxR * sinB + dzR * cosB;
+      if (Math.abs(localX) > 6.2 || Math.abs(localZ) < 6.4) return true;
     }
     // 6. Waldsee von Aschenbach (außer Holzsteg)
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R - 0.5) {
@@ -3166,12 +3911,27 @@ export function buildWorld(): WorldData {
     return false;
   };
 
+  const isInsideKaelHut = (x: number, z: number): boolean => {
+    return x >= -4.4 && x <= 4.4 && z >= VILLAGE_Z + 24.0 && z <= VILLAGE_Z + 32.0;
+  };
+
+  const getSurfaceType = (x: number, z: number): SurfaceType => {
+    if (isInsideKaelHut(x, z)) return 'wood';
+    if (x > LAKE_CX + LAKE_R - 8.5 && x < LAKE_CX + LAKE_R + 3.5 && Math.abs(z - LAKE_CZ) < 2.3) return 'wood';
+    const r = Math.hypot(x, z);
+    if (r <= OUTER_WALL_R + 12) return 'stone';
+    if (Math.abs(z - RIVER_Z) < 15.0 && Math.abs(x - riverBridgeX) < 10.0) return 'stone';
+    if (z > 400 && z < 1385 && Math.abs(x - getRoadCenterX(z)) < 6.2) return 'earth';
+    return 'grass';
+  };
+
   const getRegionName = (x: number, z: number): string => {
+    if (isInsideKaelHut(x, z)) return 'Kaels Elternhütte · Dorf Aschenbach';
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 18) return 'Waldsee von Aschenbach';
     if (Math.hypot(x, z - VILLAGE_Z) < 78) return 'Dorf Aschenbach';
-    if (Math.abs(z - RIVER_Z) < 42) return 'Aschenfluss-Brücke';
+    if (Math.abs(z - RIVER_Z) < 42) return 'Eingestürzte Aschenfluss-Brücke';
     if (z > 495) {
-      return getRoadElevation(z) > 4.2 ? 'Serpentinen-Pass · Alte Königsstraße' : 'Alte Königsstraße · Waldweg';
+      return getRoadElevation(z) > 4.2 ? 'Düsterwald · Serpentinen-Pass' : 'Düsterwald · Alte Königsstraße';
     }
     const r = Math.hypot(x, z);
     if (Math.abs(x) <= 26 && z >= -44 && z <= 46) return 'Großer Thronsaal · Königsschloss';
@@ -3239,11 +3999,55 @@ export function buildWorld(): WorldData {
       chunk.detailGroup.visible = inView && dist < detailRange + sectorPad;
     }
 
-    // 2. Schnellreise-Wegschreine animieren
+    // 2. Schnellreise-Wegschreine & Rekrutierungs-Poster animieren
     for (const ws of wayshrineVisuals) {
       ws.crystal.rotation.y = elapsedTime * 1.4 + ws.phase;
       ws.crystal.position.y = ws.baseY + Math.sin(elapsedTime * 2.6 + ws.phase) * 0.24;
       ws.ring.rotation.z = -elapsedTime * 0.9;
+    }
+    if (recruitmentPoster && posterBeacon && posterRing) {
+      const posterPulse = 0.72 + Math.sin(elapsedTime * 3.0) * 0.24;
+      posterRing.rotation.z = elapsedTime * 0.75;
+      posterBeacon.visible = !recruitmentPoster.collected;
+      posterRing.visible = !recruitmentPoster.collected;
+      (posterRing.material as THREE.MeshBasicMaterial).opacity = posterPulse;
+    }
+
+    if (destructibleBarricade && destructibleBarricade.hitFlash > 0) {
+      destructibleBarricade.hitFlash = Math.max(0, destructibleBarricade.hitFlash - dt);
+      if (destructibleBarricade.hitFlash <= 0 && !destructibleBarricade.destroyed && destructibleBarricade.group.children[0]) {
+        destructibleBarricade.group.children[0].scale.setScalar(1);
+      }
+    }
+
+    // 2B. Sammelbare 3D-Items animieren (Rotation & sanftes Schweben)
+    for (let i = 0; i < worldPickups.length; i++) {
+      const p = worldPickups[i];
+      if (p.collected) {
+        p.group.visible = false;
+        continue;
+      }
+      const dist = Math.hypot(px - p.position.x, pz - p.position.z);
+      p.group.visible = dist < 95;
+      const iconObj = p.group.userData.iconMesh as THREE.Object3D | undefined;
+      if (p.group.visible && iconObj) {
+        iconObj.rotation.y = elapsedTime * 1.9 + p.phase;
+        iconObj.position.y = 0.72 + Math.sin(elapsedTime * 2.8 + p.phase) * 0.14;
+      }
+    }
+
+    // 2C. Gruselwald-Bodennebel leicht driften lassen
+    if (pz > 440) {
+      for (const w of fogWisps) {
+        const dist = Math.hypot(px - w.baseX, pz - w.baseZ);
+        w.mesh.visible = currentQuality !== 'low' && dist < 130;
+        if (w.mesh.visible) {
+          w.mesh.position.x = w.baseX + Math.sin(elapsedTime * w.speed + w.phase) * 4.2;
+          w.mesh.position.z = w.baseZ + Math.cos(elapsedTime * w.speed * 0.7 + w.phase) * 2.8;
+        }
+      }
+    } else if (frameCounter % 4 === 0) {
+      for (const w of fogWisps) w.mesh.visible = false;
     }
 
     // 3. Windmühlen & sanft schaukelnde Boote (alle 2 Frames reicht vollkommen!)
@@ -3320,6 +4124,17 @@ export function buildWorld(): WorldData {
     playerSpawn,
     worldHalfExtent: WORLD_HALF,
     bossArenaRadius: 26.0,
+    kaelHut,
+    recruitmentPoster,
+    barricade: destructibleBarricade,
+    pickups: worldPickups,
+    obstaclePositions: {
+      chasm: new THREE.Vector3(getRoadCenterX(1166), sampleTerrainMeshHeight(getRoadCenterX(1166), 1166), 1166),
+      barricade: destructibleBarricade.position.clone(),
+      collapsedBridge: new THREE.Vector3(riverBridgeX, 0.2, RIVER_Z + 11.5),
+      cityGateTrigger: new THREE.Vector3(0, 0, 412),
+    },
+    spawnWorldPickup,
     animatedObjects: {
       banners,
       questDiamond: questGuide?.questDiamond,
@@ -3327,6 +4142,8 @@ export function buildWorld(): WorldData {
       updateEnvironment,
     },
     getGroundHeight,
+    getSurfaceType,
+    isInsideKaelHut,
     isWater,
     getRegionName,
   };

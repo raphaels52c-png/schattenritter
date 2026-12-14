@@ -1153,6 +1153,7 @@ export interface VRMLoadOptions {
   athleticBuild?: boolean;
   wearShadowHelm?: boolean;
   rimRole?: 'kael' | 'npc' | 'enemy' | 'boss';
+  priority?: boolean;
 }
 
 export interface VRMCharacterRig {
@@ -1526,11 +1527,15 @@ export async function loadVRMCharacterFromUrl(
   relativeUrl: string,
   options: VRMLoadOptions = {}
 ): Promise<VRMCharacterRig | null> {
-  return enqueueBackgroundVRM(async () => {
+  const task = async () => {
     const url = resolveAssetUrl(relativeUrl);
     const buffer = await fetchVRMArrayBuffer(url);
     return parseVRMCharacterBuffer(buffer, options);
-  });
+  };
+  if (options.priority) {
+    return task();
+  }
+  return enqueueBackgroundVRM(task);
 }
 
 export async function parseVRMCharacterBuffer(
@@ -1567,6 +1572,7 @@ interface SquireCloakController {
     isGrounded: boolean,
     isHovering: boolean
   ) => void;
+  setHelmVisible: (visible: boolean) => void;
 }
 
 function createScratchedIronTexture(): THREE.CanvasTexture {
@@ -1694,6 +1700,165 @@ function createFrayedCloakTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function buildShadowKnightHelmGroup(
+  f: number,
+  darkSteelMat: THREE.Material,
+  matteMailMat: THREE.Material,
+  outlineMat: THREE.Material
+): THREE.Group {
+  const helmGroup = new THREE.Group();
+  helmGroup.position.set(0, 0.088, 0);
+
+  // 0a. Tief verschatteter Innenkern
+  const innerShadow = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.084, 0),
+    new THREE.MeshBasicMaterial({ color: 0x06040a })
+  );
+  innerShadow.scale.set(0.92, 1.05, 1.02);
+  innerShadow.position.set(0, 0.008, f * 0.008);
+  helmGroup.add(innerShadow);
+
+  // 0b. Schmale, scharf facettierte Schaller-/Armet-Helmschale (Flat-Facetted Steel)
+  const skullLoftRaw = createSmoothedLoftGeometry(
+    [
+      { y: -0.048, rx: 0.082, rz: 0.106, oz: -f * 0.018 },
+      { y: -0.002, rx: 0.088, rz: 0.105, oz: -f * 0.012 },
+      { y: 0.054, rx: 0.083, rz: 0.102, oz: -f * 0.008 },
+      { y: 0.098, rx: 0.058, rz: 0.088, oz: -f * 0.006 },
+      { y: 0.128, rx: 0.018, rz: 0.062, oz: -f * 0.004 },
+    ],
+    8,
+    0,
+    true,
+    true
+  );
+  const skullGeo = skullLoftRaw.toNonIndexed();
+  skullLoftRaw.dispose();
+  skullGeo.computeVertexNormals();
+
+  const skullMesh = new THREE.Mesh(skullGeo, darkSteelMat);
+  skullMesh.castShadow = true;
+  const skullOut = new THREE.Mesh(skullGeo, outlineMat);
+  skullOut.scale.setScalar(1.024);
+  skullMesh.add(skullOut);
+  helmGroup.add(skullMesh);
+
+  // Schmaler, scharfkantiger Scheitelkiel von Stirn bis Nacken
+  const crestGeo = new THREE.BoxGeometry(0.012, 0.022, 0.175);
+  const crest = new THREE.Mesh(crestGeo, darkSteelMat);
+  crest.position.set(0, 0.125, -f * 0.01);
+  crest.rotation.x = f * 0.08;
+  crest.castShadow = true;
+  helmGroup.add(crest);
+
+  // Schräger Schaller-Nackenschirm (kein runder Topf, sauberer hinterer Abschlag)
+  const napeTailRaw = createSmoothedLoftGeometry(
+    [
+      { y: -0.062, rx: 0.082, rz: 0.048, oz: -f * 0.095 },
+      { y: -0.028, rx: 0.084, rz: 0.042, oz: -f * 0.072 },
+      { y: 0.004, rx: 0.082, rz: 0.036, oz: -f * 0.052 },
+    ],
+    6,
+    0,
+    true,
+    true
+  );
+  const napeTailGeo = napeTailRaw.toNonIndexed();
+  napeTailRaw.dispose();
+  napeTailGeo.computeVertexNormals();
+  const napeTail = new THREE.Mesh(napeTailGeo, darkSteelMat);
+  napeTail.castShadow = true;
+  helmGroup.add(napeTail);
+
+  // Spitz nach vorn geneigter Stirnschirm über dem Augenschlitz
+  const browBeak = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.056, 4), darkSteelMat);
+  browBeak.position.set(0, 0.036, f * 0.086);
+  browBeak.rotation.x = f * (Math.PI * 0.44);
+  browBeak.rotation.y = Math.PI / 4;
+  browBeak.scale.set(1.08, 0.92, 0.42);
+  browBeak.castShadow = true;
+  helmGroup.add(browBeak);
+
+  // Spitzes, scharf gekantetes Hundsgugel- / Rittervisier (flache schräge Seitenflächen!)
+  const visorUpper = new THREE.Mesh(new THREE.ConeGeometry(0.074, 0.092, 4), darkSteelMat);
+  visorUpper.position.set(0, 0.018, f * 0.095);
+  visorUpper.rotation.x = f * (Math.PI * 0.47);
+  visorUpper.rotation.y = Math.PI / 4;
+  visorUpper.scale.set(1.04, 0.86, 0.48);
+  visorUpper.castShadow = true;
+  helmGroup.add(visorUpper);
+
+  const visorLower = new THREE.Mesh(new THREE.ConeGeometry(0.076, 0.115, 4), darkSteelMat);
+  visorLower.position.set(0, -0.044, f * 0.088);
+  visorLower.rotation.x = f * (Math.PI * 0.57);
+  visorLower.rotation.y = Math.PI / 4;
+  visorLower.scale.set(0.96, 0.95, 0.62);
+  visorLower.castShadow = true;
+  helmGroup.add(visorLower);
+
+  // Kantige Wangenschienen für sauberes, schlankes Profil
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.088, 0.092), darkSteelMat);
+    cheek.position.set(side * 0.078, -0.032, f * 0.036);
+    cheek.rotation.y = side * f * 0.36;
+    cheek.rotation.z = -side * 0.08;
+    cheek.castShadow = true;
+    helmGroup.add(cheek);
+  }
+
+  // Schmaler V-förmiger Augenschlitz mit feinem violetten Glimmen tief im Visier
+  for (const side of [-1, 1]) {
+    const slitSlot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.052, 0.01, 0.014),
+      new THREE.MeshBasicMaterial({ color: 0x05030a })
+    );
+    slitSlot.position.set(side * 0.025, 0.008, f * 0.112);
+    slitSlot.rotation.y = side * f * -0.26;
+    slitSlot.rotation.z = -side * 0.12;
+    helmGroup.add(slitSlot);
+
+    const eyeGlint = new THREE.Mesh(
+      new THREE.BoxGeometry(0.021, 0.005, 0.006),
+      new THREE.MeshBasicMaterial({ color: 0xb875ff })
+    );
+    eyeGlint.position.set(side * 0.027, 0.008, f * 0.115);
+    eyeGlint.rotation.y = side * f * -0.26;
+    eyeGlint.rotation.z = -side * 0.14;
+    helmGroup.add(eyeGlint);
+  }
+
+  // Eng anliegender dunkler Ketten-/Stoff-Kinnschutz am Kopf
+  const headCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.084, 0.076, 10), matteMailMat);
+  headCoif.position.set(0, -0.088, -f * 0.004);
+  helmGroup.add(headCoif);
+
+  return helmGroup;
+}
+
+export function createTableHelmetProp(): THREE.Group {
+  const ironTex = createScratchedIronTexture();
+  const darkSteelMat = createAnimeToonMaterial({
+    color: 0x3b404d,
+    map: ironTex,
+    roughness: 0.78,
+    rimColor: 0xc2b0ec,
+    rimStrength: 0.42,
+  });
+  const matteMailMat = createAnimeToonMaterial({
+    color: 0x26242c,
+    map: ironTex,
+    roughness: 0.9,
+    rimColor: 0xa69cc0,
+    rimStrength: 0.24,
+    side: THREE.DoubleSide,
+  });
+  const outlineMat = createOutlineMaterial(0x14101a);
+  const helm = buildShadowKnightHelmGroup(1, darkSteelMat, matteMailMat, outlineMat);
+  helm.position.set(0, 0.125, 0);
+  helm.scale.setScalar(1.22);
+  return helm;
+}
+
 function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const isVRM0 = rig.vrm.meta?.metaVersion === '0';
   const f = isVRM0 ? -1 : 1;
@@ -1765,137 +1930,34 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
   // -------------------------------------------------------------------------
   // 0. SCHMALER, KANTIGER MATTE-STAHL GOTISCHER RITTERHELM (KEIN PLAYMOBIL-TOPF!)
-  //    Facettiertes Visier mit spitzem Kiel, violettem Augenschlitz & engem Kettenkragen
+  //    Plus dunkle Hinterkopf-Haarsilhouette wenn der Helm vorübergehend abgenommen ist
   // -------------------------------------------------------------------------
-  {
-    const helmGroup = new THREE.Group();
-    helmGroup.position.set(0, 0.088, 0);
+  const helmGroup = buildShadowKnightHelmGroup(f, darkSteelMat, matteMailMat, outlineMat);
+  rig.attachToHead(helmGroup);
 
-    // 0a. Tief verschatteter Innenkern
-    const innerShadow = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.084, 0),
-      new THREE.MeshBasicMaterial({ color: 0x06040a })
-    );
-    innerShadow.scale.set(0.92, 1.05, 1.02);
-    innerShadow.position.set(0, 0.008, f * 0.008);
-    helmGroup.add(innerShadow);
-
-    // 0b. Schmale, scharf facettierte Schaller-/Armet-Helmschale (Flat-Facetted Steel)
-    const skullLoftRaw = createSmoothedLoftGeometry(
-      [
-        { y: -0.048, rx: 0.082, rz: 0.106, oz: -f * 0.018 },
-        { y: -0.002, rx: 0.088, rz: 0.105, oz: -f * 0.012 },
-        { y: 0.054, rx: 0.083, rz: 0.102, oz: -f * 0.008 },
-        { y: 0.098, rx: 0.058, rz: 0.088, oz: -f * 0.006 },
-        { y: 0.128, rx: 0.018, rz: 0.062, oz: -f * 0.004 },
-      ],
-      8,
-      0,
-      true,
-      true
-    );
-    const skullGeo = skullLoftRaw.toNonIndexed();
-    skullLoftRaw.dispose();
-    skullGeo.computeVertexNormals();
-
-    const skullMesh = new THREE.Mesh(skullGeo, darkSteelMat);
-    skullMesh.castShadow = true;
-    const skullOut = new THREE.Mesh(skullGeo, outlineMat);
-    skullOut.scale.setScalar(1.024);
-    skullMesh.add(skullOut);
-    helmGroup.add(skullMesh);
-
-    // Schmaler, scharfkantiger Scheitelkiel von Stirn bis Nacken
-    const crestGeo = new THREE.BoxGeometry(0.012, 0.022, 0.175);
-    const crest = new THREE.Mesh(crestGeo, darkSteelMat);
-    crest.position.set(0, 0.125, -f * 0.01);
-    crest.rotation.x = f * 0.08;
-    crest.castShadow = true;
-    helmGroup.add(crest);
-
-    // Schräger Schaller-Nackenschirm (kein runder Topf, sauberer hinterer Abschlag)
-    const napeTailRaw = createSmoothedLoftGeometry(
-      [
-        { y: -0.062, rx: 0.082, rz: 0.048, oz: -f * 0.095 },
-        { y: -0.028, rx: 0.084, rz: 0.042, oz: -f * 0.072 },
-        { y: 0.004, rx: 0.082, rz: 0.036, oz: -f * 0.052 },
-      ],
-      6,
-      0,
-      true,
-      true
-    );
-    const napeTailGeo = napeTailRaw.toNonIndexed();
-    napeTailRaw.dispose();
-    napeTailGeo.computeVertexNormals();
-    const napeTail = new THREE.Mesh(napeTailGeo, darkSteelMat);
-    napeTail.castShadow = true;
-    helmGroup.add(napeTail);
-
-    // Spitz nach vorn geneigter Stirnschirm über dem Augenschlitz
-    const browBeak = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.056, 4), darkSteelMat);
-    browBeak.position.set(0, 0.036, f * 0.086);
-    browBeak.rotation.x = f * (Math.PI * 0.44);
-    browBeak.rotation.y = Math.PI / 4;
-    browBeak.scale.set(1.08, 0.92, 0.42);
-    browBeak.castShadow = true;
-    helmGroup.add(browBeak);
-
-    // Spitzes, scharf gekantetes Hundsgugel- / Rittervisier (flache schräge Seitenflächen!)
-    const visorUpper = new THREE.Mesh(new THREE.ConeGeometry(0.074, 0.092, 4), darkSteelMat);
-    visorUpper.position.set(0, 0.018, f * 0.095);
-    visorUpper.rotation.x = f * (Math.PI * 0.47);
-    visorUpper.rotation.y = Math.PI / 4;
-    visorUpper.scale.set(1.04, 0.86, 0.48);
-    visorUpper.castShadow = true;
-    helmGroup.add(visorUpper);
-
-    const visorLower = new THREE.Mesh(new THREE.ConeGeometry(0.076, 0.115, 4), darkSteelMat);
-    visorLower.position.set(0, -0.044, f * 0.088);
-    visorLower.rotation.x = f * (Math.PI * 0.57);
-    visorLower.rotation.y = Math.PI / 4;
-    visorLower.scale.set(0.96, 0.95, 0.62);
-    visorLower.castShadow = true;
-    helmGroup.add(visorLower);
-
-    // Kantige Wangenschienen für sauberes, schlankes Profil
-    for (const side of [-1, 1]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.088, 0.092), darkSteelMat);
-      cheek.position.set(side * 0.078, -0.032, f * 0.036);
-      cheek.rotation.y = side * f * 0.36;
-      cheek.rotation.z = -side * 0.08;
-      cheek.castShadow = true;
-      helmGroup.add(cheek);
-    }
-
-    // Schmaler V-förmiger Augenschlitz mit feinem violetten Glimmen tief im Visier
-    for (const side of [-1, 1]) {
-      const slitSlot = new THREE.Mesh(
-        new THREE.BoxGeometry(0.052, 0.01, 0.014),
-        new THREE.MeshBasicMaterial({ color: 0x05030a })
-      );
-      slitSlot.position.set(side * 0.025, 0.008, f * 0.112);
-      slitSlot.rotation.y = side * f * -0.26;
-      slitSlot.rotation.z = -side * 0.12;
-      helmGroup.add(slitSlot);
-
-      const eyeGlint = new THREE.Mesh(
-        new THREE.BoxGeometry(0.021, 0.005, 0.006),
-        new THREE.MeshBasicMaterial({ color: 0xb875ff })
-      );
-      eyeGlint.position.set(side * 0.027, 0.008, f * 0.115);
-      eyeGlint.rotation.y = side * f * -0.26;
-      eyeGlint.rotation.z = -side * 0.14;
-      helmGroup.add(eyeGlint);
-    }
-
-    // Eng anliegender dunkler Ketten-/Stoff-Kinnschutz am Kopf (kein dicker Ring!)
-    const headCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.084, 0.076, 10), matteMailMat);
-    headCoif.position.set(0, -0.088, -f * 0.004);
-    helmGroup.add(headCoif);
-
-    rig.attachToHead(helmGroup);
+  const shadowNapeCap = new THREE.Group();
+  shadowNapeCap.position.set(0, 0.088, 0);
+  const darkHairMat = createAnimeToonMaterial({
+    color: 0x16141d,
+    roughness: 0.72,
+    rimColor: 0x9b8ec8,
+    rimStrength: 0.44,
+  });
+  const crownGeo = new THREE.DodecahedronGeometry(0.086, 1);
+  const crownSilhouette = new THREE.Mesh(crownGeo, darkHairMat);
+  crownSilhouette.scale.set(0.96, 1.04, 1.02);
+  crownSilhouette.position.set(0, 0.015, -f * 0.01);
+  crownSilhouette.castShadow = true;
+  shadowNapeCap.add(crownSilhouette);
+  for (let s = -2; s <= 2; s++) {
+    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.095, 5), darkHairMat);
+    lock.position.set(s * 0.028, -0.045 - (Math.abs(s) % 2) * 0.014, -f * 0.072);
+    lock.rotation.x = -f * 0.25;
+    lock.rotation.z = s * 0.14;
+    shadowNapeCap.add(lock);
   }
+  shadowNapeCap.visible = false;
+  rig.attachToHead(shadowNapeCap);
 
   // Eng anliegende dunkle Ketten-Halsberge + kompakter V-Brustkragen (schließt Spalt nahtlos!)
   {
@@ -2179,6 +2241,10 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
         posAttr.setXYZ(i, bx + swayX, by + segBend * 0.18, bz - f * (segBend + Math.max(-0.015, ripple)));
       }
       posAttr.needsUpdate = true;
+    },
+    setHelmVisible: (visible: boolean) => {
+      helmGroup.visible = visible;
+      shadowNapeCap.visible = !visible;
     },
   };
 }
@@ -3020,5 +3086,13 @@ export class PlayerCharacterController {
     }
 
     this.updateSlashArcs(dt);
+  }
+
+  public setHelmVisible(visible: boolean): void {
+    this.squireCloak?.setHelmVisible(visible);
+  }
+
+  public getVrmRig(): VRMCharacterRig | null {
+    return this.vrmRig;
   }
 }

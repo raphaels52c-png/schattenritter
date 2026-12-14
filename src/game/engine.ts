@@ -6,17 +6,24 @@ import {
   setupLightingAndSky,
   type SkyAndLightingRig,
 } from './animeShaders';
+import { AudioManager, type BgmZone } from './audioManager';
 import { beginNewVRMGeneration, PlayerCharacterController } from './characterSystem';
 import { CombatAndVFXSystem, type PlayerHitEvent } from './combatSystem';
+import { CutsceneDirector } from './cutsceneSystem';
 import { buildWorld } from './worldBuilder';
 import type {
   ActiveDialogue,
+  AtmosphereMood,
   CharacterActionState,
+  CutsceneHUDState,
   EnemyHUDMarker,
   FastTravelPoint,
   FloatingDamageNumber,
+  GamePhase,
   GraphicsQuality,
   HUDState,
+  InventoryItem,
+  InventoryItemId,
   NearbyInteractInfo,
   NPCData,
   NPCDialogueLine,
@@ -25,7 +32,9 @@ import type {
   SkillSlotHUD,
   StoryChapterSummary,
   StoryStepId,
+  TutorialBannerState,
   WorldData,
+  WorldPickupItem,
 } from './types';
 
 interface ActiveDamageItem {
@@ -44,6 +53,9 @@ interface ActiveDamageItem {
 type ActiveSkillKind = null | 'Q' | 'E' | 'R';
 
 const STORY_STEP_ORDER: StoryStepId[] = [
+  'prologue_leave_hut',
+  'prologue_read_poster',
+  'prologue_forest_journey',
   'ch1_talk_aldric',
   'ch1_patrol_bridges',
   'ch1_talk_captain',
@@ -79,12 +91,32 @@ export class SchattenritterEngine {
   private readonly world: WorldData;
   private readonly player: PlayerCharacterController;
   private readonly combat: CombatAndVFXSystem;
+  private readonly audio = new AudioManager();
+  private readonly cutscene: CutsceneDirector;
 
   // Welt-Grenzen (Nordgebirge bis Süd-Startdorf Aschenbach bei z = 1350!)
   private readonly worldMinX = -520;
   private readonly worldMaxX = 520;
   private readonly worldMinZ = -460;
   private readonly worldMaxZ = 1460;
+
+  // Spiel-Phase (Startet auf dem Titelbildschirm -> Intro-Cutscene -> Spiel -> Finale -> Abschluss)
+  private gamePhase: GamePhase = 'title';
+  private cutsceneHUD: CutsceneHUDState | null = null;
+  private tutorialBanner: TutorialBannerState | null = null;
+  private tutorialBannerTimer = 0;
+  private readonly shownTutorials = new Set<string>();
+  private currentMood: AtmosphereMood = 'title';
+
+  // Inventar [I], Währung, Audio-Steuerung & Poster-Modal
+  private inventoryOpen = false;
+  private inventory: InventoryItem[] = [];
+  private gold = 0;
+  private audioMuted = false;
+  private audioVolume = 0.7;
+  private posterModalOpen = false;
+  private prologueStats = { banditsDefeated: 0, itemsCollected: 0, goldEarned: 0 };
+  private footstepDist = 0;
 
   // Grafik-Qualität & Live-Performance-Metriken
   private graphicsQuality: GraphicsQuality = 'medium';
@@ -189,17 +221,19 @@ export class SchattenritterEngine {
   private shadowTargetDist = 0;
   private ambushBuffRemaining = 0;
 
-  // 3-Kapitel-Hauptstory, Quest-Log [J] & Schnellreise-Wegschreine [T]
-  private storyStep: StoryStepId = 'ch1_talk_aldric';
+  // 3-Kapitel-Hauptstory + Prolog, Quest-Log [J] & Schnellreise-Wegschreine [T]
+  private storyStep: StoryStepId = 'prologue_leave_hut';
   private readonly visitedBridges = new Set<string>();
   private scoutsDefeatedInCh2 = 0;
   private bossDefeated = false;
   private questLogOpen = false;
   private fastTravelOpen = false;
 
-  // Interaktion (NPCs, Wegschreine oder Story-Spuren auf dem Hafensteg)
+  // Interaktion (NPCs, Wegschreine, Poster, Pickups oder Story-Spuren auf dem Hafensteg)
   private nearbyNPC: NPCData | null = null;
   private nearbyWayshrine: FastTravelPoint | null = null;
+  private nearbyPickup: WorldPickupItem | null = null;
+  private nearRecruitmentPoster = false;
   private nearHarborClue = false;
   private activeDialogue: ActiveDialogue | null = null;
 
@@ -260,6 +294,7 @@ export class SchattenritterEngine {
     this.player.root.position.copy(this.playerPos);
     this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = false;
     this.scene.add(this.player.root);
 
     this.combat = new CombatAndVFXSystem(
@@ -268,6 +303,32 @@ export class SchattenritterEngine {
       this.world.citadelCourtyardCenter,
       this.world.bossArenaRadius
     );
+    this.combat.setBarricade(this.world.barricade, (dmg, destroyed, pos) => {
+      this.audio.playBarricadeCrack(destroyed);
+      this.hitStopTimer = destroyed ? 0.06 : 0.03;
+      this.cameraShake = Math.max(this.cameraShake, destroyed ? 0.22 : 0.1);
+      this.spawnDamageNumber(
+        pos,
+        dmg,
+        destroyed,
+        false,
+        false,
+        destroyed ? 'BARRIKADE ZERSTÖRT!' : undefined,
+        destroyed
+      );
+      if (destroyed) {
+        this.showToast('Verfluchte Dornenbarrikade zerschmettert! Weg zur Brücke frei!');
+        this.emitHUD();
+      }
+    });
+    this.combat.setAudioHooks(() => {
+      this.audio.playCombatGrunt('enemy', 'attack');
+    });
+
+    this.cutscene = new CutsceneDirector(this.scene, this.world, this.player, this.audio, (mood, dt, flash) => {
+      this.skyRig.setAtmosphereMood(mood, dt, flash);
+    });
+    this.skyRig.setAtmosphereMood('title', 0);
 
     // Dezenter goldener 3D-Story-Wegpunkt (Lichtstrahl + Bodenring)
     this.waypointBeamMat = new THREE.MeshBasicMaterial({
@@ -296,6 +357,7 @@ export class SchattenritterEngine {
     this.waypointRing.rotation.x = -Math.PI / 2;
     this.waypointRing.position.y = 0.08;
     this.waypointGroup.add(this.waypointRing);
+    this.waypointGroup.visible = false;
     this.scene.add(this.waypointGroup);
 
     // Initiales Medium-Grafikpreset anwenden
@@ -318,6 +380,392 @@ export class SchattenritterEngine {
   // Öffentliche Steuerungs-API für React HUD
   // -------------------------------------------------------------------------
 
+  public startPrologue(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.resetWorldForPrologue();
+    this.storyStep = 'prologue_leave_hut';
+    this.gamePhase = 'intro_cutscene';
+    this.cutscene.startIntro();
+    this.emitHUD();
+  }
+
+  public startFreeMode(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.resetWorldForPrologue();
+    this.storyStep = 'ch1_talk_aldric';
+    this.gamePhase = 'playing';
+    this.cutsceneHUD = null;
+    this.cutscene.setTitleEmbersVisible(false);
+
+    this.world.kaelHut.setDoorOpen(true);
+    this.world.kaelHut.tableHelmProp.visible = false;
+    this.player.setHelmVisible(true);
+    const sy = this.world.getGroundHeight(0, 1364);
+    this.playerPos.set(0, sy, 1364);
+    this.playerYaw = Math.PI;
+    this.targetCamYaw = 0;
+    this.camYaw = 0;
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = true;
+
+    this.skyRig.setAtmosphereMood('village', 0);
+    this.currentMood = 'village';
+    this.audio.setMusicZone('village');
+    this.showToast('Freier Modus: Reise nach Norden zur Metropole Sonnenfeste!');
+    this.requestPointerLock();
+    this.emitHUD();
+  }
+
+  public skipCutscene(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    if (this.gamePhase === 'intro_cutscene') {
+      this.cutscene.skipIntro();
+      this.enterHutAfterIntro();
+    } else if (this.gamePhase === 'finale_cutscene') {
+      this.cutscene.skipFinale();
+      this.enterPrologueComplete();
+    }
+  }
+
+  public returnToTitle(): void {
+    this.audio.playUiClick();
+    this.audio.stopSpeech();
+    this.audio.setCombatActive(false);
+    this.audio.setMusicZone('title');
+    if (this.gamePhase === 'intro_cutscene') {
+      this.cutscene.skipIntro();
+    } else if (this.gamePhase === 'finale_cutscene') {
+      this.cutscene.skipFinale();
+    }
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.activeDialogue = null;
+    this.questLogOpen = false;
+    this.fastTravelOpen = false;
+    this.inventoryOpen = false;
+    this.posterModalOpen = false;
+    this.keys.clear();
+    this.gamePhase = 'title';
+    this.cutsceneHUD = null;
+    this.player.root.visible = false;
+    this.cutscene.setTitleEmbersVisible(true);
+    this.skyRig.setAtmosphereMood('title', 0);
+    this.currentMood = 'title';
+    this.emitHUD();
+  }
+
+  public continueFreeExplore(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    this.cutscene.setTitleEmbersVisible(false);
+    this.gamePhase = 'playing';
+    this.cutsceneHUD = null;
+    this.storyStep = 'ch1_talk_aldric';
+
+    const gateY = this.world.getGroundHeight(0, 368);
+    this.playerPos.set(0, gateY, 368);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.targetCamYaw = 0;
+    this.camYaw = 0;
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = true;
+    this.player.setHelmVisible(true);
+
+    this.skyRig.setAtmosphereMood('city', 0);
+    this.currentMood = 'city';
+    this.audio.setMusicZone('city');
+    this.showToast('Willkommen in Sonnenfeste! Kapitel 1 erwartet dich am Großen Marktplatz.');
+    this.requestPointerLock();
+    this.emitHUD();
+  }
+
+  private resetWorldForPrologue(): void {
+    this.audio.stopSpeech();
+    this.audio.setCombatActive(false);
+    this.hp = 160;
+    this.maxHp = 160;
+    this.attackPower = 26;
+    this.shadowEnergy = 100;
+    this.maxShadowEnergy = 100;
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = 120;
+    this.defeatedCount = 0;
+    this.scoutsDefeatedInCh2 = 0;
+    this.bossDefeated = false;
+    this.visitedBridges.clear();
+    this.upgrades = {
+      smithForgedBlade: false,
+      guildShadowBlessing: false,
+      smithAvailable: false,
+      guildAvailable: false,
+    };
+
+    this.inventory = [];
+    this.gold = 0;
+    this.prologueStats = { banditsDefeated: 0, itemsCollected: 0, goldEarned: 0 };
+    this.shownTutorials.clear();
+    this.tutorialBanner = null;
+    this.tutorialBannerTimer = 0;
+    this.activeDialogue = null;
+    this.questLogOpen = false;
+    this.fastTravelOpen = false;
+    this.inventoryOpen = false;
+    this.posterModalOpen = false;
+    this.isHoverMode = false;
+    this.isShadowAiming = false;
+    this.worldTimeScale = 1.0;
+    this.activeSkill = null;
+    this.attackTimer = 0;
+    this.playerVel.set(0, 0, 0);
+    this.damageItems = [];
+    this.keys.clear();
+
+    this.world.barricade.reset();
+    this.world.recruitmentPoster.collected = false;
+    for (let i = 0; i < this.world.pickups.length; i++) {
+      const p = this.world.pickups[i];
+      if (i < 11) {
+        p.collected = false;
+        p.group.visible = true;
+      } else {
+        p.collected = true;
+        p.group.visible = false;
+      }
+    }
+    this.combat.resetAllEnemies(this.world.getGroundHeight);
+  }
+
+  private enterHutAfterIntro(): void {
+    this.gamePhase = 'playing';
+    this.cutsceneHUD = null;
+    this.cutscene.setTitleEmbersVisible(false);
+    this.storyStep = 'prologue_leave_hut';
+
+    this.playerPos.copy(this.world.kaelHut.interiorSpawn);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.targetCamYaw = 0;
+    this.camYaw = 0;
+    this.isGrounded = true;
+    this.wasGrounded = true;
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = true;
+    this.player.setHelmVisible(true);
+    this.world.kaelHut.setDoorOpen(true);
+    this.world.kaelHut.tableHelmProp.visible = false;
+
+    this.skyRig.setAtmosphereMood('village', 0);
+    this.currentMood = 'village';
+    this.audio.setMusicZone('village');
+    this.showTutorial(
+      'hut_awakening',
+      'Erwachen in Kaels Elternhütte',
+      'WASD Bewegen · Maus Umschauen · [I] Inventar',
+      'Tritt durch die offene Tür nach draußen auf den Dorfplatz von Aschenbach!'
+    );
+    this.requestPointerLock();
+    this.emitHUD();
+  }
+
+  private enterPrologueComplete(): void {
+    this.audio.stopSpeech();
+    this.audio.setCombatActive(false);
+    this.audio.setMusicZone('finale');
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.keys.clear();
+    this.gamePhase = 'prologue_complete';
+    this.cutsceneHUD = null;
+    this.cutscene.setTitleEmbersVisible(true);
+    this.emitHUD();
+  }
+
+  private showTutorial(id: string, title: string, keys: string, description: string): void {
+    if (this.shownTutorials.has(id)) return;
+    this.shownTutorials.add(id);
+    this.tutorialBanner = { id, title, keys, description };
+    this.tutorialBannerTimer = 8.0;
+    this.emitHUD();
+  }
+
+  public toggleInventory(forceState?: boolean): void {
+    if (this.gamePhase !== 'playing') return;
+    const next = forceState !== undefined ? forceState : !this.inventoryOpen;
+    this.inventoryOpen = next;
+    this.audio.playInventoryToggle(next);
+    if (this.inventoryOpen) {
+      this.questLogOpen = false;
+      this.fastTravelOpen = false;
+      this.posterModalOpen = false;
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock?.();
+      }
+      this.keys.clear();
+    }
+    this.emitHUD();
+  }
+
+  public useInventoryItem(itemId: InventoryItemId): void {
+    const slot = this.inventory.find((i) => i.id === itemId && i.count > 0);
+    if (!slot) return;
+
+    if (itemId === 'health_potion') {
+      if (this.hp >= this.maxHp) {
+        this.showToast('Deine Lebenspunkte sind bereits voll!');
+        this.emitHUD();
+        return;
+      }
+      slot.count -= 1;
+      this.hp = Math.min(this.maxHp, this.hp + 60);
+      this.audio.playPotionDrink();
+      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.14), 2.2, 0xef4444);
+      this.showToast('Heiltrank getrunken (+60 HP)!');
+    } else if (itemId === 'shadow_elixir') {
+      if (this.shadowEnergy >= this.maxShadowEnergy) {
+        this.showToast('Schatten-Energie ist bereits vollständig aufgeladen!');
+        this.emitHUD();
+        return;
+      }
+      slot.count -= 1;
+      this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + 50);
+      this.audio.playPotionDrink();
+      this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.14), 2.4, 0xa855f7);
+      this.showToast('Schatten-Elixier konsumiert (+50 Schatten-Energie)!');
+    } else if (itemId === 'rusty_whetstone') {
+      slot.count -= 1;
+      this.attackPower += 4;
+      this.audio.playWhetstoneUse();
+      this.combat.spawnSlashSparks(this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 18, true);
+      this.showToast('Rostiger Wetzstein angewendet (+4 Angriffskraft dauerhaft!)');
+    } else if (itemId === 'recruitment_poster') {
+      this.inventoryOpen = false;
+      this.posterModalOpen = true;
+      this.audio.playUiClick();
+    }
+
+    this.inventory = this.inventory.filter((it) => it.count > 0);
+    this.emitHUD();
+  }
+
+  public closePosterModal(): void {
+    this.posterModalOpen = false;
+    this.audio.playUiClick();
+    if (this.gamePhase === 'playing') {
+      this.requestPointerLock();
+    }
+    this.emitHUD();
+  }
+
+  public toggleAudioMute(): void {
+    this.audio.unlock();
+    this.audioMuted = this.audio.toggleMute();
+    this.emitHUD();
+  }
+
+  public setAudioVolume(volume: number): void {
+    this.audio.unlock();
+    this.audio.setVolume(volume);
+    const st = this.audio.getState();
+    this.audioMuted = st.muted;
+    this.audioVolume = st.volume;
+    this.emitHUD();
+  }
+
+  private addInventoryItem(itemId: InventoryItemId, amount: number): void {
+    const meta: Record<InventoryItemId, Omit<InventoryItem, 'count'>> = {
+      health_potion: {
+        id: 'health_potion',
+        name: 'Heiltrank',
+        category: 'consumable',
+        description: 'Kräuter-Tinktur aus Aschenbach. Lindert selbst tiefe Schnittwunden im Kampf.',
+        effectText: 'Stellt sofort +60 HP wieder her.',
+        icon: 'potion',
+      },
+      shadow_elixir: {
+        id: 'shadow_elixir',
+        name: 'Schatten-Elixier',
+        category: 'consumable',
+        description: 'Kristallisierte Schattenessenz in einer dunklen Phiole.',
+        effectText: 'Regeneriert +50 Schatten-Energie.',
+        icon: 'elixir',
+      },
+      rusty_whetstone: {
+        id: 'rusty_whetstone',
+        name: 'Rostiger Wetzstein',
+        category: 'upgrade',
+        description: 'Ein grober Schleifstein. Verleiht Kaels schartigem Ritterschwert tödliche Schärfe.',
+        effectText: 'Steigert Angriffskraft dauerhaft um +4.',
+        icon: 'whetstone',
+      },
+      recruitment_poster: {
+        id: 'recruitment_poster',
+        name: 'Königlicher Rekrutierungs-Aushang',
+        category: 'quest',
+        description: 'Bekanntmachung der Feuer-Dynastie: Qualifikation für die Königliche Leibwache am Südtor!',
+        effectText: 'Kann jederzeit erneut gelesen werden.',
+        icon: 'poster',
+      },
+    };
+    const existing = this.inventory.find((i) => i.id === itemId);
+    if (existing) {
+      existing.count += amount;
+    } else {
+      this.inventory.push({ ...meta[itemId], count: amount });
+    }
+  }
+
+  private collectWorldPickup(pickup: WorldPickupItem): void {
+    if (pickup.collected) return;
+    pickup.collected = true;
+    pickup.group.visible = false;
+    this.audio.playItemPickup();
+    this.prologueStats.itemsCollected += 1;
+
+    if (pickup.itemId === 'gold') {
+      this.gold += pickup.amount;
+      this.prologueStats.goldEarned += pickup.amount;
+      this.showToast(`+${pickup.amount} Goldmünzen erhalten`);
+    } else {
+      this.addInventoryItem(pickup.itemId, pickup.amount);
+      this.showToast(`Item erhalten: ${pickup.name} [I]`);
+    }
+    this.combat.spawnShadowBurst(pickup.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 10, true, false);
+    this.emitHUD();
+  }
+
+  private readRecruitmentPoster(): void {
+    this.audio.playUiClick();
+    if (!this.world.recruitmentPoster.collected) {
+      this.world.recruitmentPoster.collected = true;
+      this.addInventoryItem('recruitment_poster', 1);
+      this.prologueStats.itemsCollected += 1;
+    }
+    if (this.storyStep === 'prologue_read_poster') {
+      this.storyStep = 'prologue_forest_journey';
+      this.grantXP(35);
+      this.audio.speak('Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.', 'kael');
+    }
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.keys.clear();
+    this.posterModalOpen = true;
+    this.emitHUD();
+  }
+
   public setGraphicsQuality(quality: GraphicsQuality, silent = false): void {
     this.graphicsQuality = quality;
     const w = this.container.clientWidth;
@@ -333,10 +781,14 @@ export class SchattenritterEngine {
   }
 
   public toggleQuestLog(forceState?: boolean): void {
+    if (this.gamePhase !== 'playing') return;
     const next = forceState !== undefined ? forceState : !this.questLogOpen;
     this.questLogOpen = next;
+    this.audio.playUiClick();
     if (this.questLogOpen) {
       this.fastTravelOpen = false;
+      this.inventoryOpen = false;
+      this.posterModalOpen = false;
       if (document.pointerLockElement === this.canvas) {
         document.exitPointerLock?.();
       }
@@ -346,10 +798,14 @@ export class SchattenritterEngine {
   }
 
   public toggleFastTravel(forceState?: boolean): void {
+    if (this.gamePhase !== 'playing') return;
     const next = forceState !== undefined ? forceState : !this.fastTravelOpen;
     this.fastTravelOpen = next;
+    this.audio.playUiClick();
     if (this.fastTravelOpen) {
       this.questLogOpen = false;
+      this.inventoryOpen = false;
+      this.posterModalOpen = false;
       if (document.pointerLockElement === this.canvas) {
         document.exitPointerLock?.();
       }
@@ -362,6 +818,7 @@ export class SchattenritterEngine {
     const shrine = this.world.wayshrines.find((ws) => ws.id === id);
     if (!shrine) return;
 
+    this.audio.playShiftTeleport();
     this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.85, 0)), 18, true, true);
 
     const destX = shrine.position.x - 2.8;
@@ -393,7 +850,9 @@ export class SchattenritterEngine {
   }
 
   public requestPointerLock(): void {
-    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
+    if (this.gamePhase !== 'playing' || this.activeDialogue || this.questLogOpen || this.fastTravelOpen || this.inventoryOpen || this.posterModalOpen) {
+      return;
+    }
     if (document.pointerLockElement !== this.canvas) {
       this.canvas.requestPointerLock?.();
     }
@@ -452,7 +911,30 @@ export class SchattenritterEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.gamePhase !== 'playing') return;
     const code = e.code;
+
+    if (this.posterModalOpen) {
+      if (code === 'Escape' || code === 'KeyF' || code === 'Enter') {
+        e.preventDefault();
+        this.closePosterModal();
+      }
+      return;
+    }
+
+    // Inventar umschalten mit [I]
+    if (code === 'KeyI' && !e.repeat && !this.activeDialogue) {
+      e.preventDefault();
+      this.toggleInventory();
+      return;
+    }
+
+    if (this.inventoryOpen) {
+      if (code === 'Escape') {
+        this.toggleInventory(false);
+      }
+      return;
+    }
 
     // Quest-Log umschalten mit [J]
     if (code === 'KeyJ' && !e.repeat && !this.activeDialogue) {
@@ -497,6 +979,7 @@ export class SchattenritterEngine {
       if (!e.repeat && !this.isHoverMode && this.isGrounded && !this.isShadowAiming && !this.activeSkill) {
         this.playerVel.y = 9.1;
         this.isGrounded = false;
+        this.audio.playJump();
       }
     }
 
@@ -520,8 +1003,16 @@ export class SchattenritterEngine {
       this.cancelShadowAim();
     }
 
-    // Interaktion auf [F] (Hafen-Spuren, NPC oder Schnellreise-Wegschrein)
+    // Interaktion auf [F] (Poster, Pickups, Hafen-Spuren, NPC oder Schnellreise-Wegschrein)
     if (code === 'KeyF' && !e.repeat && !this.isShadowAiming && !this.activeSkill) {
+      if (this.nearRecruitmentPoster) {
+        this.readRecruitmentPoster();
+        return;
+      }
+      if (this.nearbyPickup) {
+        this.collectWorldPickup(this.nearbyPickup);
+        return;
+      }
       if (this.nearHarborClue && this.storyStep === 'ch2_investigate_harbor') {
         this.investigateHarborClue();
         return;
@@ -562,7 +1053,9 @@ export class SchattenritterEngine {
     this.keys.delete(e.code);
   };
 
-  private toggleHoverMode(): void {
+  public toggleHoverMode(): void {
+    if (this.gamePhase !== 'playing') return;
+    this.audio.playUiClick();
     if (this.isHoverMode) {
       this.isHoverMode = false;
       this.hoverWispAccum = 0;
@@ -584,7 +1077,7 @@ export class SchattenritterEngine {
   }
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
+    if (this.gamePhase !== 'playing' || this.activeDialogue || this.questLogOpen || this.fastTravelOpen || this.inventoryOpen || this.posterModalOpen) return;
 
     if (this.isPointerLocked) {
       if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
@@ -608,7 +1101,8 @@ export class SchattenritterEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
+    this.audio.unlock();
+    if (this.gamePhase !== 'playing' || this.activeDialogue || this.questLogOpen || this.fastTravelOpen || this.inventoryOpen || this.posterModalOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.canvas) return;
 
@@ -632,7 +1126,7 @@ export class SchattenritterEngine {
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    if (this.activeDialogue || this.questLogOpen || this.fastTravelOpen) return;
+    if (this.gamePhase !== 'playing' || this.activeDialogue || this.questLogOpen || this.fastTravelOpen || this.inventoryOpen || this.posterModalOpen) return;
     e.preventDefault();
     const maxDist = this.isHoverMode ? 22.0 : 12.0;
     this.targetCamDist = THREE.MathUtils.clamp(this.targetCamDist + e.deltaY * 0.0055, 2.4, maxDist);
@@ -664,6 +1158,9 @@ export class SchattenritterEngine {
     this.attackHitTriggered = false;
     this.comboQueued = false;
     this.comboResetTimer = 1.05;
+
+    this.audio.playSwordSwing(step === 1 ? 1 : step === 2 ? 2 : 3);
+    this.audio.playCombatGrunt('kael', step === 3 ? 'heavy' : 'attack');
 
     const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 5.6);
     if (autoTarget) {
@@ -763,6 +1260,8 @@ export class SchattenritterEngine {
     this.isGrounded = true;
 
     const hadAmbush = this.ambushBuffRemaining > 0;
+    this.audio.playSkillELunge();
+    this.audio.playCombatGrunt('kael', 'heavy');
     this.player.triggerSlashArc('skillE', startPos, this.playerYaw, hadAmbush);
     const hits = this.combat.executeSkillE_PhantomLunge(
       startPos,
@@ -800,6 +1299,8 @@ export class SchattenritterEngine {
     this.ultCinematicTimer = 0.6;
     this.ultFlashAlpha = 1.0;
     this.cameraShake = 0.24;
+    this.audio.playSkillRTempest();
+    this.audio.playCombatGrunt('kael', 'heavy');
     this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, true, true);
     this.showToast('ULTIMATE: DOMÄNE DER SCHATTEN!');
     this.emitHUD();
@@ -810,6 +1311,8 @@ export class SchattenritterEngine {
 
     this.hitStopTimer = isSkill || this.comboStep === 3 || hadAmbush ? 0.048 : 0.035;
     this.cameraShake = Math.max(this.cameraShake, isSkill || this.comboStep === 3 || hadAmbush ? 0.19 : 0.095);
+    const anyCrit = hits.some((h) => h.isCrit || h.isAmbush);
+    this.audio.playHitImpact(anyCrit, isSkill);
 
     if (hadAmbush) {
       this.ambushBuffRemaining = 0;
@@ -824,6 +1327,7 @@ export class SchattenritterEngine {
 
       if (h.killed) {
         this.defeatedCount += 1;
+        this.audio.playCombatGrunt('enemy', 'hit');
         if (h.isBoss) {
           this.bossDefeated = true;
           this.grantXP(320);
@@ -832,8 +1336,17 @@ export class SchattenritterEngine {
             this.showToast('BOSS BESIEGT: Schatten-Kommandant Vael! Kehre zu Aldric zurück!');
           }
         } else {
-          this.grantXP(h.zone === 'citadel' ? 52 : 38);
-          if (h.zone === 'scouts' && this.storyStep === 'ch2_defeat_scouts') {
+          this.grantXP(h.zone === 'citadel' ? 52 : h.zone === 'bandits' ? 32 : 38);
+          if (h.zone === 'bandits') {
+            this.prologueStats.banditsDefeated += 1;
+            const dropPos = h.worldPosition.clone();
+            dropPos.y = this.world.getGroundHeight(dropPos.x, dropPos.z);
+            if (this.prologueStats.banditsDefeated % 2 === 1) {
+              this.world.spawnWorldPickup('health_potion', 1, dropPos);
+            } else {
+              this.world.spawnWorldPickup('gold', 18 + (this.prologueStats.banditsDefeated % 3) * 5, dropPos);
+            }
+          } else if (h.zone === 'scouts' && this.storyStep === 'ch2_defeat_scouts') {
             this.scoutsDefeatedInCh2 = Math.min(5, this.scoutsDefeatedInCh2 + 1);
             if (this.scoutsDefeatedInCh2 >= 5) {
               this.storyStep = 'ch2_report_aldric';
@@ -846,7 +1359,7 @@ export class SchattenritterEngine {
   }
 
   // -------------------------------------------------------------------------
-  // Spezialfähigkeit: Schatten-Teleportation (Shift, 0.1x Zeitlupe, max. 16m)
+  // Spezialfähigkeit: Schatten-Teleportation (Shift, 0.1x Zeitlupe, max. 35m)
   // -------------------------------------------------------------------------
 
   private tryStartShadowAim(): void {
@@ -860,6 +1373,7 @@ export class SchattenritterEngine {
       return;
     }
 
+    this.audio.playShiftAimStart();
     this.isShadowAiming = true;
     this.worldTimeScale = 0.1;
     this.updateShadowAimRaycast();
@@ -932,6 +1446,7 @@ export class SchattenritterEngine {
     const startPos = this.playerPos.clone();
     const destPos = this.shadowTargetPos.clone();
 
+    this.audio.playShiftTeleport();
     this.combat.spawnShadowBurst(startPos.clone().add(new THREE.Vector3(0, 0.75, 0)), 20, true, true);
 
     const dx = destPos.x - startPos.x;
@@ -991,6 +1506,18 @@ export class SchattenritterEngine {
 
   private getCurrentObjectiveWorldPos(): THREE.Vector3 | null {
     switch (this.storyStep) {
+      case 'prologue_leave_hut':
+        return new THREE.Vector3(0, 0.1, this.world.kaelHut.center.z - 6.5);
+      case 'prologue_read_poster':
+        return this.world.recruitmentPoster.position.clone();
+      case 'prologue_forest_journey': {
+        if (this.playerPos.z > 1152) return this.world.obstaclePositions.chasm.clone();
+        if (this.playerPos.z > 995 && !this.world.barricade.destroyed) {
+          return this.world.obstaclePositions.barricade.clone();
+        }
+        if (this.playerPos.z > 830) return this.world.obstaclePositions.collapsedBridge.clone();
+        return this.world.obstaclePositions.cityGateTrigger.clone();
+      }
       case 'ch1_talk_aldric':
       case 'ch2_report_aldric':
       case 'ch3_victory_return': {
@@ -1034,16 +1561,29 @@ export class SchattenritterEngine {
 
   private buildQuestState(): QuestState {
     const idx = stepIndex(this.storyStep);
+    const ch0Done = idx >= stepIndex('ch1_talk_aldric');
     const ch1Done = idx >= stepIndex('ch2_investigate_harbor');
     const ch2Done = idx >= stepIndex('ch3_climb_citadel');
     const ch3Done = idx >= stepIndex('campaign_completed');
 
     const chapters: StoryChapterSummary[] = [
       {
+        chapter: 0,
+        title: 'Prolog · Schatten der Vergangenheit',
+        subtitle: 'Dorf Aschenbach, Rekrutierungs-Aushang & Düsterwald',
+        status: ch0Done ? 'completed' : 'active',
+        objectives: [
+          { text: 'Verlasse Kaels Elternhütte in Richtung Dorfplatz', done: idx > stepIndex('prologue_leave_hut') },
+          { text: 'Lies den Königlichen Rekrutierungs-Aushang [F]', done: idx > stepIndex('prologue_read_poster') },
+          { text: 'Durchquere den Düsterwald samt Hindernissen & Banditen bis zum Südtor', done: ch0Done },
+        ],
+        rewardText: '+35 EP · Königlicher Aushang · Zugang zu Sonnenfeste',
+      },
+      {
         chapter: 1,
         title: 'Kapitel 1 · Die Bewährungsprobe',
         subtitle: 'Kathedralenplatz, Kanalbrücken & Südtor',
-        status: ch1Done ? 'completed' : 'active',
+        status: ch1Done ? 'completed' : ch0Done ? 'active' : 'locked',
         objectives: [
           { text: 'Sprich mit Gildenführer Aldric am Kathedralenplatz', done: idx > stepIndex('ch1_talk_aldric') },
           {
@@ -1087,6 +1627,55 @@ export class SchattenritterEngine {
     const targetWorldPos = targetPos ? { x: targetPos.x, y: targetPos.y, z: targetPos.z } : undefined;
 
     switch (this.storyStep) {
+      case 'prologue_leave_hut':
+        return {
+          stepId: this.storyStep,
+          chapter: 0,
+          chapterTitle: 'Prolog · Dorf Aschenbach',
+          title: 'Erwachen in der Hütte',
+          objective: 'Tritt durch die offene Tür hinaus auf den Dorfplatz von Aschenbach.',
+          hint: 'Bewegen mit [WASD] · Inventar öffnen mit [I]',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'prologue_read_poster':
+        return {
+          stepId: this.storyStep,
+          chapter: 0,
+          chapterTitle: 'Prolog · Dorf Aschenbach',
+          title: 'Der Königliche Aushang',
+          objective: 'Lies das leuchtende Rekrutierungs-Poster [F] auf dem Dorfplatz.',
+          hint: 'Folge dem goldenen Lichtstrahl neben dem Brunnen/Feuer',
+          current: 0,
+          target: 1,
+          targetWorldPos,
+          chapters,
+        };
+      case 'prologue_forest_journey': {
+        const distLeft = Math.max(0, Math.round(this.playerPos.z - 412));
+        return {
+          stepId: this.storyStep,
+          chapter: 0,
+          chapterTitle: 'Prolog · Reise durch den Düsterwald',
+          title: 'Weg zur Königsstadt',
+          objective:
+            this.playerPos.z > 1152
+              ? 'Überwinde den Schluchtspalt mit Sprint [Strg] + Sprung [Leertaste]!'
+              : this.playerPos.z > 995 && !this.world.barricade.destroyed
+                ? 'Zerschlage die Dornenbarrikade mit Schwert [LMB] oder [Q] Schattenwelle!'
+                : this.playerPos.z > 830
+                  ? 'Teleportiere dich über die eingestürzte Brücke mit [Shift] + [LMB]!'
+                  : 'Folge der Düsterwald-Straße nach Norden bis zum gewaltigen Südtor!',
+          hint: `Noch ca. ${distLeft} m bis zum Südtor · Besiege Banditen unterwegs`,
+          current: Math.max(0, Math.min(930, 1345 - Math.round(this.playerPos.z))),
+          target: 930,
+          progressLabel: `${distLeft} m zum Südtor`,
+          targetWorldPos,
+          chapters,
+        };
+      }
       case 'ch1_talk_aldric':
         return {
           stepId: this.storyStep,
@@ -1508,6 +2097,7 @@ export class SchattenritterEngine {
       this.maxShadowEnergy += 10;
       this.shadowEnergy = this.maxShadowEnergy;
       this.xpToNext = Math.round(this.xpToNext * 1.35);
+      this.audio.playLevelUp();
       this.showToast(`LEVEL UP! Stufe ${this.level} (+25 HP, +4 ANG, +10 Energie)`);
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.15), 3.8, 0xfacc15);
     }
@@ -1559,6 +2149,59 @@ export class SchattenritterEngine {
   }
 
   private update(rawDt: number, actionDt: number, worldDt: number): void {
+    if (this.gamePhase === 'title' || this.gamePhase === 'prologue_complete') {
+      this.cutscene.updateTitleScreen(rawDt, this.rawElapsed, this.camera);
+      this.skyRig.updateSky(this.worldElapsed, this.camera.position);
+      this.camera.updateMatrixWorld();
+      this.camProjScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this.camFrustum.setFromProjectionMatrix(this.camProjScreenMatrix);
+      this.world.animatedObjects.updateEnvironment(this.worldElapsed, rawDt, this.camera.position, this.camFrustum);
+
+      this.hudEmitAccumulator += rawDt;
+      if (this.hudEmitAccumulator >= 0.14) {
+        this.hudEmitAccumulator = 0;
+        this.emitHUD();
+      }
+      return;
+    }
+
+    if (this.gamePhase === 'intro_cutscene') {
+      const res = this.cutscene.updateIntro(rawDt, this.camera);
+      this.cutsceneHUD = res.hud;
+      this.skyRig.updateSky(this.worldElapsed, this.camera.position);
+      this.camera.updateMatrixWorld();
+      if (res.done) {
+        this.enterHutAfterIntro();
+        return;
+      }
+      this.hudEmitAccumulator += rawDt;
+      if (this.hudEmitAccumulator >= 0.045) {
+        this.hudEmitAccumulator = 0;
+        this.emitHUD();
+      }
+      return;
+    }
+
+    if (this.gamePhase === 'finale_cutscene') {
+      const res = this.cutscene.updateFinale(rawDt, this.camera);
+      this.cutsceneHUD = res.hud;
+      this.skyRig.updateSky(this.worldElapsed, this.camera.position);
+      this.camera.updateMatrixWorld();
+      this.camProjScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this.camFrustum.setFromProjectionMatrix(this.camProjScreenMatrix);
+      this.world.animatedObjects.updateEnvironment(this.worldElapsed, rawDt, this.camera.position, this.camFrustum);
+      if (res.done) {
+        this.enterPrologueComplete();
+        return;
+      }
+      this.hudEmitAccumulator += rawDt;
+      if (this.hudEmitAccumulator >= 0.045) {
+        this.hudEmitAccumulator = 0;
+        this.emitHUD();
+      }
+      return;
+    }
+
     // Cooldowns & Buffs
     if (this.shadowCooldown > 0) this.shadowCooldown = Math.max(0, this.shadowCooldown - rawDt);
     if (this.skillQCooldown > 0) this.skillQCooldown = Math.max(0, this.skillQCooldown - rawDt);
@@ -1567,6 +2210,13 @@ export class SchattenritterEngine {
     if (this.invulnerableTimer > 0) this.invulnerableTimer = Math.max(0, this.invulnerableTimer - rawDt);
     if (this.ultCinematicTimer > 0) this.ultCinematicTimer = Math.max(0, this.ultCinematicTimer - rawDt);
     if (this.ultFlashAlpha > 0) this.ultFlashAlpha = Math.max(0, this.ultFlashAlpha - rawDt * 2.1);
+
+    if (this.tutorialBannerTimer > 0) {
+      this.tutorialBannerTimer = Math.max(0, this.tutorialBannerTimer - rawDt);
+      if (this.tutorialBannerTimer <= 0) {
+        this.tutorialBanner = null;
+      }
+    }
 
     if (this.ambushBuffRemaining > 0) {
       this.ambushBuffRemaining = Math.max(0, this.ambushBuffRemaining - worldDt);
@@ -1586,6 +2236,15 @@ export class SchattenritterEngine {
     if (this.hp < this.maxHp) {
       this.hp = Math.min(this.maxHp, this.hp + worldDt * 2.2);
     }
+
+    // Dynamische Zonen-Atmosphäre & Musik (Dorf -> Düsterwald -> Königsstadt + Kampfmusik)
+    const nextMood: AtmosphereMood = this.playerPos.z > 1288 ? 'village' : this.playerPos.z > 505 ? 'forest' : 'city';
+    if (nextMood !== this.currentMood) {
+      this.currentMood = nextMood;
+    }
+    this.skyRig.setAtmosphereMood(this.currentMood, rawDt);
+    this.audio.setMusicZone(this.currentMood as BgmZone);
+    this.audio.setCombatActive(this.combat.isInCombat(this.playerPos));
 
     this.updatePlayer(actionDt, worldDt);
     this.updateStoryExplorationTriggers();
@@ -1630,18 +2289,24 @@ export class SchattenritterEngine {
         this.playerVel.z += knockDir.z * 5.2;
         this.cameraShake = 0.2;
         this.hitStopTimer = 0.036;
+        this.audio.playHitImpact(false, false);
+        this.audio.playCombatGrunt('kael', 'hit');
         this.spawnDamageNumber(this.playerPos.clone().add(new THREE.Vector3(0, 1.5, 0)), dmg, false, false, true);
 
         if (this.hp <= 0) {
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
-          this.playerPos.copy(this.world.playerSpawn);
-          this.playerPos.y = this.world.getGroundHeight(this.playerPos.x, this.playerPos.z);
+          if (stepIndex(this.storyStep) < stepIndex('ch1_talk_aldric')) {
+            this.playerPos.set(0, this.world.getGroundHeight(0, 1360), 1360);
+            this.showToast('In Ohnmacht gefallen — Du erwachst sicher auf dem Dorfplatz von Aschenbach.');
+          } else {
+            this.playerPos.set(13.5, this.world.getGroundHeight(13.5, 224), 224);
+            this.showToast('Du wurdest zum Großen Marktplatz von Sonnenfeste zurückgebracht.');
+          }
           this.playerVel.set(0, 0, 0);
           this.isHoverMode = false;
           this.isGrounded = true;
           this.activeSkill = null;
-          this.showToast('Du wurdest zum Gilden- & Marktplatz zurückgebracht.');
         }
       },
       this.camFrustum
@@ -1675,6 +2340,68 @@ export class SchattenritterEngine {
   }
 
   private updateStoryExplorationTriggers(): void {
+    // Prolog Schritt 1: Hütte verlassen -> Poster am Dorfplatz finden
+    if (this.storyStep === 'prologue_leave_hut' && this.playerPos.z < 1372.5) {
+      this.storyStep = 'prologue_read_poster';
+      this.showTutorial(
+        'village_poster',
+        'Dorf Aschenbach',
+        '[F] Interagieren · [I] Inventar',
+        'Nähere dich dem leuchtenden Aushang auf dem Dorfplatz und drücke [F]!'
+      );
+      this.emitHUD();
+    }
+
+    // Prolog-Hindernisse & Banditen-Tutorials entlang des Düsterwaldes
+    if (this.storyStep === 'prologue_forest_journey') {
+      if (this.playerPos.z < 1188 && this.playerPos.z > 1152) {
+        this.showTutorial(
+          'obstacle_chasm',
+          'Hindernis I · Schluchtspalt & Baumstamm',
+          '[Strg] Sprinten + [Leertaste] Springen',
+          'Nimm Anlauf durch den Düsterwald und springe über den riesigen umgestürzten Stamm!'
+        );
+      }
+      if (this.playerPos.z < 1112 && this.playerPos.z > 1072) {
+        this.showTutorial(
+          'combat_bandits',
+          'Banditen-Hinterhalt!',
+          '[LMB] Schwert-Kombo · [E] Schattenvorstoß · [R] Ultimate',
+          'Weiche Telegraphen aus, durchbreche Gegner mit [E] und entfessle auf [R] die Domäne der Schatten!'
+        );
+      }
+      if (this.playerPos.z < 1030 && this.playerPos.z > 995 && !this.world.barricade.destroyed) {
+        this.showTutorial(
+          'obstacle_barricade',
+          'Hindernis II · Verfluchte Dornenbarrikade',
+          '[Linksklick] oder [Q] Schattenwelle',
+          'Zerschmettere die dornenbewehrte Holzbarrikade mit Schwertschlägen oder schleudere mit [Q] eine Schattenwelle!'
+        );
+      }
+      if (this.playerPos.z < 874 && this.playerPos.z > 844) {
+        this.showTutorial(
+          'obstacle_bridge',
+          'Hindernis III · Eingestürzte Flussbrücke',
+          '[Shift] Zielen -> [Linksklick] Teleport',
+          'Aktiviere mit [Shift] die 0.1× Schatten-Sicht, ziele auf den violetten Ring am Nordufer und klicke links!'
+        );
+      }
+
+      // Ankunft vor dem gewaltigen Südtor -> Prolog-End-Cutscene!
+      if (this.playerPos.z <= 416 && Math.abs(this.playerPos.x) < 28) {
+        if (document.pointerLockElement === this.canvas) {
+          document.exitPointerLock?.();
+        }
+        this.keys.clear();
+        this.isShadowAiming = false;
+        this.worldTimeScale = 1.0;
+        this.gamePhase = 'finale_cutscene';
+        this.cutscene.startFinale();
+        this.emitHUD();
+        return;
+      }
+    }
+
     // Kapitel 1: Kanal- & Königsbrücken-Patrouille
     if (this.storyStep === 'ch1_patrol_bridges') {
       for (const bridge of this.world.bridges) {
@@ -1721,6 +2448,8 @@ export class SchattenritterEngine {
         const hadAmbush = this.ambushBuffRemaining > 0;
         if (hadAmbush) this.ambushBuffRemaining = 0;
         this.cameraShake = Math.max(this.cameraShake, 0.09);
+        this.audio.playSkillQWave();
+        this.audio.playCombatGrunt('kael', 'attack');
         this.combat.spawnSkillQ_ShadowWave(this.playerPos, this.playerYaw, this.attackPower, hadAmbush);
       } else if (this.activeSkill === 'R') {
         if (skillProgress >= 0.24) {
@@ -1785,7 +2514,13 @@ export class SchattenritterEngine {
     // Realistisches Physik-Movement + Schwebemodus [V] (Schnellflug, Leertaste Hoch, C/Strg Runter)
     let moveX = 0;
     let moveZ = 0;
-    const allowInput = !this.activeDialogue && !this.questLogOpen && !this.fastTravelOpen && !this.isShadowAiming;
+    const allowInput =
+      !this.activeDialogue &&
+      !this.questLogOpen &&
+      !this.fastTravelOpen &&
+      !this.isShadowAiming &&
+      !this.inventoryOpen &&
+      !this.posterModalOpen;
     if (allowInput) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ += 1;
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ -= 1;
@@ -1985,6 +2720,7 @@ export class SchattenritterEngine {
     if ((nextY <= groundY + 0.03 && this.playerVel.y <= 0) || canStepDown) {
       if (!this.wasGrounded && prevVy < -3.8) {
         this.landingSquash = Math.min(1.0, Math.abs(prevVy) / 13.0);
+        this.audio.playLand();
       }
       nextY = groundY;
       this.playerVel.y = 0;
@@ -2003,6 +2739,16 @@ export class SchattenritterEngine {
     this.targetQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.playerQuat.slerp(this.targetQuat, Math.min(1, actionDt * (isAttacking || this.activeSkill ? 20 : 12)));
     this.player.root.quaternion.copy(this.playerQuat);
+
+    if (this.isGrounded && !this.isHoverMode && actualGroundSpeed > 0.65 && !isAttacking && !this.activeSkill) {
+      this.footstepDist += actualGroundSpeed * dt;
+      if (this.footstepDist >= 2.15) {
+        this.footstepDist = 0;
+        this.audio.playFootstep(this.world.getSurfaceType(this.playerPos.x, this.playerPos.z));
+      }
+    } else {
+      this.footstepDist = 0;
+    }
 
     // Action-State bestimmen (inkl. walk / run / sprint & Q / E / R!)
     let actionState: CharacterActionState = 'idle';
@@ -2056,6 +2802,7 @@ export class SchattenritterEngine {
     let rx = x;
     let rz = z;
     for (const c of this.world.colliders) {
+      if (c.disabled) continue;
       if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
       const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
       const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
@@ -2078,6 +2825,7 @@ export class SchattenritterEngine {
 
   private isPointInsideSolidCollider(x: number, y: number, z: number, margin: number): boolean {
     for (const c of this.world.colliders) {
+      if (c.disabled) continue;
       if (y >= c.maxY - 0.15 || y + 1.4 <= c.minY) continue;
       if (x > c.minX - margin && x < c.maxX + margin && z > c.minZ - margin && z < c.maxZ + margin) {
         return true;
@@ -2136,6 +2884,33 @@ export class SchattenritterEngine {
       }
     }
     this.nearbyWayshrine = closestShrine;
+
+    // Königlicher Rekrutierungs-Aushang am Dorfplatz (< 3.4m)
+    this.nearRecruitmentPoster =
+      Math.hypot(
+        this.playerPos.x - this.world.recruitmentPoster.position.x,
+        this.playerPos.z - this.world.recruitmentPoster.position.z
+      ) < 3.4;
+
+    // Sammelbare 3D-Items auf der Map: Auto-Collect (< 1.85m) & [F]-Prompt (< 3.4m)
+    let closestPickup: WorldPickupItem | null = null;
+    let closestPickupDistSq = 3.4 * 3.4;
+    for (const p of this.world.pickups) {
+      if (p.collected) continue;
+      const dx = this.playerPos.x - p.position.x;
+      const dz = this.playerPos.z - p.position.z;
+      const horizDistSq = dx * dx + dz * dz;
+      const dy = Math.abs(this.playerPos.y - p.position.y);
+      if (horizDistSq < 1.85 * 1.85 && dy < 2.2) {
+        this.collectWorldPickup(p);
+        continue;
+      }
+      if (horizDistSq < closestPickupDistSq && dy < 2.8) {
+        closestPickupDistSq = horizDistSq;
+        closestPickup = p;
+      }
+    }
+    this.nearbyPickup = closestPickup;
 
     // 3D-Story-Wegpunkt-Strahl aktualisieren
     const objectivePos = this.getCurrentObjectiveWorldPos();
@@ -2355,8 +3130,39 @@ export class SchattenritterEngine {
   private emitHUD(): void {
     // Interaktions-Prompt ([F] Sprechen, Untersuchen oder Wegschrein nutzen)
     let nearbyInteract: NearbyInteractInfo | null = null;
-    if (!this.activeDialogue && !this.questLogOpen && !this.fastTravelOpen && !this.isShadowAiming) {
-      if (this.nearHarborClue) {
+    if (
+      !this.activeDialogue &&
+      !this.questLogOpen &&
+      !this.fastTravelOpen &&
+      !this.isShadowAiming &&
+      !this.inventoryOpen &&
+      !this.posterModalOpen
+    ) {
+      if (this.nearRecruitmentPoster) {
+        const p = this.projectToScreen(this.world.recruitmentPoster.position.clone().add(new THREE.Vector3(0, 0.85, 0)));
+        if (p.visible) {
+          nearbyInteract = {
+            id: 'recruitment_poster',
+            name: 'Königlicher Rekrutierungs-Aushang',
+            actionVerb: this.storyStep === 'prologue_read_poster' ? 'Aushang lesen' : 'Erneut lesen',
+            isStoryTarget: this.storyStep === 'prologue_read_poster',
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
+      } else if (this.nearbyPickup && !this.nearbyPickup.collected) {
+        const p = this.projectToScreen(this.nearbyPickup.position.clone().add(new THREE.Vector3(0, 0.85, 0)));
+        if (p.visible) {
+          nearbyInteract = {
+            id: this.nearbyPickup.id,
+            name: this.nearbyPickup.name,
+            actionVerb: 'Aufheben',
+            isStoryTarget: false,
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
+      } else if (this.nearHarborClue) {
         const p = this.projectToScreen(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
         if (p.visible) {
           nearbyInteract = {
@@ -2493,6 +3299,9 @@ export class SchattenritterEngine {
     }));
 
     this.onHUDUpdate({
+      gamePhase: this.gamePhase,
+      cutscene: this.cutsceneHUD ? { ...this.cutsceneHUD } : null,
+      tutorialBanner: this.tutorialBanner ? { ...this.tutorialBanner } : null,
       playerName: 'Kael',
       playerTitle,
       level: this.level,
@@ -2522,6 +3331,13 @@ export class SchattenritterEngine {
       questLogOpen: this.questLogOpen,
       fastTravelOpen: this.fastTravelOpen,
       fastTravelPoints,
+      inventoryOpen: this.inventoryOpen,
+      inventory: this.inventory.map((i) => ({ ...i })),
+      gold: this.gold,
+      audioMuted: this.audioMuted,
+      audioVolume: this.audioVolume,
+      posterModalOpen: this.posterModalOpen,
+      prologueStats: { ...this.prologueStats },
       currentRegion: this.world.getRegionName(this.playerPos.x, this.playerPos.z),
       upgrades: { ...this.upgrades },
       nearbyInteract,
@@ -2551,6 +3367,8 @@ export class SchattenritterEngine {
     beginNewVRMGeneration();
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.unbindEvents();
+    this.audio.dispose();
+    this.cutscene.dispose();
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
     }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GraphicsQuality } from './types';
+import type { AtmosphereMood, GraphicsQuality } from './types';
 
 export interface AnimeToonOptions {
   color?: THREE.ColorRepresentation;
@@ -33,6 +33,7 @@ export interface SkyAndLightingRig {
   skyMesh: THREE.Mesh;
   fog: THREE.FogExp2;
   updateSky: (time: number, cameraPos?: THREE.Vector3) => void;
+  setAtmosphereMood: (mood: AtmosphereMood, dt: number, lightningFlash?: number) => void;
 }
 
 export interface PBRTextureBundle {
@@ -631,6 +632,134 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   skyMesh.renderOrder = -100;
   scene.add(skyMesh);
 
+  const MOOD_PRESETS: Record<
+    AtmosphereMood,
+    {
+      top: number;
+      mid: number;
+      horizon: number;
+      glow: number;
+      nadir: number;
+      sunCol: number;
+      sunLightCol: number;
+      sunInt: number;
+      hemiSky: number;
+      hemiGround: number;
+      hemiInt: number;
+      fogCol: number;
+      fogDens: number;
+    }
+  > = {
+    city: {
+      top: 0x1a203e,
+      mid: 0x733f5a,
+      horizon: 0xf69a4a,
+      glow: 0xffd684,
+      nadir: 0x1b1224,
+      sunCol: 0xffe2a2,
+      sunLightCol: 0xffcf90,
+      sunInt: 2.65,
+      hemiSky: 0xebb096,
+      hemiGround: 0x3b2c44,
+      hemiInt: 1.2,
+      fogCol: 0x1b1224,
+      fogDens: 0.00085,
+    },
+    title: {
+      top: 0x12152b,
+      mid: 0x452c4b,
+      horizon: 0xc96c45,
+      glow: 0xffb366,
+      nadir: 0x120d1a,
+      sunCol: 0xffc67d,
+      sunLightCol: 0xffb878,
+      sunInt: 1.85,
+      hemiSky: 0x9c7b96,
+      hemiGround: 0x251a2e,
+      hemiInt: 0.95,
+      fogCol: 0x191224,
+      fogDens: 0.0019,
+    },
+    daylight: {
+      top: 0x3576d1,
+      mid: 0x7cb8f4,
+      horizon: 0xd9ecff,
+      glow: 0xfff5d4,
+      nadir: 0x455f45,
+      sunCol: 0xfff4d6,
+      sunLightCol: 0xfff3d8,
+      sunInt: 2.8,
+      hemiSky: 0xc6e4ff,
+      hemiGround: 0x5b6b46,
+      hemiInt: 1.35,
+      fogCol: 0xb9d8ef,
+      fogDens: 0.00045,
+    },
+    storm: {
+      top: 0x080a12,
+      mid: 0x14192b,
+      horizon: 0x262d3f,
+      glow: 0x3e4b66,
+      nadir: 0x06070d,
+      sunCol: 0x6f84ad,
+      sunLightCol: 0x768cb8,
+      sunInt: 0.45,
+      hemiSky: 0x343d57,
+      hemiGround: 0x11131c,
+      hemiInt: 0.55,
+      fogCol: 0x0f131f,
+      fogDens: 0.0044,
+    },
+    village: {
+      top: 0x1c2542,
+      mid: 0x5d445d,
+      horizon: 0xd98752,
+      glow: 0xf2ba7e,
+      nadir: 0x1a1522,
+      sunCol: 0xffcfa0,
+      sunLightCol: 0xffcb94,
+      sunInt: 2.15,
+      hemiSky: 0xd6a99a,
+      hemiGround: 0x36343d,
+      hemiInt: 1.05,
+      fogCol: 0x221b2c,
+      fogDens: 0.0015,
+    },
+    forest: {
+      top: 0x0b1020,
+      mid: 0x1d293b,
+      horizon: 0x3f4c59,
+      glow: 0x5c6d75,
+      nadir: 0x080b12,
+      sunCol: 0x8fa4b8,
+      sunLightCol: 0x8ea6be,
+      sunInt: 1.15,
+      hemiSky: 0x536a7d,
+      hemiGround: 0x161d24,
+      hemiInt: 0.78,
+      fogCol: 0x161f29,
+      fogDens: 0.0052,
+    },
+  };
+
+  const baseState = {
+    top: new THREE.Color(MOOD_PRESETS.city.top),
+    mid: new THREE.Color(MOOD_PRESETS.city.mid),
+    horizon: new THREE.Color(MOOD_PRESETS.city.horizon),
+    glow: new THREE.Color(MOOD_PRESETS.city.glow),
+    nadir: new THREE.Color(MOOD_PRESETS.city.nadir),
+    sunCol: new THREE.Color(MOOD_PRESETS.city.sunCol),
+    sunLightCol: new THREE.Color(MOOD_PRESETS.city.sunLightCol),
+    sunInt: MOOD_PRESETS.city.sunInt,
+    hemiSky: new THREE.Color(MOOD_PRESETS.city.hemiSky),
+    hemiGround: new THREE.Color(MOOD_PRESETS.city.hemiGround),
+    hemiInt: MOOD_PRESETS.city.hemiInt,
+    fogCol: new THREE.Color(MOOD_PRESETS.city.fogCol),
+    fogDens: MOOD_PRESETS.city.fogDens,
+  };
+  const tmpColor = new THREE.Color();
+  const lightningTint = new THREE.Color(0xdbe8ff);
+
   return {
     sunLight,
     hemiLight,
@@ -641,6 +770,40 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       if (cameraPos) {
         skyMesh.position.copy(cameraPos);
       }
+    },
+    setAtmosphereMood: (mood: AtmosphereMood, dt: number, lightningFlash = 0) => {
+      const target = MOOD_PRESETS[mood] ?? MOOD_PRESETS.city;
+      const alpha = dt <= 0 || dt > 1 ? 1 : Math.min(1, dt * 2.2);
+
+      baseState.top.lerp(tmpColor.setHex(target.top), alpha);
+      baseState.mid.lerp(tmpColor.setHex(target.mid), alpha);
+      baseState.horizon.lerp(tmpColor.setHex(target.horizon), alpha);
+      baseState.glow.lerp(tmpColor.setHex(target.glow), alpha);
+      baseState.nadir.lerp(tmpColor.setHex(target.nadir), alpha);
+      baseState.sunCol.lerp(tmpColor.setHex(target.sunCol), alpha);
+      baseState.sunLightCol.lerp(tmpColor.setHex(target.sunLightCol), alpha);
+      baseState.hemiSky.lerp(tmpColor.setHex(target.hemiSky), alpha);
+      baseState.hemiGround.lerp(tmpColor.setHex(target.hemiGround), alpha);
+      baseState.fogCol.lerp(tmpColor.setHex(target.fogCol), alpha);
+      baseState.sunInt += (target.sunInt - baseState.sunInt) * alpha;
+      baseState.hemiInt += (target.hemiInt - baseState.hemiInt) * alpha;
+      baseState.fogDens += (target.fogDens - baseState.fogDens) * alpha;
+
+      const flash = Math.max(0, Math.min(1.5, lightningFlash));
+      skyUniforms.uTopColor.value.copy(baseState.top).lerp(lightningTint, flash * 0.25);
+      skyUniforms.uMidColor.value.copy(baseState.mid).lerp(lightningTint, flash * 0.45);
+      skyUniforms.uHorizonColor.value.copy(baseState.horizon).lerp(lightningTint, flash * 0.55);
+      skyUniforms.uHorizonGlow.value.copy(baseState.glow).lerp(lightningTint, flash * 0.72);
+      skyUniforms.uNadirColor.value.copy(baseState.nadir);
+      skyUniforms.uSunColor.value.copy(baseState.sunCol);
+
+      sunLight.color.copy(baseState.sunLightCol).lerp(lightningTint, flash * 0.75);
+      sunLight.intensity = baseState.sunInt + flash * 4.2;
+      hemiLight.color.copy(baseState.hemiSky).lerp(lightningTint, flash * 0.5);
+      hemiLight.groundColor.copy(baseState.hemiGround);
+      hemiLight.intensity = baseState.hemiInt + flash * 1.35;
+      fog.color.copy(baseState.fogCol).lerp(lightningTint, flash * 0.28);
+      fog.density = baseState.fogDens;
     },
   };
 }
