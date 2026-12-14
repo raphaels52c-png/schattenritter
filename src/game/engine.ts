@@ -128,8 +128,6 @@ export class SchattenritterEngine {
   private lastCamGroundX = Number.NaN;
   private lastCamGroundZ = Number.NaN;
   private lastCamGroundY = 0;
-  private lastSunSnapX = Number.NaN;
-  private lastSunSnapZ = Number.NaN;
   private readonly npcCandidates: { npc: NPCData; distSq: number; isTalking: boolean }[] = [];
 
   // Spieler-Physik & realistisches Movement (Start im abgeranzten Dorf Aschenbach mit Blick nach Norden)
@@ -776,7 +774,6 @@ export class SchattenritterEngine {
 
   public setGraphicsQuality(quality: GraphicsQuality, silent = false): void {
     this.graphicsQuality = quality;
-    this.lastSunSnapX = Number.NaN;
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     applyGraphicsQualityPreset(this.renderer, this.camera, this.skyRig, w, h, quality);
@@ -785,10 +782,10 @@ export class SchattenritterEngine {
     if (!silent) {
       const label =
         quality === 'low'
-          ? 'Niedrig (0.85× · Keine Schatten)'
+          ? 'Niedrig (0.75× · Max FPS)'
           : quality === 'high'
-            ? 'Hoch (1.25× · 1024px Schatten)'
-            : 'Mittel (1.0× · Keine Schatten)';
+            ? 'Hoch (1.0× · Alle Details)'
+            : 'Mittel (0.85× · Laptop-60FPS)';
       this.showToast(`Grafik-Qualität: ${label}`);
       this.emitHUD();
     }
@@ -1404,17 +1401,36 @@ export class SchattenritterEngine {
 
   private updateShadowAimRaycast(): void {
     const rayNDC = this.isPointerLocked ? new THREE.Vector2(0, 0) : this.mouseNDC;
-    this.raycaster.far = Infinity;
     this.raycaster.setFromCamera(rayNDC, this.camera);
 
-    const hits = this.raycaster.intersectObjects(this.world.walkableMeshes, false);
+    const origin = this.raycaster.ray.origin;
+    const dir = this.raycaster.ray.direction;
     let candidate: THREE.Vector3 | null = null;
+    const maxMarch = this.shadowMaxRange + 16.0;
+    const stepSize = 1.5;
 
-    for (const hit of hits) {
-      if (hit.distance < 0.8) continue;
-      if (hit.face && hit.face.normal.y < 0.42 && hit.object.name !== 'TerrainGround') continue;
-      candidate = hit.point.clone();
-      break;
+    for (let t = 1.5; t <= maxMarch; t += stepSize) {
+      const rx = origin.x + dir.x * t;
+      const rz = origin.z + dir.z * t;
+      const ry = origin.y + dir.y * t;
+      const gy = this.world.getGroundHeight(rx, rz);
+      if (ry <= gy) {
+        let lo = Math.max(0.8, t - stepSize);
+        let hi = t;
+        for (let iter = 0; iter < 4; iter++) {
+          const mid = (lo + hi) * 0.5;
+          const mx = origin.x + dir.x * mid;
+          const mz = origin.z + dir.z * mid;
+          const my = origin.y + dir.y * mid;
+          if (my <= this.world.getGroundHeight(mx, mz)) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        candidate = new THREE.Vector3(origin.x + dir.x * hi, origin.y + dir.y * hi, origin.z + dir.z * hi);
+        break;
+      }
     }
 
     if (!candidate) {
@@ -2329,21 +2345,6 @@ export class SchattenritterEngine {
     this.combat.updateParticles(rawDt, worldDt);
     this.updateWorldAndNPCs(worldDt);
 
-    if (this.graphicsQuality === 'high') {
-      const snap = 2.0;
-      const sx = Math.round(this.playerPos.x / snap) * snap;
-      const sz = Math.round(this.playerPos.z / snap) * snap;
-      if (Number.isNaN(this.lastSunSnapX) || Math.hypot(sx - this.lastSunSnapX, sz - this.lastSunSnapZ) >= 6.0) {
-        this.lastSunSnapX = sx;
-        this.lastSunSnapZ = sz;
-        const sy = Math.min(this.playerPos.y, 24.0);
-        this.skyRig.sunLight.target.position.set(sx, sy, sz);
-        this.skyRig.sunLight.position.set(sx - 120, sy + 74, sz - 85);
-        this.skyRig.sunLight.target.updateMatrixWorld();
-        this.renderer.shadowMap.needsUpdate = true;
-      }
-    }
-
     for (let i = this.damageItems.length - 1; i >= 0; i--) {
       this.damageItems[i].age += rawDt;
       this.damageItems[i].worldPos.y += rawDt * 1.12;
@@ -2949,11 +2950,11 @@ export class SchattenritterEngine {
       this.waypointGroup.visible = false;
     }
 
-    // MAX 9 SICHTBARE VRM-NPCs (< 45m & im Frustum), MAX 4 MIT AKTIVEM VRM-SKELETT-UPDATE!
+    // STRIKT MAX 6 AKTIVE NPCs (< 35m & im Frustum), ALLE > 35m VOLLSTÄNDIG PAUSIERT + LAZY VRM-LOAD!
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
-    const maxNPCVisDistSq = 45 * 45;
-    const MAX_VISIBLE_NPCS = 9;
+    const maxNPCVisDistSq = 35 * 35;
+    const MAX_VISIBLE_NPCS = 6;
     const MAX_ANIMATED_NPCS = 4;
 
     this.npcCandidates.length = 0;
@@ -2993,6 +2994,7 @@ export class SchattenritterEngine {
         continue;
       }
 
+      npc.ensureLoaded?.();
       npc.group.visible = true;
       let npcMoveNorm = 0;
       let headLookYaw = 0;
@@ -3037,7 +3039,7 @@ export class SchattenritterEngine {
         }
       }
 
-      npc.setShadowCasting?.(this.graphicsQuality === 'high' && distSq < 26 * 26);
+      npc.setShadowCasting?.(false);
 
       if (npc.animator && (i < MAX_ANIMATED_NPCS || isTalking || !npc.hasInitialPose)) {
         npc.hasInitialPose = true;
@@ -3115,12 +3117,44 @@ export class SchattenritterEngine {
     const fullDist = toCam.length();
     if (fullDist > 0.01) {
       toCam.divideScalar(fullDist);
-      this.raycaster.set(this.tmpCamPivot, toCam);
-      this.raycaster.far = fullDist;
-      const camHits = this.raycaster.intersectObjects(this.world.cameraObstacleMeshes, false);
-      this.raycaster.far = Infinity;
-      if (camHits.length > 0) {
-        const safeDist = Math.max(1.35, camHits[0].distance - 0.38);
+      const ox = this.tmpCamPivot.x;
+      const oy = this.tmpCamPivot.y;
+      const oz = this.tmpCamPivot.z;
+      const dx = toCam.x;
+      const dy = toCam.y;
+      const dz = toCam.z;
+      const invDx = Math.abs(dx) > 1e-6 ? 1 / dx : 1e6;
+      const invDy = Math.abs(dy) > 1e-6 ? 1 / dy : 1e6;
+      const invDz = Math.abs(dz) > 1e-6 ? 1 / dz : 1e6;
+
+      let minHitDist = fullDist;
+      for (let i = 0; i < this.world.colliders.length; i++) {
+        const c = this.world.colliders[i];
+        if (c.disabled || c.maxY - c.minY < 1.2) continue;
+        if (ox < c.minX - 18 || ox > c.maxX + 18 || oz < c.minZ - 18 || oz > c.maxZ + 18) continue;
+
+        const tx1 = (c.minX - ox) * invDx;
+        const tx2 = (c.maxX - ox) * invDx;
+        let tmin = Math.min(tx1, tx2);
+        let tmax = Math.max(tx1, tx2);
+
+        const ty1 = (c.minY - oy) * invDy;
+        const ty2 = (c.maxY - oy) * invDy;
+        tmin = Math.max(tmin, Math.min(ty1, ty2));
+        tmax = Math.min(tmax, Math.max(ty1, ty2));
+
+        const tz1 = (c.minZ - oz) * invDz;
+        const tz2 = (c.maxZ - oz) * invDz;
+        tmin = Math.max(tmin, Math.min(tz1, tz2));
+        tmax = Math.min(tmax, Math.max(tz1, tz2));
+
+        if (tmax >= tmin && tmin >= 0.08 && tmin < minHitDist) {
+          minHitDist = tmin;
+        }
+      }
+
+      if (minHitDist < fullDist) {
+        const safeDist = Math.max(1.35, minHitDist - 0.38);
         this.tmpCamDesired.copy(this.tmpCamPivot).addScaledVector(toCam, safeDist);
       }
     }

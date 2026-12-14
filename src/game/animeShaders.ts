@@ -29,7 +29,7 @@ export interface AnimeToonOptions {
 
 export interface SkyAndLightingRig {
   sunLight: THREE.DirectionalLight;
-  hemiLight: THREE.HemisphereLight;
+  ambientLight: THREE.AmbientLight;
   skyMesh: THREE.Mesh;
   fog: THREE.FogExp2;
   updateSky: (time: number, cameraPos?: THREE.Vector3) => void;
@@ -394,9 +394,9 @@ export function createGodRayMaterial(): {
  * Konfiguriert den WebGLRenderer für hohe Laptop-FPS + scharfes Hardware-MSAA.
  */
 export function getQualityPixelRatio(quality: GraphicsQuality): number {
-  if (quality === 'low') return 0.85;
-  if (quality === 'medium') return 1.0;
-  return Math.min(window.devicePixelRatio || 1, 1.25);
+  if (quality === 'low') return 0.75;
+  if (quality === 'medium') return 0.85;
+  return 1.0;
 }
 
 export function createConfiguredRenderer(
@@ -407,7 +407,7 @@ export function createConfiguredRenderer(
 ): THREE.WebGLRenderer {
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: false,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(getQualityPixelRatio(quality));
@@ -416,7 +416,6 @@ export function createConfiguredRenderer(
   renderer.toneMappingExposure = 1.14;
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   return renderer;
 }
@@ -443,32 +442,13 @@ export function applyGraphicsQualityPreset(
   skyRig.fog.density = quality === 'low' ? 0.00108 : quality === 'high' ? 0.00072 : 0.00085;
 
   const sun = skyRig.sunLight;
-  if (quality !== 'high') {
-    renderer.shadowMap.enabled = false;
-    renderer.shadowMap.autoUpdate = false;
-    sun.castShadow = false;
-    if (sun.shadow.map) {
-      sun.shadow.map.dispose();
-      sun.shadow.map = null;
-    }
-  } else {
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.autoUpdate = false;
-    sun.castShadow = true;
-    const targetShadowSize = 1024;
-    const shadowSpan = 60;
-    if (sun.shadow.mapSize.width !== targetShadowSize) {
-      sun.shadow.mapSize.set(targetShadowSize, targetShadowSize);
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
-    }
-    sun.shadow.camera.left = -shadowSpan;
-    sun.shadow.camera.right = shadowSpan;
-    sun.shadow.camera.top = shadowSpan;
-    sun.shadow.camera.bottom = -shadowSpan;
-    sun.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.enabled = false;
+  renderer.shadowMap.autoUpdate = false;
+  sun.castShadow = false;
+  if (sun.shadow.map) {
+    sun.shadow.map.dispose();
+    sun.shadow.map = null;
   }
-  renderer.shadowMap.needsUpdate = true;
 }
 
 export function handleViewportResize(
@@ -495,28 +475,17 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   scene.fog = fog;
   scene.background = new THREE.Color(0x1b1224);
 
-  // Warmes goldenes Nachmittags-/Abendlicht aus West-Nordwest
+  // Warmes goldenes Nachmittags-/Abendlicht aus West-Nordwest (ohne ShadowMap für 60 FPS)
   const sunDirection = new THREE.Vector3(-120, 74, -85);
-  const sunLight = new THREE.DirectionalLight(0xffcf90, 2.65);
+  const sunLight = new THREE.DirectionalLight(0xffcf90, 2.55);
   sunLight.position.copy(sunDirection);
   sunLight.castShadow = false;
-  sunLight.shadow.mapSize.width = 1024;
-  sunLight.shadow.mapSize.height = 1024;
-  sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 420;
-  sunLight.shadow.camera.left = -60;
-  sunLight.shadow.camera.right = 60;
-  sunLight.shadow.camera.top = 60;
-  sunLight.shadow.camera.bottom = -60;
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.035;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Kühles Abendhimmels-Fill oben, sanfter dunkler Boden-Bounce unten -> plastischer Charakter-Kontrast!
-  const hemiLight = new THREE.HemisphereLight(0xebb096, 0x3b2c44, 1.2);
-  hemiLight.position.set(0, 260, 0);
-  scene.add(hemiLight);
+  // Leichtgewichtiges AmbientLight als einzige Umgebungslichtquelle (max. 2 Lichtquellen in der Szene!)
+  const ambientLight = new THREE.AmbientLight(0xd8b4a0, 1.05);
+  scene.add(ambientLight);
 
   const skyUniforms = {
     uTopColor: { value: new THREE.Color(0x1a203e) },
@@ -759,7 +728,7 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
 
   return {
     sunLight,
-    hemiLight,
+    ambientLight,
     skyMesh,
     fog,
     updateSky: (time: number, cameraPos?: THREE.Vector3) => {
@@ -796,9 +765,8 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
 
       sunLight.color.copy(baseState.sunLightCol).lerp(lightningTint, flash * 0.75);
       sunLight.intensity = baseState.sunInt + flash * 4.2;
-      hemiLight.color.copy(baseState.hemiSky).lerp(lightningTint, flash * 0.5);
-      hemiLight.groundColor.copy(baseState.hemiGround);
-      hemiLight.intensity = baseState.hemiInt + flash * 1.35;
+      ambientLight.color.copy(baseState.hemiSky).lerp(lightningTint, flash * 0.5);
+      ambientLight.intensity = baseState.hemiInt * 0.9 + flash * 1.1;
       fog.color.copy(baseState.fogCol).lerp(lightningTint, flash * 0.28);
       fog.density = baseState.fogDens;
     },

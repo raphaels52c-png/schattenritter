@@ -96,6 +96,7 @@ export interface NPCData {
   walkSpeed: number;
   animAccum: number;
   hasInitialPose?: boolean;
+  ensureLoaded?: () => void;
   animator?: NPCAnimatorHook;
   setShadowCasting?: (enabled: boolean) => void;
   dialogue: NPCDialogueLine[];

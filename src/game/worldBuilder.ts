@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   createAnimeToonMaterial,
   createCanalWaterMaterial,
@@ -358,48 +359,32 @@ export function buildWorld(): WorldData {
   const windmillBlades: THREE.Object3D[] = [];
   const wayshrineVisuals: WayshrineVisual[] = [];
   const lodChunks: LODChunk[] = [];
-  const smallPropCells: {
-    mesh: THREE.InstancedMesh;
-    minX: number;
-    maxX: number;
-    minZ: number;
-    maxZ: number;
-    hideOnLow: boolean;
-  }[] = [];
-  const addSpatialSmallPropMesh = (
+  const grassInstMeshes: { mesh: THREE.InstancedMesh; isForest: boolean }[] = [];
+  const forestSmallPropMeshes: THREE.InstancedMesh[] = [];
+  const citySmallPropMeshes: THREE.InstancedMesh[] = [];
+  const addCompactSmallPropMesh = (
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
     insts: InstanceTransform[],
-    hideOnLow: boolean,
-    receiveShadow = false,
-    cellSize = 60
+    isGrass = false
   ) => {
-    const cells = new Map<string, InstanceTransform[]>();
+    const forestArr: InstanceTransform[] = [];
+    const cityArr: InstanceTransform[] = [];
     for (let i = 0; i < insts.length; i++) {
-      const it = insts[i];
-      const key = `${Math.floor(it.x / cellSize)},${Math.floor(it.z / cellSize)}`;
-      let arr = cells.get(key);
-      if (!arr) {
-        arr = [];
-        cells.set(key, arr);
-      }
-      arr.push(it);
+      if (insts[i].z > 500) forestArr.push(insts[i]);
+      else cityArr.push(insts[i]);
     }
-    for (const arr of cells.values()) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (let i = 0; i < arr.length; i++) {
-        const it = arr[i];
-        if (it.x < minX) minX = it.x;
-        if (it.x > maxX) maxX = it.x;
-        if (it.z < minZ) minZ = it.z;
-        if (it.z > maxZ) maxZ = it.z;
-      }
-      const mesh = buildInstancedMesh(geo, mat, arr, false, receiveShadow);
-      worldGroup.add(mesh);
-      smallPropCells.push({ mesh, minX, maxX, minZ, maxZ, hideOnLow });
+    if (forestArr.length > 0) {
+      const m = buildInstancedMesh(geo, mat, forestArr, false, false);
+      worldGroup.add(m);
+      if (isGrass) grassInstMeshes.push({ mesh: m, isForest: true });
+      else forestSmallPropMeshes.push(m);
+    }
+    if (cityArr.length > 0) {
+      const m = buildInstancedMesh(geo, mat, cityArr, false, false);
+      worldGroup.add(m);
+      if (isGrass) grassInstMeshes.push({ mesh: m, isForest: false });
+      else citySmallPropMeshes.push(m);
     }
   };
   const worldPickups: WorldPickupItem[] = [];
@@ -779,6 +764,7 @@ export function buildWorld(): WorldData {
     holder.add(rod);
 
     const clothPivot = new THREE.Group();
+    clothPivot.userData.noMerge = true;
     clothPivot.position.set(0, -0.05, normalZ * 0.42);
     const cloth = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), bannerMat);
     cloth.position.y = -h / 2;
@@ -1528,6 +1514,7 @@ export function buildWorld(): WorldData {
 
     const cluePos = new THREE.Vector3(dirX * (pierInnerR + 1.8), ISLAND_Y + 0.05, dirZ * (pierInnerR + 1.8));
     const clueGroup = new THREE.Group();
+    clueGroup.userData.noMerge = true;
     clueGroup.position.copy(cluePos);
     const crystalMat = createAnimeToonMaterial({ color: 0x9333ea, emissive: 0xa855f7, emissiveIntensity: 1.0, rimColor: 0xf5d0fe, rimStrength: 0.9 });
     for (let i = 0; i < 4; i++) {
@@ -2067,6 +2054,7 @@ export function buildWorld(): WorldData {
 
       // Scharnier-Haustür (Schwingt in Akt 3 auf / steht im Gameplay offen!)
       const doorPivot = new THREE.Group();
+      doorPivot.userData.noMerge = true;
       doorPivot.position.set(-1.18, 0.08, hutZ - 3.55);
       const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.55, 0.14), darkTimberMat);
       doorLeaf.position.set(1.15, 1.28, 0);
@@ -2104,6 +2092,7 @@ export function buildWorld(): WorldData {
         hutGroup.add(cabSide);
       }
       const cabinetDoorPivot = new THREE.Group();
+      cabinetDoorPivot.userData.noMerge = true;
       cabinetDoorPivot.position.set(wardrobePos.x - cabW / 2 + 0.08, wardrobePos.y, wardrobePos.z - cabD / 2);
       const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.46, cabH - 0.12, 0.1), woodMat);
       cabDoorL.position.set(cabW * 0.23, cabH / 2, 0);
@@ -2130,6 +2119,7 @@ export function buildWorld(): WorldData {
       colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.75, 0.9, 1.1));
 
       const tableHelmetProp = createTableHelmetProp();
+      tableHelmetProp.userData.noMerge = true;
       tableHelmetProp.position.set(helmetTablePos.x - 0.24, helmetTablePos.y + 0.96, helmetTablePos.z);
       tableHelmetProp.rotation.y = -0.35;
       hutGroup.add(tableHelmetProp);
@@ -2245,6 +2235,7 @@ export function buildWorld(): WorldData {
           depthWrite: false,
         })
       );
+      pRing.userData.noMerge = true;
       pRing.rotation.x = -Math.PI / 2;
       pRing.position.set(0, 0.08, 0);
       posterGroup.add(pRing);
@@ -2260,6 +2251,7 @@ export function buildWorld(): WorldData {
           depthWrite: false,
         })
       );
+      pBeacon.userData.noMerge = true;
       pBeacon.position.set(0, 3.1, 0);
       posterGroup.add(pBeacon);
 
@@ -2317,6 +2309,7 @@ export function buildWorld(): WorldData {
       const id = `pickup_${pickupSeq}`;
       const name = getPickupDisplayName(itemId, amount);
       const g = new THREE.Group();
+      g.userData.noMerge = true;
       g.position.copy(position);
       const colHex = pickupColors[itemId];
 
@@ -2457,6 +2450,7 @@ export function buildWorld(): WorldData {
       const bYaw = Math.atan2(getRoadCenterX(bz + 4) - getRoadCenterX(bz - 4), 8);
 
       const barGroup = new THREE.Group();
+      barGroup.userData.noMerge = true;
       barGroup.position.set(bx, by, bz);
       barGroup.rotation.y = bYaw;
 
@@ -2768,11 +2762,13 @@ export function buildWorld(): WorldData {
       beamInsts.push({ x: ws.position.x, y: ws.position.y + 11.0, z: ws.position.z, sx: 1, sy: 1, sz: 1, ry: 0 });
 
       const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), shrineRuneMat);
+      crystal.userData.noMerge = true;
       crystal.scale.set(0.78, 1.45, 0.78);
       crystal.position.set(ws.position.x, ws.position.y + 4.65, ws.position.z);
       worldGroup.add(crystal);
 
       const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.95, 24), shrineRingMat);
+      ring.userData.noMerge = true;
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(ws.position.x, ws.position.y + 0.08, ws.position.z);
       worldGroup.add(ring);
@@ -3050,15 +3046,15 @@ export function buildWorld(): WorldData {
     worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.7, 1.0, 1, 6), treeTrunkMat, trunkInsts, false, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyDarkMat, canopy1Insts, true, true));
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyLightMat, canopy2Insts, false, true));
-    addSpatialSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false, true);
+    addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
     if (ruinInsts.length > 0) {
-      worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, true, true));
+      worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, false, false));
     }
     if (signInsts.length > 0) {
-      addSpatialSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false, true);
+      addCompactSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false);
     }
     if (cartInsts.length > 0) {
-      addSpatialSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, false, true);
+      addCompactSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, false);
     }
 
     // Dichter Bodennebel-Schleier im Düsterwald (26 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
@@ -3086,6 +3082,7 @@ export function buildWorld(): WorldData {
       const mx = getRoadCenterX(mz) + ((m % 3) - 1) * 14.0;
       const my = sampleTerrainMeshHeight(mx, mz) + 1.05;
       const wisp = new THREE.Mesh(mistGeo, mistMat);
+      wisp.userData.noMerge = true;
       wisp.rotation.x = -Math.PI / 2;
       wisp.position.set(mx, my, mz);
       wisp.frustumCulled = true;
@@ -3097,12 +3094,12 @@ export function buildWorld(): WorldData {
     for (const [wx, wz] of [[-48, 455], [52, 468]] as [number, number][]) {
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 4.4, 15.0, 10), plasterCreamMat);
       tower.position.set(wx, 7.5, wz);
-      tower.castShadow = true;
       worldGroup.add(tower);
       const cap = new THREE.Mesh(new THREE.ConeGeometry(3.4, 4.2, 10), fireRoofMat);
       cap.position.set(wx, 17.0, wz);
       worldGroup.add(cap);
       const hub = new THREE.Group();
+      hub.userData.noMerge = true;
       hub.position.set(wx, 13.8, wz + 3.2);
       for (let b = 0; b < 4; b++) {
         const blade = new THREE.Mesh(new THREE.BoxGeometry(0.95, 7.8, 0.14), woodMat);
@@ -3116,31 +3113,30 @@ export function buildWorld(): WorldData {
     }
   }
 
-  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (60m Zellen + auf Low ausgeblendet!)
-  const maxGrassCount = 1600;
+  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (2 Zonen, max 700 Halme!)
+  const maxGrassCount = 700;
   const grassInsts: InstanceTransform[] = [];
   for (let i = 0; i < maxGrassCount; i++) {
     const gz =
-      i < 900
+      i < 390
         ? VILLAGE_Z - 65 + ((i * 41) % 145)
-        : i < 1250
+        : i < 550
           ? 410 + ((i * 53) % 120)
           : 530 + ((i * 61) % 720);
     const roadX = getRoadCenterX(gz);
-    const offset = i < 900 ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
-    const gx = i < 1250 ? offset : roadX + offset;
+    const offset = i < 390 ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
+    const gx = i < 550 ? offset : roadX + offset;
     if (Math.abs(gx - roadX) < 7.5) continue;
     if (Math.abs(gz - RIVER_Z) < RIVER_HALF_W + 2.5) continue;
     if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.5) continue;
     const gy = sampleTerrainMeshHeight(gx, gz);
     grassInsts.push({ x: gx, y: gy + 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
   }
-  addSpatialSmallPropMesh(
+  addCompactSmallPropMesh(
     new THREE.ConeGeometry(0.28, 1.0, 3),
     createAnimeToonMaterial({ color: 0x5c8b39, roughness: 0.9, rimColor: 0xffe49c, rimStrength: 0.24 }),
     grassInsts,
-    true,
-    false
+    true
   );
 
   // =========================================================================
@@ -3167,6 +3163,8 @@ export function buildWorld(): WorldData {
 
   const spawnNPC = (cfg: NPCSpec) => {
     const group = new THREE.Group();
+    group.userData.noMerge = true;
+    group.visible = false;
     const pos = new THREE.Vector3(cfg.x, 0, cfg.z);
     group.position.copy(pos);
     group.rotation.y = cfg.baseYaw;
@@ -3197,85 +3195,91 @@ export function buildWorld(): WorldData {
       dialogue: cfg.dialogue,
     };
 
-    void loadVRMCharacterFromUrl(cfg.modelUrl, {
-      targetHeight: cfg.targetHeight ?? 1.74,
-      clothingTintHex: cfg.clothingTintHex,
-      rimRole: 'npc',
-    }).then((rig) => {
-      if (!rig) return;
-      group.add(rig.wrapper);
-      npcData.setShadowCasting = rig.setShadowCasting;
+    let loadStarted = false;
+    npcData.ensureLoaded = () => {
+      if (loadStarted) return;
+      loadStarted = true;
+      void loadVRMCharacterFromUrl(cfg.modelUrl, {
+        targetHeight: cfg.targetHeight ?? 1.74,
+        clothingTintHex: cfg.clothingTintHex,
+        rimRole: 'npc',
+      }).then((rig) => {
+        if (!rig) return;
+        rig.setShadowCasting(false);
+        group.add(rig.wrapper);
+        npcData.setShadowCasting = rig.setShadowCasting;
 
-      if (cfg.hasHalberd) {
-        const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-        const pole = new THREE.Group();
-        pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
-        pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-        const shaft = new THREE.Mesh(
-          createSculptedProfileGeometry(
-            [
-              { y: -0.48, rx: 0.022, rz: 0.022 },
-              { y: 1.66, rx: 0.018, rz: 0.018 },
-            ],
-            6
-          ),
-          darkTimberMat
-        );
-        const head = new THREE.Mesh(
-          createSculptedProfileGeometry(
-            [
-              { y: 1.58, rx: 0.02, rz: 0.01 },
-              { y: 1.78, rx: 0.095, rz: 0.012 },
-              { y: 2.04, rx: 0.008, rz: 0.006 },
-            ],
-            6
-          ),
-          ironMat
-        );
-        pole.add(shaft, head);
-        rig.attachToRightHand(pole);
-      } else if (cfg.hasHammer) {
-        const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-        const ham = new THREE.Group();
-        ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
-        ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-        const handle = new THREE.Mesh(
-          createSculptedProfileGeometry(
-            [
-              { y: -0.06, rx: 0.02, rz: 0.02 },
-              { y: 0.46, rx: 0.017, rz: 0.017 },
-            ],
-            6
-          ),
-          darkTimberMat
-        );
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), ironMat);
-        head.position.y = 0.48;
-        ham.add(handle, head);
-        rig.attachToRightHand(ham);
-      }
+        if (cfg.hasHalberd) {
+          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
+          const pole = new THREE.Group();
+          pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
+          pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+          const shaft = new THREE.Mesh(
+            createSculptedProfileGeometry(
+              [
+                { y: -0.48, rx: 0.022, rz: 0.022 },
+                { y: 1.66, rx: 0.018, rz: 0.018 },
+              ],
+              6
+            ),
+            darkTimberMat
+          );
+          const head = new THREE.Mesh(
+            createSculptedProfileGeometry(
+              [
+                { y: 1.58, rx: 0.02, rz: 0.01 },
+                { y: 1.78, rx: 0.095, rz: 0.012 },
+                { y: 2.04, rx: 0.008, rz: 0.006 },
+              ],
+              6
+            ),
+            ironMat
+          );
+          pole.add(shaft, head);
+          rig.attachToRightHand(pole);
+        } else if (cfg.hasHammer) {
+          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
+          const ham = new THREE.Group();
+          ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
+          ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+          const handle = new THREE.Mesh(
+            createSculptedProfileGeometry(
+              [
+                { y: -0.06, rx: 0.02, rz: 0.02 },
+                { y: 0.46, rx: 0.017, rz: 0.017 },
+              ],
+              6
+            ),
+            darkTimberMat
+          );
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), ironMat);
+          head.position.y = 0.48;
+          ham.add(handle, head);
+          rig.attachToRightHand(ham);
+        }
 
-      npcData.animator = {
-        update: (dt, elapsed, moveSpeedNormalized, headLookYaw = 0, poseStyle = cfg.poseStyle, skipSpringUpdate = false) => {
-          rig.animator.update({
-            dt,
-            elapsed,
-            moveSpeedNormalized,
-            actualGroundSpeed: moveSpeedNormalized * 3.4,
-            isGrounded: true,
-            verticalVelocity: 0,
-            actionState: moveSpeedNormalized > 0.05 ? 'walk' : 'idle',
-            attackProgress: 0,
-            comboStep: 1,
-            isShadowAiming: false,
-            hasSwordInHand: Boolean(cfg.hasHalberd || cfg.hasHammer),
-            headLookYaw,
-            poseStyle,
-            skipSpringUpdate,
-          });
-        },
-      };
-    });
+        npcData.animator = {
+          update: (dt, elapsed, moveSpeedNormalized, headLookYaw = 0, poseStyle = cfg.poseStyle, skipSpringUpdate = false) => {
+            rig.animator.update({
+              dt,
+              elapsed,
+              moveSpeedNormalized,
+              actualGroundSpeed: moveSpeedNormalized * 3.4,
+              isGrounded: true,
+              verticalVelocity: 0,
+              actionState: moveSpeedNormalized > 0.05 ? 'walk' : 'idle',
+              attackProgress: 0,
+              comboStep: 1,
+              isShadowAiming: false,
+              hasSwordInHand: Boolean(cfg.hasHalberd || cfg.hasHammer),
+              headLookYaw,
+              poseStyle,
+              skipSpringUpdate,
+            });
+          },
+        };
+      });
+    };
 
     worldGroup.add(group);
     npcs.push(npcData);
@@ -4000,7 +4004,7 @@ export function buildWorld(): WorldData {
   }
 
   // =========================================================================
-  // 14. PERFORMANCE-PRESET, DISTANCE + FRUSTUM-LOD, GOD-RAYS & ENVIRONMENT
+  // 14. PERFORMANCE-PRESET, DISTANCE + FRUSTUM-LOD, STATIC MERGE & ENVIRONMENT
   // =========================================================================
   let currentQuality: GraphicsQuality = 'medium';
   const setGraphicsQuality = (quality: GraphicsQuality) => {
@@ -4025,7 +4029,7 @@ export function buildWorld(): WorldData {
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
 
-    // 1. DISTANCE- + FRUSTUM-CULLING (<= 60m Kleindetails & kleine Props, <= 130..160m Architektur-Trim)
+    // 1. DISTANCE- + FRUSTUM-CULLING (<= 60m Kleindetails, <= 130..160m Architektur-Trim)
     const propRange = currentQuality === 'low' ? 0 : 60;
     const detailRange = currentQuality === 'low' ? 95 : currentQuality === 'high' ? 160 : 130;
     for (const chunk of lodChunks) {
@@ -4042,15 +4046,17 @@ export function buildWorld(): WorldData {
       chunk.detailGroup.visible = inView && dist < detailRange + sectorPad;
     }
 
-    for (let i = 0; i < smallPropCells.length; i++) {
-      const c = smallPropCells[i];
-      if (c.hideOnLow && currentQuality === 'low') {
-        c.mesh.visible = false;
-        continue;
-      }
-      const cdx = Math.max(c.minX - px, 0, px - c.maxX);
-      const cdz = Math.max(c.minZ - pz, 0, pz - c.maxZ);
-      c.mesh.visible = cdx * cdx + cdz * cdz <= 60 * 60;
+    const inForestArea = pz > 440;
+    const inCityArea = pz < 560;
+    for (let i = 0; i < grassInstMeshes.length; i++) {
+      const gm = grassInstMeshes[i];
+      gm.mesh.visible = currentQuality !== 'low' && (gm.isForest ? inForestArea : inCityArea);
+    }
+    for (let i = 0; i < forestSmallPropMeshes.length; i++) {
+      forestSmallPropMeshes[i].visible = inForestArea;
+    }
+    for (let i = 0; i < citySmallPropMeshes.length; i++) {
+      citySmallPropMeshes[i].visible = inCityArea;
     }
 
     // 2. Schnellreise-Wegschreine & Rekrutierungs-Poster animieren
@@ -4091,7 +4097,7 @@ export function buildWorld(): WorldData {
     }
 
     // 2C. Gruselwald-Bodennebel (<= 60m)
-    if (pz > 440) {
+    if (inForestArea) {
       for (const w of fogWisps) {
         const dist = Math.hypot(px - w.baseX, pz - w.baseZ);
         w.mesh.visible = currentQuality !== 'low' && dist < 60;
@@ -4104,11 +4110,13 @@ export function buildWorld(): WorldData {
       for (const w of fogWisps) w.mesh.visible = false;
     }
 
-    // 3. Windmühlen & sanft schaukelnde Boote (alle 2 Frames reicht vollkommen!)
-    for (const blade of windmillBlades) {
-      blade.rotation.z -= dt * 0.6;
+    // 3. Windmühlen & Boote nur in Stadtnähe (< 490m) aktualisieren
+    if (pz < 700) {
+      for (const blade of windmillBlades) {
+        blade.rotation.z -= dt * 0.6;
+      }
     }
-    if (frameCounter % 2 === 0) {
+    if (frameCounter <= 2 || (pz < 490 && frameCounter % 2 === 0)) {
       for (let i = 0; i < boats.length; i++) {
         const b = boats[i];
         tmpDummy.position.set(b.x, (b.waterY ?? WATER_Y) + 0.15 + Math.sin(elapsedTime * 1.8 + b.phase) * 0.06, b.z);
@@ -4118,10 +4126,7 @@ export function buildWorld(): WorldData {
         boatHullInst.setMatrixAt(i, tmpDummy.matrix);
       }
       boatHullInst.instanceMatrix.needsUpdate = true;
-    }
 
-    // 4. Flackernde Feuerschalen (alle 2 Frames) & Funken (nur <= 60m auf Med/High!)
-    if (frameCounter % 2 === 0) {
       for (let i = 0; i < braziers.length; i++) {
         const br = braziers[i];
         const f1 = 0.88 + Math.sin(elapsedTime * 11.0 + br.phase) * 0.15;
@@ -4178,12 +4183,97 @@ export function buildWorld(): WorldData {
     }
   };
 
-  // Alle Meshes der Welt explizit für Frustum-Culling aktivieren!
+  // =========================================================================
+  // 15. STATISCHE MESHES PRO MATERIAL PER mergeGeometries ZUSAMMENFASSEN!
+  // =========================================================================
+  worldGroup.updateMatrixWorld(true);
+  const hasNoMergeAncestor = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== worldGroup) {
+      if (cur.userData?.noMerge) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const mergeBuckets = new Map<THREE.Material, THREE.Mesh[]>();
+  worldGroup.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if ((obj as THREE.InstancedMesh).isInstancedMesh || (obj as THREE.SkinnedMesh).isSkinnedMesh) return;
+    if (hasNoMergeAncestor(mesh)) return;
+    if (Array.isArray(mesh.material) || !mesh.material || !mesh.geometry) return;
+    let bucket = mergeBuckets.get(mesh.material);
+    if (!bucket) {
+      bucket = [];
+      mergeBuckets.set(mesh.material, bucket);
+    }
+    bucket.push(mesh);
+  });
+
+  let mergedSourceCount = 0;
+  let mergedOutputCount = 0;
+  for (const [mat, sourceMeshes] of mergeBuckets.entries()) {
+    if (sourceMeshes.length < 2) continue;
+    const geosToMerge: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < sourceMeshes.length; i++) {
+      const m = sourceMeshes[i];
+      const src = m.geometry;
+      const g = src.index ? src.toNonIndexed() : src.clone();
+      g.morphAttributes = {};
+      g.applyMatrix4(m.matrixWorld);
+      if (!g.getAttribute('normal')) {
+        g.computeVertexNormals();
+      }
+      const posAttr = g.getAttribute('position');
+      if (!posAttr) {
+        g.dispose();
+        continue;
+      }
+      if (!g.getAttribute('uv')) {
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+      }
+      for (const attrName of Object.keys(g.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          g.deleteAttribute(attrName);
+        }
+      }
+      geosToMerge.push(g);
+    }
+
+    if (geosToMerge.length >= 2) {
+      const mergedGeo = mergeGeometries(geosToMerge, false);
+      for (let i = 0; i < geosToMerge.length; i++) geosToMerge[i].dispose();
+      if (mergedGeo) {
+        for (let i = 0; i < sourceMeshes.length; i++) {
+          sourceMeshes[i].parent?.remove(sourceMeshes[i]);
+        }
+        const mergedMesh = new THREE.Mesh(mergedGeo, mat);
+        mergedMesh.frustumCulled = true;
+        mergedMesh.castShadow = false;
+        mergedMesh.receiveShadow = false;
+        mergedMesh.geometry.computeBoundingSphere();
+        worldGroup.add(mergedMesh);
+        mergedSourceCount += sourceMeshes.length;
+        mergedOutputCount += 1;
+      }
+    } else {
+      for (let i = 0; i < geosToMerge.length; i++) geosToMerge[i].dispose();
+    }
+  }
+
+  let totalMeshNodes = 0;
   worldGroup.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       obj.frustumCulled = true;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      totalMeshNodes += 1;
     }
   });
+  console.info(
+    `[Schattenritter] Welt-Meshes nach mergeGeometries: ${totalMeshNodes} Nodes (${mergedSourceCount} statische Meshes -> ${mergedOutputCount} Batches)`
+  );
 
   // Einmal vorab initialisieren, damit Effekte ab Frame 1 sauber platziert sind!
   updateEnvironment(0, 0.016, playerSpawn);

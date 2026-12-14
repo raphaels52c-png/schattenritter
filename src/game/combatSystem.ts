@@ -36,6 +36,7 @@ export interface EnemyEntity {
   telegraphRing: THREE.Mesh;
   vrmRig?: VRMCharacterRig;
   hasInitialPose?: boolean;
+  ensureLoaded?: () => void;
   flashMaterials: (THREE.Material & { color?: THREE.Color })[];
   baseColors: THREE.Color[];
 }
@@ -324,6 +325,7 @@ export class CombatAndVFXSystem {
 
     const group = new THREE.Group();
     group.position.copy(spawn.position);
+    group.visible = false;
 
     // Klarer Telegraph-Warnring am Boden beim Ausholen (beim Boss für AoE dynamisch skalierbar)
     const telegraphMat = new THREE.MeshBasicMaterial({
@@ -372,72 +374,78 @@ export class CombatAndVFXSystem {
       baseColors: [],
     };
 
-    void loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
-      targetHeight,
-      athleticBuild: isBoss,
-      rimRole: isBoss ? 'boss' : 'enemy',
-      clothingTintHex,
-      hairTintHex: isBoss ? 0x1c1228 : undefined,
-    })
-      .then((rig) => {
-        if (!rig) return;
-        entity.vrmRig = rig;
-        group.add(rig.wrapper);
-
-        const bladeMat = createAnimeToonMaterial({
-          color: isBoss ? 0x3b1c54 : 0x6b707d,
-          emissive: isBoss ? 0x581c87 : 0x000000,
-          emissiveIntensity: isBoss ? 0.55 : 0,
-          roughness: 0.32,
-          rimColor: isBoss ? 0xf0abfc : 0xffe4e6,
-          rimStrength: isBoss ? 0.72 : 0.48,
-        });
-        const hiltMat = createAnimeToonMaterial({ color: isBoss ? 0x2a1420 : 0x3b281c, roughness: 0.78 });
-        const weapon = new THREE.Group();
-        const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-        weapon.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
-        weapon.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-        if (isBoss) weapon.scale.setScalar(1.28);
-
-        const wGrip = new THREE.Mesh(
-          createSculptedProfileGeometry(
-            [
-              { y: -0.14, rx: 0.022, rz: 0.022 },
-              { y: 0.08, rx: 0.02, rz: 0.02 },
-            ],
-            8
-          ),
-          hiltMat
-        );
-        weapon.add(wGrip);
-        const saberGeo = createSculptedProfileGeometry(
-          [
-            { y: 0.1, rx: 0.036, rz: 0.012 },
-            { y: 0.55, rx: 0.046, rz: 0.011, oz: 0.025 },
-            { y: 0.92, rx: 0.036, rz: 0.009, oz: 0.075 },
-            { y: 1.12, rx: 0.004, rz: 0.003, oz: 0.11 },
-          ],
-          6
-        );
-        const saber = new THREE.Mesh(saberGeo, bladeMat);
-        saber.castShadow = true;
-        const saberOut = new THREE.Mesh(saberGeo, createOutlineMaterial(0x160f19));
-        saberOut.scale.setScalar(1.045);
-        saber.add(saberOut);
-        weapon.add(saber);
-        rig.attachToRightHand(weapon);
-
-        for (const m of rig.bodyMaterials) {
-          const matWithCol = m as THREE.Material & { color?: THREE.Color };
-          if (matWithCol.color) {
-            entity.flashMaterials.push(matWithCol);
-            entity.baseColors.push(matWithCol.color.clone());
-          }
-        }
+    let loadStarted = false;
+    entity.ensureLoaded = () => {
+      if (loadStarted) return;
+      loadStarted = true;
+      void loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
+        targetHeight,
+        athleticBuild: isBoss,
+        rimRole: isBoss ? 'boss' : 'enemy',
+        clothingTintHex,
+        hairTintHex: isBoss ? 0x1c1228 : undefined,
       })
-      .catch((err) => {
-        console.warn(`Gegner VRM Ladefehler (${id}):`, err);
-      });
+        .then((rig) => {
+          if (!rig) return;
+          entity.vrmRig = rig;
+          rig.setShadowCasting(false);
+          group.add(rig.wrapper);
+
+          const bladeMat = createAnimeToonMaterial({
+            color: isBoss ? 0x3b1c54 : 0x6b707d,
+            emissive: isBoss ? 0x581c87 : 0x000000,
+            emissiveIntensity: isBoss ? 0.55 : 0,
+            roughness: 0.32,
+            rimColor: isBoss ? 0xf0abfc : 0xffe4e6,
+            rimStrength: isBoss ? 0.72 : 0.48,
+          });
+          const hiltMat = createAnimeToonMaterial({ color: isBoss ? 0x2a1420 : 0x3b281c, roughness: 0.78 });
+          const weapon = new THREE.Group();
+          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
+          weapon.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
+          weapon.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+          if (isBoss) weapon.scale.setScalar(1.28);
+
+          const wGrip = new THREE.Mesh(
+            createSculptedProfileGeometry(
+              [
+                { y: -0.14, rx: 0.022, rz: 0.022 },
+                { y: 0.08, rx: 0.02, rz: 0.02 },
+              ],
+              8
+            ),
+            hiltMat
+          );
+          weapon.add(wGrip);
+          const saberGeo = createSculptedProfileGeometry(
+            [
+              { y: 0.1, rx: 0.036, rz: 0.012 },
+              { y: 0.55, rx: 0.046, rz: 0.011, oz: 0.025 },
+              { y: 0.92, rx: 0.036, rz: 0.009, oz: 0.075 },
+              { y: 1.12, rx: 0.004, rz: 0.003, oz: 0.11 },
+            ],
+            6
+          );
+          const saber = new THREE.Mesh(saberGeo, bladeMat);
+          saber.castShadow = false;
+          const saberOut = new THREE.Mesh(saberGeo, createOutlineMaterial(0x160f19));
+          saberOut.scale.setScalar(1.045);
+          saber.add(saberOut);
+          weapon.add(saber);
+          rig.attachToRightHand(weapon);
+
+          for (const m of rig.bodyMaterials) {
+            const matWithCol = m as THREE.Material & { color?: THREE.Color };
+            if (matWithCol.color) {
+              entity.flashMaterials.push(matWithCol);
+              entity.baseColors.push(matWithCol.color.clone());
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn(`Gegner VRM Ladefehler (${id}):`, err);
+        });
+    };
 
     return entity;
   }
@@ -1061,7 +1069,7 @@ export class CombatAndVFXSystem {
     onPlayerDamaged: (damage: number, knockDir: THREE.Vector3) => void,
     frustum?: THREE.Frustum
   ): void {
-    const maxVisDist = 45;
+    const maxVisDist = 35;
     let animatedEnemies = 0;
 
     for (const enemy of this.enemies) {
@@ -1108,10 +1116,13 @@ export class CombatAndVFXSystem {
 
       const toPlayer = this.tmpVec.subVectors(playerPos, enemy.position);
       const distToPlayer = Math.hypot(toPlayer.x, toPlayer.z);
-      const visCap = enemy.isBoss ? 60 : maxVisDist;
+      const visCap = enemy.isBoss ? 55 : maxVisDist;
       if (distToPlayer > visCap && enemy.state === 'patrol' && !enemy.isBoss) {
         enemy.group.visible = false;
         continue;
+      }
+      if (distToPlayer <= visCap + 6) {
+        enemy.ensureLoaded?.();
       }
       const distFromHome = enemy.position.distanceTo(enemy.homePosition);
 
@@ -1378,7 +1389,7 @@ export class CombatAndVFXSystem {
         enemy.yaw = this.lerpAngle(enemy.yaw, targetYaw, Math.min(1, worldDt * 9));
       }
 
-      // Frustum- & Distanz-Culling (<= 45m, Boss 60m & im Kamerabild) + max. 4 aktive VRM-Animationen!
+      // Frustum- & Distanz-Culling (<= 35m, Boss 55m & im Kamerabild) + max. 4 aktive VRM-Animationen!
       const inFrustum =
         distToPlayer <= visCap &&
         (frustum
@@ -1390,7 +1401,7 @@ export class CombatAndVFXSystem {
       enemy.group.visible = isVisible;
 
       if (isVisible && enemy.vrmRig) {
-        enemy.vrmRig.setShadowCasting(this.graphicsQuality === 'high' && distToPlayer < 26);
+        enemy.vrmRig.setShadowCasting(false);
         if (!enemy.hasInitialPose || enemy.isBoss || (distToPlayer <= 32.0 && animatedEnemies < 4)) {
           animatedEnemies += 1;
           enemy.hasInitialPose = true;
