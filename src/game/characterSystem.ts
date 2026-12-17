@@ -1394,7 +1394,9 @@ function createMedievalClothRemapTexture(
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  const targetCol = new THREE.Color(targetHex);
+  const tr = (targetHex >> 16) & 0xff;
+  const tg = (targetHex >> 8) & 0xff;
+  const tb = targetHex & 0xff;
 
   let hasImage = false;
   if (origTex && origTex.image) {
@@ -1421,28 +1423,28 @@ function createMedievalClothRemapTexture(
 
       const lum = (0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2]) / 255;
       // Ursprüngliche Muster/Streifen/Farbkontraste stark glätten -> einheitlicher Stoffton
-      const baseShade = 0.78 + lum * 0.24;
+      const baseShade = 0.8 + lum * 0.22;
 
       let grain = 0;
       if (grainKind === 'linen') {
-        const warp = x % 4 === 0 ? 0.038 : -0.018;
-        const weft = y % 4 === 0 ? 0.032 : -0.018;
-        const fold = Math.sin(x * 0.12) * 0.035;
+        const warp = x % 4 === 0 ? 0.036 : -0.016;
+        const weft = y % 4 === 0 ? 0.03 : -0.016;
+        const fold = Math.sin(x * 0.12) * 0.03;
         grain = warp + weft + fold;
       } else if (grainKind === 'wool') {
-        const twill = (x + y) % 5 === 0 ? 0.045 : -0.025;
-        const slub = Math.sin(x * 0.28 + y * 0.19) * 0.028;
+        const twill = (x + y) % 5 === 0 ? 0.042 : -0.022;
+        const slub = Math.sin(x * 0.28 + y * 0.19) * 0.026;
         grain = twill + slub;
       } else {
-        const pebble = Math.sin(x * 0.44 + y * 0.21) * Math.cos(y * 0.37 - x * 0.18) * 0.075;
-        const crease = Math.sin(y * 0.11) * 0.03;
+        const pebble = Math.sin(x * 0.44 + y * 0.21) * Math.cos(y * 0.37 - x * 0.18) * 0.07;
+        const crease = Math.sin(y * 0.11) * 0.028;
         grain = pebble + crease;
       }
 
-      const mult = Math.max(0.28, Math.min(1.22, baseShade + grain));
-      d[idx] = Math.min(255, Math.max(0, Math.round(targetCol.r * mult * 255)));
-      d[idx + 1] = Math.min(255, Math.max(0, Math.round(targetCol.g * mult * 255)));
-      d[idx + 2] = Math.min(255, Math.max(0, Math.round(targetCol.b * mult * 255)));
+      const mult = Math.max(0.32, Math.min(1.18, baseShade + grain));
+      d[idx] = Math.min(255, Math.max(0, Math.round(tr * mult)));
+      d[idx + 1] = Math.min(255, Math.max(0, Math.round(tg * mult)));
+      d[idx + 2] = Math.min(255, Math.max(0, Math.round(tb * mult)));
     }
   }
   ctx.putImageData(imgData, 0, 0);
@@ -1564,8 +1566,8 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
   vrm.scene.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
       if (mesh.geometry) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
@@ -1584,7 +1586,11 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
         mats.length > 0 &&
         mats.every((m) => /accessoryneck|ribbon|necktie|\btie\b/i.test(m?.name ?? ''));
 
-      if (isOutlineOnlyMesh || isNeckAccessoryMesh || (wearShadowHelm && /hair|face/i.test(mesh.name))) {
+      if (
+        isOutlineOnlyMesh ||
+        isNeckAccessoryMesh ||
+        (wearShadowHelm && /hair|face|head|eye|brow|lash|mouth|tooth/i.test(mesh.name))
+      ) {
         mesh.visible = false;
       } else {
         shadowMeshes.push(mesh);
@@ -1675,19 +1681,10 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
 
         // Schulkleidung komplett durch matte Mittelalter-Stoffe ersetzen (Alpha-Maske bleibt erhalten!)
         if (remapMedievalClothes) {
-          if (wearShadowHelm && /face|eye/i.test(m.name)) {
-            tintMToonMaterial(m, new THREE.Color(0x16121c), 0.85);
-          } else if (/tops|coat|onepiece|jacket|hoodie|uniform|shirt/i.test(m.name)) {
-            const targetTop = wearShadowHelm
-              ? (topColorHex ?? 0x262128)
-              : (topColorHex ?? clothingTintHex ?? 0x5c4738);
-            const remapped = createMedievalClothRemapTexture(mAny.map, targetTop, 'linen');
-            mAny.map = remapped;
-            if ('shadeMultiplyTexture' in mAny) {
-              mAny.shadeMultiplyTexture = remapped;
-            }
-            mAny.color?.setHex(0xffffff);
-            mAny.shadeColorFactor?.setHex(targetTop).multiplyScalar(0.68);
+          if (wearShadowHelm && /face|eye|brow|lash|mouth|tooth|hair/i.test(m.name)) {
+            m.visible = false;
+            m.transparent = true;
+            m.opacity = 0;
           } else if (/bottoms|pants|skirt/i.test(m.name)) {
             const targetBot = wearShadowHelm
               ? (bottomColorHex ?? 0x1d1715)
@@ -1711,6 +1708,20 @@ function setupVRMInstance(vrm: VRM, options: VRMLoadOptions = {}): VRMCharacterR
             }
             mAny.color?.setHex(0xffffff);
             mAny.shadeColorFactor?.setHex(targetShoe).multiplyScalar(0.62);
+          } else if (
+            /tops|coat|onepiece|jacket|hoodie|uniform|shirt|robe|dress/i.test(m.name) ||
+            (/cloth/i.test(m.name) && !/face|skin|hair|eye/i.test(m.name))
+          ) {
+            const targetTop = wearShadowHelm
+              ? (topColorHex ?? 0x262128)
+              : (topColorHex ?? clothingTintHex ?? 0x5c4738);
+            const remapped = createMedievalClothRemapTexture(mAny.map, targetTop, 'linen');
+            mAny.map = remapped;
+            if ('shadeMultiplyTexture' in mAny) {
+              mAny.shadeMultiplyTexture = remapped;
+            }
+            mAny.color?.setHex(0xffffff);
+            mAny.shadeColorFactor?.setHex(targetTop).multiplyScalar(0.68);
           }
         } else if (clothTint && /tops|bottoms|coat|cloth|onepiece|skirt|jacket|hoodie|uniform|shirt/i.test(m.name)) {
           tintMToonMaterial(m, clothTint, 0.58);
@@ -2093,30 +2104,35 @@ function buildShadowKnightHelmGroup(
   outlineMat: THREE.Material
 ): { helmGroup: THREE.Group; forwardAnchor: THREE.Object3D } {
   const helmGroup = new THREE.Group();
-  helmGroup.position.set(0, 0.104, 0);
+  helmGroup.position.set(0, 0.112, -f * 0.008);
 
   // Anker mit einheitlicher +Z Blickrichtung (für exakte Helm-Übergabe in Akt 5)
   const forwardAnchor = new THREE.Object3D();
   forwardAnchor.rotation.y = f < 0 ? Math.PI : 0;
   helmGroup.add(forwardAnchor);
 
+  // Eigene Skalierungsgruppe für Helm-Meshes, damit attachToRawBone() den +12%-Scale nicht überschreibt!
+  const helmVisuals = new THREE.Group();
+  helmVisuals.scale.setScalar(1.12);
+  helmGroup.add(helmVisuals);
+
   // 0a. Tief verschatteter Innenraum im Visier
   const innerShadow = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.088, 0),
+    new THREE.DodecahedronGeometry(0.094, 0),
     new THREE.MeshBasicMaterial({ color: 0x050308 })
   );
-  innerShadow.scale.set(0.9, 1.04, 1.0);
-  innerShadow.position.set(0, 0.005, f * 0.012);
-  helmGroup.add(innerShadow);
+  innerShadow.scale.set(0.95, 1.06, 1.05);
+  innerShadow.position.set(0, 0.005, f * 0.01);
+  helmVisuals.add(innerShadow);
 
-  // 0b. Schlanke, sauber facettierte gotische Schaller-/Armet-Helmkalotte (OHNE Hörner & Playmobil-Glanz!)
+  // 0b. Schlanke, sauber facettierte gotische Schaller-/Armet-Helmkalotte (OHNE Hörner & Clipping!)
   const skullLoftRaw = createSmoothedLoftGeometry(
     [
-      { y: -0.056, rx: 0.092, rz: 0.112, oz: -f * 0.018 },
-      { y: -0.004, rx: 0.098, rz: 0.114, oz: -f * 0.012 },
-      { y: 0.054, rx: 0.092, rz: 0.11, oz: -f * 0.008 },
-      { y: 0.098, rx: 0.066, rz: 0.095, oz: -f * 0.006 },
-      { y: 0.128, rx: 0.022, rz: 0.068, oz: -f * 0.004 },
+      { y: -0.058, rx: 0.100, rz: 0.118, oz: -f * 0.018 },
+      { y: -0.004, rx: 0.106, rz: 0.122, oz: -f * 0.012 },
+      { y: 0.054, rx: 0.098, rz: 0.116, oz: -f * 0.008 },
+      { y: 0.098, rx: 0.072, rz: 0.100, oz: -f * 0.006 },
+      { y: 0.128, rx: 0.025, rz: 0.072, oz: -f * 0.004 },
     ],
     8,
     0,
@@ -2128,11 +2144,11 @@ function buildShadowKnightHelmGroup(
   skullGeo.computeVertexNormals();
 
   const skullMesh = new THREE.Mesh(skullGeo, darkSteelMat);
-  skullMesh.castShadow = true;
+  skullMesh.castShadow = false;
   const skullOut = new THREE.Mesh(skullGeo, outlineMat);
   skullOut.scale.setScalar(1.022);
   skullMesh.add(skullOut);
-  helmGroup.add(skullMesh);
+  helmVisuals.add(skullMesh);
 
   // Geschwungener, scharf gekanteter Scheitelkamm
   const crestRaw = createSmoothedLoftGeometry(
@@ -2150,15 +2166,15 @@ function buildShadowKnightHelmGroup(
   crestRaw.dispose();
   crestGeo.computeVertexNormals();
   const crest = new THREE.Mesh(crestGeo, darkSteelMat);
-  crest.castShadow = true;
-  helmGroup.add(crest);
+  crest.castShadow = false;
+  helmVisuals.add(crest);
 
   // Schräger gotischer Nackenschirm (schützt Hals/Nacken ohne Spalt)
   const napeTailRaw = createSmoothedLoftGeometry(
     [
-      { y: -0.098, rx: 0.094, rz: 0.056, oz: -f * 0.102 },
-      { y: -0.052, rx: 0.094, rz: 0.048, oz: -f * 0.082 },
-      { y: -0.002, rx: 0.09, rz: 0.038, oz: -f * 0.058 },
+      { y: -0.098, rx: 0.102, rz: 0.060, oz: -f * 0.108 },
+      { y: -0.052, rx: 0.100, rz: 0.052, oz: -f * 0.086 },
+      { y: -0.002, rx: 0.094, rz: 0.040, oz: -f * 0.062 },
     ],
     6,
     0,
@@ -2169,15 +2185,15 @@ function buildShadowKnightHelmGroup(
   napeTailRaw.dispose();
   napeTailGeo.computeVertexNormals();
   const napeTail = new THREE.Mesh(napeTailGeo, darkSteelMat);
-  napeTail.castShadow = true;
-  helmGroup.add(napeTail);
+  napeTail.castShadow = false;
+  helmVisuals.add(napeTail);
 
   // Gekantetes Stirn- & Brauenvisier (V-Kiel ohne klobige Kegel-Spitze)
   const browShieldRaw = createSmoothedLoftGeometry(
     [
-      { y: 0.016, rx: 0.092, rz: 0.042, oz: f * 0.088 },
-      { y: 0.048, rx: 0.086, rz: 0.036, oz: f * 0.078 },
-      { y: 0.076, rx: 0.068, rz: 0.026, oz: f * 0.06 },
+      { y: 0.016, rx: 0.096, rz: 0.042, oz: f * 0.090 },
+      { y: 0.048, rx: 0.090, rz: 0.036, oz: f * 0.080 },
+      { y: 0.076, rx: 0.072, rz: 0.026, oz: f * 0.062 },
     ],
     6,
     0,
@@ -2188,16 +2204,16 @@ function buildShadowKnightHelmGroup(
   browShieldRaw.dispose();
   browShieldGeo.computeVertexNormals();
   const browShield = new THREE.Mesh(browShieldGeo, darkSteelMat);
-  browShield.castShadow = true;
-  helmGroup.add(browShield);
+  browShield.castShadow = false;
+  helmVisuals.add(browShield);
 
   // Kantiger Untervisier- & Kinnschutz (Bevor), sauber an Wangen und Gorget abschließend
   const bevorRaw = createSmoothedLoftGeometry(
     [
-      { y: -0.108, rx: 0.084, rz: 0.072, oz: f * 0.036 },
-      { y: -0.058, rx: 0.088, rz: 0.068, oz: f * 0.066 },
-      { y: -0.012, rx: 0.084, rz: 0.058, oz: f * 0.084 },
-      { y: 0.004, rx: 0.072, rz: 0.044, oz: f * 0.09 },
+      { y: -0.104, rx: 0.088, rz: 0.074, oz: f * 0.036 },
+      { y: -0.058, rx: 0.092, rz: 0.070, oz: f * 0.068 },
+      { y: -0.012, rx: 0.088, rz: 0.060, oz: f * 0.086 },
+      { y: 0.004, rx: 0.074, rz: 0.044, oz: f * 0.092 },
     ],
     6,
     0,
@@ -2208,22 +2224,22 @@ function buildShadowKnightHelmGroup(
   bevorRaw.dispose();
   bevorGeo.computeVertexNormals();
   const bevor = new THREE.Mesh(bevorGeo, darkSteelMat);
-  bevor.castShadow = true;
-  helmGroup.add(bevor);
+  bevor.castShadow = false;
+  helmVisuals.add(bevor);
 
   // Schmaler Mittelsteg (Nasal-Rippe) + seitliche Wangenschienen
   const centerKeel = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.092, 0.026), darkSteelMat);
-  centerKeel.position.set(0, -0.024, f * 0.12);
+  centerKeel.position.set(0, -0.024, f * 0.122);
   centerKeel.rotation.x = -f * 0.16;
-  helmGroup.add(centerKeel);
+  helmVisuals.add(centerKeel);
 
   for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.104, 0.098), darkSteelMat);
-    cheek.position.set(side * 0.086, -0.038, f * 0.036);
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.104, 0.102), darkSteelMat);
+    cheek.position.set(side * 0.090, -0.038, f * 0.036);
     cheek.rotation.y = side * f * 0.34;
     cheek.rotation.z = -side * 0.08;
-    cheek.castShadow = true;
-    helmGroup.add(cheek);
+    cheek.castShadow = false;
+    helmVisuals.add(cheek);
 
     // Subtile Atem-Schlitze am unteren Visier
     for (let v = 0; v < 2; v++) {
@@ -2231,9 +2247,9 @@ function buildShadowKnightHelmGroup(
         new THREE.BoxGeometry(0.018, 0.005, 0.008),
         new THREE.MeshBasicMaterial({ color: 0x09080d })
       );
-      vent.position.set(side * (0.034 + v * 0.022), -0.038 - v * 0.01, f * 0.118 - v * f * 0.006);
+      vent.position.set(side * (0.034 + v * 0.022), -0.038 - v * 0.01, f * 0.12 - v * f * 0.006);
       vent.rotation.y = side * f * -0.32;
-      helmGroup.add(vent);
+      helmVisuals.add(vent);
     }
 
     // Schmaler dunkler Augenschlitz mit sehr dezentem tiefem Glimmen
@@ -2241,25 +2257,25 @@ function buildShadowKnightHelmGroup(
       new THREE.BoxGeometry(0.056, 0.011, 0.016),
       new THREE.MeshBasicMaterial({ color: 0x040308 })
     );
-    slitSlot.position.set(side * 0.028, 0.01, f * 0.112);
+    slitSlot.position.set(side * 0.028, 0.01, f * 0.114);
     slitSlot.rotation.y = side * f * -0.24;
     slitSlot.rotation.z = -side * 0.11;
-    helmGroup.add(slitSlot);
+    helmVisuals.add(slitSlot);
 
     const eyeGlint = new THREE.Mesh(
       new THREE.BoxGeometry(0.02, 0.0045, 0.006),
       new THREE.MeshBasicMaterial({ color: 0x8e56d6 })
     );
-    eyeGlint.position.set(side * 0.03, 0.01, f * 0.114);
+    eyeGlint.position.set(side * 0.03, 0.01, f * 0.116);
     eyeGlint.rotation.y = side * f * -0.24;
     eyeGlint.rotation.z = -side * 0.12;
-    helmGroup.add(eyeGlint);
+    helmVisuals.add(eyeGlint);
   }
 
-  // Tiefer dunkler Ketten-/Stoff-Kinnschutz für lückenlosen Übergang zur Halsberge
-  const headCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.094, 0.088, 10), matteMailMat);
-  headCoif.position.set(0, -0.098, -f * 0.004);
-  helmGroup.add(headCoif);
+  // Schlanker dunkler Ketten-Kinnschutz ohne Übergröße für bündige Übergabe an Halsberge & Tisch
+  const headCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.070, 0.052, 10), matteMailMat);
+  headCoif.position.set(0, -0.083, -f * 0.004);
+  helmVisuals.add(headCoif);
 
   return { helmGroup, forwardAnchor };
 }
@@ -2302,32 +2318,11 @@ function attachMedievalOutfitToVRM(
   const leatherTex = createStitchedLeatherTexture();
   const ironTex = createScratchedIronTexture();
 
-  const topMat = createAnimeToonMaterial({
-    color: colors.topColorHex,
-    roughness: 0.9,
-    rimColor: 0xe6d4b8,
-    rimStrength: 0.24,
-    side: THREE.DoubleSide,
-  });
-  const bottomMat = createAnimeToonMaterial({
-    color: colors.bottomColorHex,
-    roughness: 0.92,
-    rimColor: 0xd8c6aa,
-    rimStrength: 0.2,
-    side: THREE.DoubleSide,
-  });
   const accentClothMat = createAnimeToonMaterial({
     color: colors.accentColorHex,
     roughness: 0.88,
     rimColor: 0xffe4b8,
-    rimStrength: 0.26,
-    side: THREE.DoubleSide,
-  });
-  const linenApronMat = createAnimeToonMaterial({
-    color: 0xc4b79b,
-    roughness: 0.94,
-    rimColor: 0xfff0d6,
-    rimStrength: 0.18,
+    rimStrength: 0.24,
     side: THREE.DoubleSide,
   });
   const leatherMat = createAnimeToonMaterial({
@@ -2335,143 +2330,58 @@ function attachMedievalOutfitToVRM(
     map: leatherTex,
     roughness: 0.86,
     rimColor: 0xd8bc98,
-    rimStrength: 0.24,
+    rimStrength: 0.22,
   });
   const darkLeatherMat = createAnimeToonMaterial({
     color: 0x2d1d14,
     map: leatherTex,
     roughness: 0.88,
     rimColor: 0xbda68a,
-    rimStrength: 0.2,
+    rimStrength: 0.18,
   });
   const ironMat = createAnimeToonMaterial({
     color: 0x3b404c,
     map: ironTex,
     roughness: 0.72,
     rimColor: 0xbec8dc,
-    rimStrength: 0.34,
+    rimStrength: 0.3,
   });
   const goldMat = createAnimeToonMaterial({
     color: 0xd9a83c,
     roughness: 0.38,
     rimColor: 0xfff2ba,
-    rimStrength: 0.5,
+    rimStrength: 0.45,
   });
 
-  const addBelt = (hipGroup: THREE.Group, beltMat: THREE.Material, buckleMat: THREE.Material, withPouches = true) => {
+  const addBelt = (hipGroup: THREE.Group, beltMat: THREE.Material, buckleMat: THREE.Material, withPouch = true) => {
     const beltGeo = createSmoothedLoftGeometry(
       [
-        { y: -0.025, rx: 0.172, rz: 0.128 },
-        { y: 0.032, rx: 0.168, rz: 0.124 },
+        { y: -0.02, rx: 0.16, rz: 0.118 },
+        { y: 0.026, rx: 0.156, rz: 0.114 },
       ],
       12
     );
     const belt = new THREE.Mesh(beltGeo, beltMat);
     hipGroup.add(belt);
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.044, 0.022), buckleMat);
-    buckle.position.set(0, 0.004, f * 0.128);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.038, 0.018), buckleMat);
+    buckle.position.set(0, 0.003, f * 0.116);
     hipGroup.add(buckle);
-    if (withPouches) {
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.095, 0.088), darkLeatherMat);
-      pouch.position.set(-f * 0.17, -0.02, f * 0.03);
-      pouch.rotation.z = -f * 0.1;
+    if (withPouch) {
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.082, 0.072), darkLeatherMat);
+      pouch.position.set(-f * 0.156, -0.018, f * 0.024);
+      pouch.rotation.z = -f * 0.08;
       hipGroup.add(pouch);
     }
-  };
-
-  const addLongSkirt = (
-    hipGroup: THREE.Group,
-    skirtMat: THREE.Material,
-    length: number,
-    hemRx: number,
-    hemRz: number,
-    withApron = false
-  ) => {
-    const skirtGeo = createSmoothedLoftGeometry(
-      [
-        { y: -length, rx: hemRx, rz: hemRz, oz: -f * 0.01 },
-        { y: -length * 0.62, rx: hemRx * 0.84, rz: hemRz * 0.82, oz: -f * 0.005 },
-        { y: -length * 0.28, rx: 0.2, rz: 0.155 },
-        { y: 0.02, rx: 0.168, rz: 0.126 },
-      ],
-      14,
-      1,
-      false,
-      true
-    );
-    hipGroup.add(new THREE.Mesh(skirtGeo, skirtMat));
-
-    if (withApron) {
-      const apronGeo = createSmoothedLoftGeometry(
-        [
-          { y: -length * 0.86, rx: 0.135, rz: 0.03, oz: f * (hemRz * 0.72) },
-          { y: -length * 0.35, rx: 0.12, rz: 0.025, oz: f * 0.155 },
-          { y: 0.01, rx: 0.105, rz: 0.022, oz: f * 0.125 },
-        ],
-        8,
-        1,
-        false,
-        false
-      );
-      hipGroup.add(new THREE.Mesh(apronGeo, linenApronMat));
-    }
-  };
-
-  const addShawlCollar = (chestGroup: THREE.Group, mat: THREE.Material, wide = false) => {
-    const shawlGeo = createSmoothedLoftGeometry(
-      [
-        { y: -0.04, rx: wide ? 0.25 : 0.21, rz: wide ? 0.16 : 0.135 },
-        { y: 0.045, rx: wide ? 0.23 : 0.195, rz: wide ? 0.145 : 0.126 },
-        { y: 0.11, rx: 0.12, rz: 0.1 },
-      ],
-      12,
-      1,
-      false,
-      true
-    );
-    chestGroup.add(new THREE.Mesh(shawlGeo, mat));
-  };
-
-  const addShortCape = (chestGroup: THREE.Group, mat: THREE.Material, len = 0.65, width = 0.44) => {
-    const capeGeo = new THREE.PlaneGeometry(width, len, 6, 6);
-    const pos = capeGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const px = pos.getX(i);
-      const py = pos.getY(i);
-      const t = THREE.MathUtils.clamp((len * 0.5 - py) / len, 0, 1);
-      const flare = 0.76 + t * 0.42;
-      const fray = t > 0.85 ? Math.sin(px * 32) * 0.025 : 0;
-      pos.setXYZ(i, px * flare, -t * len + fray, -f * (0.11 + t * 0.08 + Math.cos((px / width) * Math.PI) * 0.035));
-    }
-    capeGeo.computeVertexNormals();
-    const cape = new THREE.Mesh(capeGeo, mat);
-    cape.position.set(0, 0.09, 0);
-    chestGroup.add(cape);
-  };
-
-  const addLeatherVest = (chestGroup: THREE.Group, vestMat: THREE.Material) => {
-    const vestGeo = createSmoothedLoftGeometry(
-      [
-        { y: -0.22, rx: 0.165, rz: 0.122 },
-        { y: -0.06, rx: 0.175, rz: 0.128 },
-        { y: 0.08, rx: 0.16, rz: 0.112 },
-      ],
-      12,
-      1,
-      true,
-      true
-    );
-    chestGroup.add(new THREE.Mesh(vestGeo, vestMat));
   };
 
   const addHood = (headGroup: THREE.Group, hoodMat: THREE.Material, maskToo = false) => {
     const hoodGeo = createSmoothedLoftGeometry(
       [
-        { y: -0.05, rx: 0.125, rz: 0.132, oz: -f * 0.02 },
-        { y: 0.04, rx: 0.128, rz: 0.138, oz: -f * 0.022 },
-        { y: 0.14, rx: 0.122, rz: 0.135, oz: -f * 0.025 },
-        { y: 0.215, rx: 0.085, rz: 0.11, oz: -f * 0.035 },
-        { y: 0.24, rx: 0.025, rz: 0.06, oz: -f * 0.06 },
+        { y: -0.04, rx: 0.122, rz: 0.128, oz: -f * 0.018 },
+        { y: 0.04, rx: 0.125, rz: 0.134, oz: -f * 0.02 },
+        { y: 0.14, rx: 0.118, rz: 0.132, oz: -f * 0.024 },
+        { y: 0.21, rx: 0.084, rz: 0.108, oz: -f * 0.034 },
+        { y: 0.236, rx: 0.025, rz: 0.058, oz: -f * 0.056 },
       ],
       10,
       1,
@@ -2498,114 +2408,36 @@ function attachMedievalOutfitToVRM(
   const headGroup = new THREE.Group();
 
   switch (style) {
-    case 'villager_child': {
-      addShawlCollar(chestGroup, topMat, false);
+    case 'villager_child':
+    case 'villager_female': {
       addBelt(hipGroup, leatherMat, ironMat, false);
       break;
     }
     case 'villager_male': {
-      addLeatherVest(chestGroup, leatherMat);
-      addShawlCollar(chestGroup, accentClothMat, false);
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
-      const tunicSkirt = createSmoothedLoftGeometry(
-        [
-          { y: -0.22, rx: 0.195, rz: 0.148 },
-          { y: 0.01, rx: 0.165, rz: 0.122 },
-        ],
-        12,
-        1,
-        false,
-        false
-      );
-      hipGroup.add(new THREE.Mesh(tunicSkirt, topMat));
-      break;
-    }
-    case 'villager_female': {
-      addShawlCollar(chestGroup, accentClothMat, true);
-      addLeatherVest(chestGroup, darkLeatherMat);
-      addLongSkirt(hipGroup, bottomMat, 0.72, 0.31, 0.25, true);
-      addBelt(hipGroup, leatherMat, ironMat, false);
       break;
     }
     case 'merchant': {
-      addShawlCollar(chestGroup, accentClothMat, true);
-      addShortCape(chestGroup, topMat, 0.72, 0.46);
-      const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.014, 8), goldMat);
-      clasp.rotation.x = Math.PI / 2;
-      clasp.position.set(0, 0.03, f * 0.13);
-      chestGroup.add(clasp);
       addBelt(hipGroup, leatherMat, goldMat, true);
-      const pouch2 = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.095, 0.085), leatherMat);
-      pouch2.position.set(f * 0.17, -0.02, f * 0.03);
+      const pouch2 = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.082, 0.072), leatherMat);
+      pouch2.position.set(f * 0.156, -0.018, f * 0.024);
+      pouch2.rotation.z = f * 0.08;
       hipGroup.add(pouch2);
-      const tabard = createSmoothedLoftGeometry(
-        [
-          { y: -0.44, rx: 0.24, rz: 0.19 },
-          { y: 0.02, rx: 0.17, rz: 0.13 },
-        ],
-        12,
-        1,
-        false,
-        false
-      );
-      hipGroup.add(new THREE.Mesh(tabard, bottomMat));
       break;
     }
     case 'noble_female': {
-      addShawlCollar(chestGroup, accentClothMat, true);
-      addShortCape(chestGroup, accentClothMat, 0.62, 0.42);
-      addLongSkirt(hipGroup, topMat, 0.78, 0.35, 0.29, false);
       addBelt(hipGroup, accentClothMat, goldMat, false);
       break;
     }
     case 'guard': {
-      const plateGeo = createSmoothedLoftGeometry(
-        [
-          { y: -0.18, rx: 0.175, rz: 0.132 },
-          { y: -0.02, rx: 0.19, rz: 0.142 },
-          { y: 0.1, rx: 0.155, rz: 0.112 },
-        ],
-        10,
-        1,
-        true,
-        true
-      );
-      chestGroup.add(new THREE.Mesh(plateGeo, ironMat));
-      addShawlCollar(chestGroup, ironMat, false);
-      for (const side of [-1, 1]) {
-        const pauldron = new THREE.Mesh(
-          new THREE.SphereGeometry(0.075, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-          ironMat
-        );
-        pauldron.scale.set(1.05, 0.68, 0.96);
-        pauldron.position.set(side * 0.036, 0.015, 0);
-        pauldron.rotation.z = -side * 0.3;
-        rig.attachToRawBone(
-          side > 0 ? VRMHumanBoneName.LeftUpperArm : VRMHumanBoneName.RightUpperArm,
-          pauldron,
-          true
-        );
-      }
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
-      const surcoat = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.024), accentClothMat);
-      surcoat.position.set(0, -0.18, f * 0.125);
-      hipGroup.add(surcoat);
       break;
     }
     case 'blacksmith': {
-      addLeatherVest(chestGroup, darkLeatherMat);
-      const bib = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.03), leatherMat);
-      bib.position.set(0, -0.04, f * 0.115);
-      chestGroup.add(bib);
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.44, 0.026), leatherMat);
-      apron.position.set(0, -0.22, f * 0.13);
-      hipGroup.add(apron);
       break;
     }
     case 'royal': {
-      addShawlCollar(chestGroup, goldMat, true);
-      addShortCape(chestGroup, topMat, 0.98, 0.56);
       const circlet = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.035, 12, 1, true), goldMat);
       circlet.position.set(0, 0.19, 0);
       headGroup.add(circlet);
@@ -2619,32 +2451,15 @@ function attachMedievalOutfitToVRM(
       break;
     }
     case 'priestess': {
-      addShawlCollar(chestGroup, goldMat, true);
-      addLongSkirt(hipGroup, bottomMat, 0.78, 0.34, 0.28, false);
       addBelt(hipGroup, accentClothMat, goldMat, false);
-      const stole = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.022), goldMat);
-      stole.position.set(0, -0.31, f * 0.14);
-      hipGroup.add(stole);
       break;
     }
     case 'bandit_axe_brute': {
       addHood(headGroup, darkLeatherMat, false);
-      addLeatherVest(chestGroup, darkLeatherMat);
-      addShawlCollar(chestGroup, leatherMat, true);
-      // Markante asymmetrische Eisenschulter links
-      const bigPauldron = new THREE.Mesh(
-        new THREE.SphereGeometry(0.095, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-        ironMat
-      );
-      bigPauldron.scale.set(1.12, 0.75, 1.05);
-      bigPauldron.position.set(f * 0.04, 0.02, 0);
-      bigPauldron.rotation.z = f * 0.32;
-      rig.attachToRawBone(VRMHumanBoneName.LeftUpperArm, bigPauldron, true);
       addBelt(hipGroup, leatherMat, ironMat, true);
       break;
     }
     case 'bandit_dagger_skirmisher': {
-      // Gesichtstuch über Mund/Nase + leichter zerfranster Späher-Umhang
       const maskGeo = createSmoothedLoftGeometry(
         [
           { y: -0.02, rx: 0.088, rz: 0.092, oz: f * 0.014 },
@@ -2654,17 +2469,10 @@ function attachMedievalOutfitToVRM(
         10
       );
       headGroup.add(new THREE.Mesh(maskGeo, darkLeatherMat));
-      addShawlCollar(chestGroup, topMat, false);
-      addShortCape(chestGroup, bottomMat, 0.76, 0.42);
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.36, 0.018), leatherMat);
-      strap.position.set(0, -0.02, f * 0.118);
-      strap.rotation.z = 0.58;
-      chestGroup.add(strap);
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
       break;
     }
     case 'bandit_armored_captain': {
-      // Eiserner Spangen-/Nasalhelm + schwerer Brustharnisch + Kriegsmantel
       const helmGeo = createSmoothedLoftGeometry(
         [
           { y: 0.07, rx: 0.11, rz: 0.118 },
@@ -2681,49 +2489,15 @@ function attachMedievalOutfitToVRM(
       const nasal = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.085, 0.022), ironMat);
       nasal.position.set(0, 0.075, f * 0.112);
       headGroup.add(nasal);
-      const plateGeo = createSmoothedLoftGeometry(
-        [
-          { y: -0.18, rx: 0.185, rz: 0.136 },
-          { y: -0.01, rx: 0.205, rz: 0.148 },
-          { y: 0.11, rx: 0.165, rz: 0.118 },
-        ],
-        10,
-        1,
-        true,
-        true
-      );
-      chestGroup.add(new THREE.Mesh(plateGeo, ironMat));
-      addShortCape(chestGroup, topMat, 0.94, 0.54);
-      for (const side of [-1, 1]) {
-        const pauldron = new THREE.Mesh(
-          new THREE.SphereGeometry(0.084, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-          ironMat
-        );
-        pauldron.scale.set(1.08, 0.72, 1.0);
-        pauldron.position.set(side * 0.038, 0.018, 0);
-        pauldron.rotation.z = -side * 0.3;
-        rig.attachToRawBone(
-          side > 0 ? VRMHumanBoneName.LeftUpperArm : VRMHumanBoneName.RightUpperArm,
-          pauldron,
-          true
-        );
-      }
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
       break;
     }
     case 'bandit_spear_scout': {
       addHood(headGroup, leatherMat, false);
-      addLeatherVest(chestGroup, leatherMat);
-      // Köcher mit Pfeilen & Armbrust-Bogen am Rücken
-      const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.032, 0.42, 7), darkLeatherMat);
-      quiver.position.set(-f * 0.09, 0.02, -f * 0.145);
-      quiver.rotation.z = f * 0.38;
+      const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.4, 7), darkLeatherMat);
+      quiver.position.set(-f * 0.09, 0.02, -f * 0.135);
+      quiver.rotation.z = f * 0.36;
       chestGroup.add(quiver);
-      const bowCurve = new THREE.TorusGeometry(0.24, 0.015, 6, 12, Math.PI * 0.95);
-      const crossbow = new THREE.Mesh(bowCurve, leatherMat);
-      crossbow.position.set(f * 0.06, 0.04, -f * 0.145);
-      crossbow.rotation.y = Math.PI / 2;
-      chestGroup.add(crossbow);
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
       break;
     }
@@ -2731,8 +2505,6 @@ function attachMedievalOutfitToVRM(
     case 'assassin_swift':
     case 'shadow_scout': {
       addHood(headGroup, darkLeatherMat, true);
-      addLeatherVest(chestGroup, darkLeatherMat);
-      addShortCape(chestGroup, bottomMat, style === 'assassin_heavy' ? 0.88 : 0.72, 0.48);
       addBelt(hipGroup, darkLeatherMat, ironMat, true);
       break;
     }
@@ -2839,7 +2611,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const crownSilhouette = new THREE.Mesh(crownGeo, darkHairMat);
   crownSilhouette.scale.set(0.96, 1.04, 1.02);
   crownSilhouette.position.set(0, 0.012, -f * 0.012);
-  crownSilhouette.castShadow = true;
+  crownSilhouette.castShadow = false;
   shadowNapeCap.add(crownSilhouette);
   for (let s = -2; s <= 2; s++) {
     const lock = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.1, 5), darkHairMat);
@@ -2851,18 +2623,18 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   shadowNapeCap.visible = false;
   rig.attachToHead(shadowNapeCap);
 
-  // Nahtloser dunkler Ketten-Halskragen + geschwungene Stahl-Halsberge (Gorget) — 0 Hals-Spalt!
+  // Schlanker dunkler Halskragen + eng anliegende Stahl-Halsberge (kein klobiger schwarzer Ring)
   {
     const gorgetGroup = new THREE.Group();
-    const neckCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.114, 0.135, 10), matteMailMat);
-    neckCoif.position.set(0, 0.145, -f * 0.002);
+    const neckCoif = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.072, 0.105, 10), matteMailMat);
+    neckCoif.position.set(0, 0.132, -f * 0.002);
     gorgetGroup.add(neckCoif);
 
     const gorgetPlateGeo = createSmoothedLoftGeometry(
       [
-        { y: 0.046, rx: 0.16, rz: 0.118, oz: f * 0.006 },
-        { y: 0.088, rx: 0.128, rz: 0.104, oz: f * 0.004 },
-        { y: 0.128, rx: 0.096, rz: 0.092, oz: f * 0.002 },
+        { y: 0.054, rx: 0.132, rz: 0.102, oz: f * 0.004 },
+        { y: 0.088, rx: 0.102, rz: 0.088, oz: f * 0.002 },
+        { y: 0.118, rx: 0.068, rz: 0.068, oz: 0 },
       ],
       10,
       1,
@@ -2886,7 +2658,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     shell.scale.set(1.08, 0.68, 0.98);
     shell.position.set(xDir * 0.036, 0.02, 0);
     shell.rotation.z = isLeft ? f * 0.3 : -f * 0.3;
-    shell.castShadow = true;
+    shell.castShadow = false;
     const shellOut = new THREE.Mesh(shellGeo, outlineMat);
     shellOut.scale.setScalar(1.03);
     shell.add(shellOut);
@@ -2950,7 +2722,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     const cuffGeo = new THREE.CylinderGeometry(0.066, 0.056, 0.175, 10, 1, false);
     const cuff = new THREE.Mesh(cuffGeo, darkLeatherMat);
     cuff.position.set(0, -0.22, 0);
-    cuff.castShadow = true;
+    cuff.castShadow = false;
     g.add(cuff);
     const greave = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.15, 0.028), darkSteelMat);
     greave.position.set(0, -0.215, f * 0.058);
@@ -2970,7 +2742,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     const g = new THREE.Group();
     const vamp = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.19), darkLeatherMat);
     vamp.position.set(0, -0.02, f * 0.048);
-    vamp.castShadow = true;
+    vamp.castShadow = false;
     const sole = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.02, 0.205), soleMat);
     sole.position.set(0, -0.048, f * 0.046);
     g.add(vamp, sole);
@@ -2996,7 +2768,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     true
   );
   const jerkin = new THREE.Mesh(jerkinGeo, darkLeatherMat);
-  jerkin.castShadow = true;
+  jerkin.castShadow = false;
   chestHarness.add(jerkin);
 
   // Geschichtete matte Eisen-Brustlamellen (Brigantine)
@@ -3054,7 +2826,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.115, 0.12), leatherMat);
   pouch.position.set(-f * 0.185, -0.02, -f * 0.01);
   pouch.rotation.z = -f * 0.08;
-  pouch.castShadow = true;
+  pouch.castShadow = false;
   const pouchFlap = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.052, 0.124), darkLeatherMat);
   pouchFlap.position.set(-f * 0.19, 0.025, -f * 0.01);
   const pouchBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.028, 0.028), ironArmorMat);
@@ -3099,7 +2871,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
     ),
     darkLeatherMat
   );
-  scabbardBody.castShadow = true;
+  scabbardBody.castShadow = false;
   const chape = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.12, 8), ironArmorMat);
   chape.position.y = 1.06;
   const locket = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.075, 8), ironArmorMat);
@@ -3124,7 +2896,7 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   const cowl = new THREE.Mesh(cowlGeo, mantleMat);
   cowl.scale.set(1.24, 0.92, 1.08);
   cowl.position.set(0, 0.006, -f * 0.008);
-  cowl.castShadow = true;
+  cowl.castShadow = false;
   cloakAnchor.add(cowl);
 
   const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.014, 8), ironArmorMat);
@@ -3164,8 +2936,8 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
   cloakGeo.computeVertexNormals();
 
   const cloakMesh = new THREE.Mesh(cloakGeo, cloakMat);
-  cloakMesh.castShadow = true;
-  cloakMesh.receiveShadow = true;
+  cloakMesh.castShadow = false;
+  cloakMesh.receiveShadow = false;
   cloakPivot.add(cloakMesh);
 
   rig.attachToUpperChest(cloakAnchor);
@@ -3283,7 +3055,7 @@ export function createPlainIronSword(): {
     10
   );
   const guard = new THREE.Mesh(guardGeo, ironMat);
-  guard.castShadow = true;
+  guard.castShadow = false;
   group.add(guard);
 
   const bladeGeo = createSmoothedLoftGeometry(
@@ -3296,7 +3068,7 @@ export function createPlainIronSword(): {
     6
   );
   const blade = new THREE.Mesh(bladeGeo, bladeMat);
-  blade.castShadow = true;
+  blade.castShadow = false;
   const bladeOut = new THREE.Mesh(bladeGeo, outlineMat);
   bladeOut.scale.setScalar(1.045);
   blade.add(bladeOut);

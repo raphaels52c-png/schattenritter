@@ -128,7 +128,8 @@ export class SchattenritterEngine {
   private lastCamGroundX = Number.NaN;
   private lastCamGroundZ = Number.NaN;
   private lastCamGroundY = 0;
-  private readonly npcCandidates: { npc: NPCData; distSq: number; isTalking: boolean }[] = [];
+  private readonly npcCandidatePool: { npc: NPCData | null; distSq: number; isTalking: boolean }[] = [];
+  private npcCandidateCount = 0;
 
   // Spieler-Physik & realistisches Movement (Start im abgeranzten Dorf Aschenbach mit Blick nach Norden)
   private readonly playerPos = new THREE.Vector3(0, 0, 1364);
@@ -263,6 +264,9 @@ export class SchattenritterEngine {
 
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpDesiredDir = new THREE.Vector3();
+  private readonly tmpObjectivePos = new THREE.Vector3();
+  private readonly centerNDC = new THREE.Vector2(0, 0);
   private readonly tmpCamPivot = new THREE.Vector3();
   private readonly tmpCamDesired = new THREE.Vector3();
   private readonly tmpProj = new THREE.Vector3();
@@ -1402,7 +1406,7 @@ export class SchattenritterEngine {
   }
 
   private updateShadowAimRaycast(): void {
-    const rayNDC = this.isPointerLocked ? new THREE.Vector2(0, 0) : this.mouseNDC;
+    const rayNDC = this.isPointerLocked ? this.centerNDC : this.mouseNDC;
     this.raycaster.setFromCamera(rayNDC, this.camera);
 
     const origin = this.raycaster.ray.origin;
@@ -1539,52 +1543,53 @@ export class SchattenritterEngine {
   private getCurrentObjectiveWorldPos(): THREE.Vector3 | null {
     switch (this.storyStep) {
       case 'prologue_leave_hut':
-        return new THREE.Vector3(0, 0.1, this.world.kaelHut.center.z - 6.5);
+        return this.tmpObjectivePos.set(0, 0.1, this.world.kaelHut.center.z - 6.5);
       case 'prologue_read_poster':
-        return this.world.recruitmentPoster.position.clone();
+        return this.tmpObjectivePos.copy(this.world.recruitmentPoster.position);
       case 'prologue_forest_journey': {
-        if (this.playerPos.z > 1152) return this.world.obstaclePositions.chasm.clone();
+        if (this.playerPos.z > 1152) return this.tmpObjectivePos.copy(this.world.obstaclePositions.chasm);
         if (this.playerPos.z > 995 && !this.world.barricade.destroyed) {
-          return this.world.obstaclePositions.barricade.clone();
+          return this.tmpObjectivePos.copy(this.world.obstaclePositions.barricade);
         }
-        if (this.playerPos.z > 830) return this.world.obstaclePositions.collapsedBridge.clone();
-        return this.world.obstaclePositions.cityGateTrigger.clone();
+        if (this.playerPos.z > 830) return this.tmpObjectivePos.copy(this.world.obstaclePositions.collapsedBridge);
+        return this.tmpObjectivePos.copy(this.world.obstaclePositions.cityGateTrigger);
       }
       case 'ch1_talk_aldric':
       case 'ch2_report_aldric':
       case 'ch3_victory_return': {
         const aldric = this.world.npcs.find((n) => n.id === 'quest_guide');
-        return aldric ? aldric.position.clone() : new THREE.Vector3(0, 0.2, 11.2);
+        return aldric ? this.tmpObjectivePos.copy(aldric.position) : this.tmpObjectivePos.set(0, 0.2, 11.2);
       }
       case 'ch1_patrol_bridges': {
-        const unvisited = this.world.bridges.filter((b) => !this.visitedBridges.has(b.id));
-        if (unvisited.length === 0) return null;
-        let best = unvisited[0];
-        let bestDist = this.playerPos.distanceTo(best.center);
-        for (const b of unvisited) {
+        let bestCenter: THREE.Vector3 | null = null;
+        let bestDist = Infinity;
+        for (const b of this.world.bridges) {
+          if (this.visitedBridges.has(b.id)) continue;
           const d = this.playerPos.distanceTo(b.center);
           if (d < bestDist) {
-            best = b;
+            bestCenter = b.center;
             bestDist = d;
           }
         }
-        return best.center.clone();
+        return bestCenter ? this.tmpObjectivePos.copy(bestCenter) : null;
       }
       case 'ch1_talk_captain': {
         const cap = this.world.npcs.find((n) => n.id === 'guard_captain_henrik');
-        return cap ? cap.position.clone() : new THREE.Vector3(5.4, 0.2, 76.5);
+        return cap ? this.tmpObjectivePos.copy(cap.position) : this.tmpObjectivePos.set(5.4, 0.2, 76.5);
       }
       case 'ch2_investigate_harbor':
-        return this.world.harborClue.position.clone();
+        return this.tmpObjectivePos.copy(this.world.harborClue.position);
       case 'ch2_defeat_scouts': {
         const aliveScout = this.combat.enemies.find((e) => e.zone === 'scouts' && e.state !== 'dead');
-        return aliveScout ? aliveScout.position.clone() : new THREE.Vector3(0, 0, 108);
+        return aliveScout ? this.tmpObjectivePos.copy(aliveScout.position) : this.tmpObjectivePos.set(0, 0, 108);
       }
       case 'ch3_climb_citadel':
-        return this.world.citadelCourtyardCenter.clone();
+        return this.tmpObjectivePos.copy(this.world.citadelCourtyardCenter);
       case 'ch3_defeat_boss': {
         const boss = this.combat.enemies.find((e) => e.isBoss && e.state !== 'dead');
-        return boss ? boss.position.clone() : this.world.citadelCourtyardCenter.clone();
+        return boss
+          ? this.tmpObjectivePos.copy(boss.position)
+          : this.tmpObjectivePos.copy(this.world.citadelCourtyardCenter);
       }
       default:
         return null;
@@ -2569,7 +2574,8 @@ export class SchattenritterEngine {
         const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
         const camRight = this.tmpVecB.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).normalize();
 
-        const desiredDir = new THREE.Vector3()
+        const desiredDir = this.tmpDesiredDir
+          .set(0, 0, 0)
           .addScaledVector(camForward, moveZ)
           .addScaledVector(camRight, moveX)
           .normalize();
@@ -2677,7 +2683,8 @@ export class SchattenritterEngine {
       const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
       const camRight = this.tmpVecB.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).normalize();
 
-      const desiredDir = new THREE.Vector3()
+      const desiredDir = this.tmpDesiredDir
+        .set(0, 0, 0)
         .addScaledVector(camForward, moveZ)
         .addScaledVector(camRight, moveX)
         .normalize();
@@ -2883,15 +2890,17 @@ export class SchattenritterEngine {
   private updateWorldAndNPCs(worldDt: number): void {
     this.world.animatedObjects.updateEnvironment(this.worldElapsed, worldDt, this.playerPos, this.camFrustum);
 
-    // Banner wehen ausschließlich nach außen weg von Mauern/Türmen
-    for (const banner of this.world.animatedObjects.banners) {
-      const gust =
-        0.5 +
-        0.4 * Math.sin(this.worldElapsed * 2.1 + banner.phase) +
-        0.18 * Math.sin(this.worldElapsed * 4.3 + banner.phase * 1.7);
-      const outwardAngle = 0.055 + Math.max(0, gust) * 0.095;
-      banner.mesh.rotation.x = -banner.normalZ * outwardAngle;
-      banner.mesh.rotation.z = Math.cos(this.worldElapsed * 1.65 + banner.phase) * 0.022;
+    // Banner wehen ausschließlich nach außen weg von Mauern/Türmen (nur nahe Stadt/Burg berechnen)
+    if (this.playerPos.z <= 480) {
+      for (const banner of this.world.animatedObjects.banners) {
+        const gust =
+          0.5 +
+          0.4 * Math.sin(this.worldElapsed * 2.1 + banner.phase) +
+          0.18 * Math.sin(this.worldElapsed * 4.3 + banner.phase * 1.7);
+        const outwardAngle = 0.055 + Math.max(0, gust) * 0.095;
+        banner.mesh.rotation.x = -banner.normalZ * outwardAngle;
+        banner.mesh.rotation.z = Math.cos(this.worldElapsed * 1.65 + banner.phase) * 0.022;
+      }
     }
 
     const qd = this.world.animatedObjects.questDiamond;
@@ -2969,14 +2978,14 @@ export class SchattenritterEngine {
       this.waypointGroup.visible = false;
     }
 
-    // STRIKT MAX 6 AKTIVE NPCs (< 35m & im Frustum), ALLE > 35m VOLLSTÄNDIG PAUSIERT + LAZY VRM-LOAD!
+    // STRIKT MAX 4-5 AKTIVE NPCs (< 35m & im Frustum), SKELETT-UPDATES DISTANZBASIERT GEDROSSELT!
     let closestNPC: NPCData | null = null;
     let closestDistSq = 3.6 * 3.6;
     const maxNPCVisDistSq = 35 * 35;
-    const MAX_VISIBLE_NPCS = 6;
-    const MAX_ANIMATED_NPCS = 4;
+    const MAX_VISIBLE_NPCS = this.graphicsQuality === 'low' ? 4 : 5;
+    const MAX_ANIMATED_NPCS = this.graphicsQuality === 'low' ? 2 : 3;
 
-    this.npcCandidates.length = 0;
+    this.npcCandidateCount = 0;
     for (const npc of this.world.npcs) {
       const distSq = this.playerPos.distanceToSquared(npc.position);
       if (distSq < closestDistSq) {
@@ -2998,16 +3007,37 @@ export class SchattenritterEngine {
         continue;
       }
 
-      this.npcCandidates.push({ npc, distSq, isTalking });
+      let entry = this.npcCandidatePool[this.npcCandidateCount];
+      if (!entry) {
+        entry = { npc: null, distSq: 0, isTalking: false };
+        this.npcCandidatePool.push(entry);
+      }
+      entry.npc = npc;
+      entry.distSq = distSq;
+      entry.isTalking = isTalking;
+      this.npcCandidateCount++;
     }
 
-    this.npcCandidates.sort((a, b) => {
-      if (a.isTalking !== b.isTalking) return a.isTalking ? -1 : 1;
-      return a.distSq - b.distSq;
-    });
+    for (let i = 1; i < this.npcCandidateCount; i++) {
+      const keyEntry = this.npcCandidatePool[i];
+      let j = i - 1;
+      while (j >= 0) {
+        const cmp = this.npcCandidatePool[j];
+        const keyBefore =
+          (keyEntry.isTalking && !cmp.isTalking) ||
+          (keyEntry.isTalking === cmp.isTalking && keyEntry.distSq < cmp.distSq);
+        if (!keyBefore) break;
+        this.npcCandidatePool[j + 1] = cmp;
+        j--;
+      }
+      this.npcCandidatePool[j + 1] = keyEntry;
+    }
 
-    for (let i = 0; i < this.npcCandidates.length; i++) {
-      const { npc, distSq, isTalking } = this.npcCandidates[i];
+    for (let i = 0; i < this.npcCandidateCount; i++) {
+      const candidate = this.npcCandidatePool[i];
+      const npc = candidate.npc;
+      if (!npc) continue;
+      const { distSq, isTalking } = candidate;
       if (i >= MAX_VISIBLE_NPCS && !isTalking) {
         npc.group.visible = false;
         continue;
@@ -3060,11 +3090,21 @@ export class SchattenritterEngine {
 
       npc.setShadowCasting?.(false);
 
-      if (npc.animator && (i < MAX_ANIMATED_NPCS || isTalking || !npc.hasInitialPose)) {
-        npc.hasInitialPose = true;
-        npc.animAccum = 0;
+      if (npc.animator) {
         const activePose = isTalking && npc.poseStyle === 'blacksmith_work' ? 'idle_relaxed' : npc.poseStyle;
-        npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, i >= 2 || distSq > 18 * 18);
+        if (!npc.hasInitialPose || isTalking) {
+          npc.hasInitialPose = true;
+          npc.animAccum = 0;
+          npc.animator.update(worldDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, false);
+        } else if (i < MAX_ANIMATED_NPCS) {
+          const animStep = distSq < 12 * 12 ? 1 / 30 : distSq < 24 * 24 ? 1 / 15 : 1 / 8;
+          npc.animAccum += worldDt;
+          if (npc.animAccum >= animStep) {
+            const stepDt = npc.animAccum;
+            npc.animAccum = 0;
+            npc.animator.update(stepDt, this.worldElapsed, npcMoveNorm, headLookYaw, activePose, distSq > 16 * 16);
+          }
+        }
       }
     }
 
@@ -3243,7 +3283,9 @@ export class SchattenritterEngine {
       !this.posterModalOpen
     ) {
       if (this.nearRecruitmentPoster) {
-        const p = this.projectToScreen(this.world.recruitmentPoster.position.clone().add(new THREE.Vector3(0, 0.85, 0)));
+        this.tmpVecA.copy(this.world.recruitmentPoster.position);
+        this.tmpVecA.y += 0.85;
+        const p = this.projectToScreen(this.tmpVecA);
         if (p.visible) {
           nearbyInteract = {
             id: 'recruitment_poster',
@@ -3255,7 +3297,9 @@ export class SchattenritterEngine {
           };
         }
       } else if (this.nearbyPickup && !this.nearbyPickup.collected) {
-        const p = this.projectToScreen(this.nearbyPickup.position.clone().add(new THREE.Vector3(0, 0.85, 0)));
+        this.tmpVecA.copy(this.nearbyPickup.position);
+        this.tmpVecA.y += 0.85;
+        const p = this.projectToScreen(this.tmpVecA);
         if (p.visible) {
           nearbyInteract = {
             id: this.nearbyPickup.id,
@@ -3267,7 +3311,9 @@ export class SchattenritterEngine {
           };
         }
       } else if (this.nearHarborClue) {
-        const p = this.projectToScreen(this.world.harborClue.position.clone().add(new THREE.Vector3(0, 1.35, 0)));
+        this.tmpVecA.copy(this.world.harborClue.position);
+        this.tmpVecA.y += 1.35;
+        const p = this.projectToScreen(this.tmpVecA);
         if (p.visible) {
           nearbyInteract = {
             id: this.world.harborClue.id,
@@ -3279,7 +3325,9 @@ export class SchattenritterEngine {
           };
         }
       } else if (this.nearbyNPC) {
-        const p = this.projectToScreen(this.nearbyNPC.position.clone().add(new THREE.Vector3(0, 2.08, 0)));
+        this.tmpVecA.copy(this.nearbyNPC.position);
+        this.tmpVecA.y += 2.08;
+        const p = this.projectToScreen(this.tmpVecA);
         if (p.visible) {
           const storyNPC = this.getStoryTargetNPCId();
           const isUpgradeNPC =
@@ -3295,7 +3343,9 @@ export class SchattenritterEngine {
           };
         }
       } else if (this.nearbyWayshrine) {
-        const p = this.projectToScreen(this.nearbyWayshrine.position.clone().add(new THREE.Vector3(0, 3.2, 0)));
+        this.tmpVecA.copy(this.nearbyWayshrine.position);
+        this.tmpVecA.y += 3.2;
+        const p = this.projectToScreen(this.tmpVecA);
         if (p.visible) {
           nearbyInteract = {
             id: this.nearbyWayshrine.id,
@@ -3316,7 +3366,9 @@ export class SchattenritterEngine {
       if (dist > 28) continue;
       if (!enemy.isBoss && enemy.hp === enemy.maxHp && enemy.state === 'patrol' && dist > 16) continue;
 
-      const p = this.projectToScreen(enemy.position.clone().add(new THREE.Vector3(0, enemy.isBoss ? 2.55 : 2.15, 0)));
+      this.tmpVecA.copy(enemy.position);
+      this.tmpVecA.y += enemy.isBoss ? 2.55 : 2.15;
+      const p = this.projectToScreen(this.tmpVecA);
       if (!p.visible) continue;
 
       enemyMarkers.push({

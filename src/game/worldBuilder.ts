@@ -529,33 +529,24 @@ export function buildWorld(): WorldData {
     bundle.normalMap.repeat.set(rx, ry);
     bundle.roughnessMap.repeat.set(rx, ry);
   };
-  repeatPBR(tex.grass, 140, 220);
+  repeatPBR(tex.grass, 110, 160);
+  repeatPBR(tex.earthPath, 1, 1);
   repeatPBR(tex.stonePlaza, 36, 36);
   repeatPBR(tex.cobbleRoad, 3, 28);
   repeatPBR(tex.castleWall, 4, 2.6);
   repeatPBR(tex.castleWallMossy, 2, 1.4);
   repeatPBR(tex.roofTile, 2, 2);
 
-  const grassMat = createAnimeToonMaterial({
+  const grassMat = new THREE.MeshLambertMaterial({
     map: tex.grass.map,
-    normalMap: tex.grass.normalMap,
-    normalScale: 0.72,
-    roughnessMap: tex.grass.roughnessMap,
-    roughness: 0.94,
-    rimColor: 0xffd18c,
-    rimStrength: 0.14,
   });
 
-  const mudRoadMat = createAnimeToonMaterial({
+  const mudRoadMat = new THREE.MeshLambertMaterial({
     map: tex.earthPath.map,
-    normalMap: tex.earthPath.normalMap,
-    normalScale: 0.85,
-    color: 0xb69573,
-    roughness: 0.96,
-    rimStrength: 0.12,
+    color: 0xffffff,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
 
   const plazaStoneMat = createAnimeToonMaterial({
@@ -901,16 +892,16 @@ export function buildWorld(): WorldData {
   riverMesh.position.set(0, -0.18, RIVER_Z);
   worldGroup.add(riverMesh);
 
-  // Gut sichtbare, geschwungene 3-Vertex-Königsstraße mit polygonOffset + Randsteinen (Dorf -> Südtor)!
+  // Gut sichtbarer, ca. 5.3m breiter erdbrauner Schmutzweg durch die gesamte Tannenwald-Allee (Dorf -> Brücke -> Südtor)!
   {
     const rPos: number[] = [];
     const rUvs: number[] = [];
     const rIdx: number[] = [];
     const kerbInsts: InstanceTransform[] = [];
-    const rSteps = 180;
+    const rSteps = 360;
     const roadStartZ = 400;
     const roadEndZ = 1385;
-    const halfW = 5.6;
+    const halfW = 2.65;
 
     for (let i = 0; i <= rSteps; i++) {
       const z = THREE.MathUtils.lerp(roadStartZ, roadEndZ, i / rSteps);
@@ -919,25 +910,27 @@ export function buildWorld(): WorldData {
       const invLen = 1 / Math.hypot(slopeX, 1);
       const nx = invLen * halfW;
       const nz = -slopeX * invLen * halfW;
+      const sideX = invLen * 0.22;
+      const sideZ = -slopeX * invLen * 0.22;
 
       const lx = cx - nx;
       const lz = z - nz;
       const rx = cx + nx;
       const rz = z + nz;
-      const ly = Math.max(-0.08, sampleTerrainMeshHeight(lx, lz)) + 0.095;
-      const cy = Math.max(-0.08, sampleTerrainMeshHeight(cx, z)) + 0.095;
-      const ry = Math.max(-0.08, sampleTerrainMeshHeight(rx, rz)) + 0.095;
+      const ly = Math.max(-0.08, sampleTerrainMeshHeight(lx, lz)) + 0.08;
+      const cy = Math.max(-0.08, sampleTerrainMeshHeight(cx, z)) + 0.11;
+      const ry = Math.max(-0.08, sampleTerrainMeshHeight(rx, rz)) + 0.08;
 
       rPos.push(lx, ly, lz);
       rPos.push(cx, cy, z);
       rPos.push(rx, ry, rz);
-      const vCoord = (z - roadStartZ) / 9.0;
+      const vCoord = (z - roadStartZ) / 7.5;
       rUvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
 
-      if (i % 4 === 0 && Math.abs(z - RIVER_Z) > RIVER_HALF_W + 3.0) {
+      if (i % 8 === 0 && Math.abs(z - RIVER_Z) > RIVER_HALF_W + 3.0) {
         const yawR = Math.atan2(slopeX, 1);
-        kerbInsts.push({ x: lx - nx * 0.08, y: ly + 0.14, z: lz - nz * 0.08, sx: 0.55, sy: 0.34, sz: 0.9, ry: yawR });
-        kerbInsts.push({ x: rx + nx * 0.08, y: ry + 0.14, z: rz + nz * 0.08, sx: 0.55, sy: 0.34, sz: 0.9, ry: yawR });
+        kerbInsts.push({ x: lx - sideX, y: ly + 0.1, z: lz - sideZ, sx: 0.48, sy: 0.3, sz: 0.82, ry: yawR });
+        kerbInsts.push({ x: rx + sideX, y: ry + 0.1, z: rz + sideZ, sx: 0.48, sy: 0.3, sz: 0.82, ry: yawR });
       }
 
       if (i < rSteps) {
@@ -957,10 +950,11 @@ export function buildWorld(): WorldData {
     roadGeo.setIndex(rIdx);
     roadGeo.computeVertexNormals();
     const countryRoadMesh = new THREE.Mesh(roadGeo, mudRoadMat);
-    countryRoadMesh.receiveShadow = true;
-    countryRoadMesh.renderOrder = 1;
+    countryRoadMesh.receiveShadow = false;
+    countryRoadMesh.renderOrder = 2;
+    countryRoadMesh.userData.noMerge = true;
     worldGroup.add(countryRoadMesh);
-    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(0.55, 0), castleMossyMat, kerbInsts, false, true));
+    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(0.55, 0), castleMossyMat, kerbInsts, false, false));
   }
 
   // =========================================================================
@@ -2197,8 +2191,8 @@ export function buildWorld(): WorldData {
       }
       colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.7, 0.9, 1.02));
 
-      // Helm exakt bündig auf dem Tisch (Helm-Origin 0.142m über Hals-Kettenabschluss)
-      const tableHelmHomePos = new THREE.Vector3(1.56, 0.92 + 0.142, hutZ - 1.32);
+      // Helm exakt bündig auf dem Tisch (Skala 1.12 * 0.109 = 0.122m über Hals-Kettenabschluss)
+      const tableHelmHomePos = new THREE.Vector3(1.56, 0.92 + 0.122, hutZ - 1.32);
       const tableHelmHomeRotY = 0.28;
       const tableHelmetProp = createTableHelmetProp();
       tableHelmetProp.userData.noMerge = true;

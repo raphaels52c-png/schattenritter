@@ -416,6 +416,7 @@ export function createConfiguredRenderer(
   renderer.toneMappingExposure = 1.14;
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = false;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   return renderer;
 }
@@ -444,6 +445,7 @@ export function applyGraphicsQualityPreset(
   const sun = skyRig.sunLight;
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = false;
   sun.castShadow = false;
   if (sun.shadow.map) {
     sun.shadow.map.dispose();
@@ -1328,54 +1330,52 @@ function createGrassBundle(seed: number): PBRTextureBundle {
   const rCtx = r.getContext('2d')!;
 
   const rand = seededRandom(seed);
-  ctx.fillStyle = '#579443';
+  ctx.fillStyle = '#477237';
   ctx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#dadada';
+  rCtx.fillStyle = '#f5f5f5';
   rCtx.fillRect(0, 0, size, size);
 
-  // Malerische Sonnen- & Moos-Flecken auf der Wiese
-  for (let i = 0; i < 160; i++) {
+  // Sanfte, nahtlose Moos- & Bodenflecken ohne harte Streifen oder Glanzkanten
+  for (let i = 0; i < 220; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rad = 18 + rand() * 48;
+    const rad = 22 + rand() * 54;
     const grad = ctx.createRadialGradient(x, y, 2, x, y, rad);
     const col =
-      rand() > 0.5
-        ? 'rgba(136, 192, 82, 0.25)'
-        : rand() > 0.3
-          ? 'rgba(56, 112, 52, 0.24)'
-          : 'rgba(116, 102, 66, 0.14)';
+      rand() > 0.52
+        ? 'rgba(104, 152, 68, 0.22)'
+        : rand() > 0.28
+          ? 'rgba(48, 86, 40, 0.22)'
+          : 'rgba(92, 80, 52, 0.16)';
     grad.addColorStop(0, col);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
+
+    const hGrad = hCtx.createRadialGradient(x, y, 2, x, y, rad);
+    hGrad.addColorStop(0, rand() > 0.5 ? 'rgba(150,150,150,0.08)' : 'rgba(108,108,108,0.08)');
+    hGrad.addColorStop(1, 'rgba(128,128,128,0)');
+    hCtx.fillStyle = hGrad;
+    hCtx.beginPath();
+    hCtx.arc(x, y, rad, 0, Math.PI * 2);
+    hCtx.fill();
   }
 
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 750; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 5 + rand() * 12;
-    const lean = (rand() - 0.5) * 6;
-    ctx.strokeStyle = rand() > 0.45 ? 'rgba(162, 218, 96, 0.44)' : 'rgba(46, 98, 44, 0.42)';
-    ctx.lineWidth = 1.6;
+    const r = 1.8 + rand() * 4.2;
+    ctx.fillStyle = rand() > 0.45 ? 'rgba(116, 162, 74, 0.18)' : 'rgba(42, 78, 36, 0.18)';
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + lean, y - len);
-    ctx.stroke();
-
-    hCtx.strokeStyle = rand() > 0.5 ? 'rgba(220,220,220,0.42)' : 'rgba(65,65,65,0.38)';
-    hCtx.lineWidth = 1.5;
-    hCtx.beginPath();
-    hCtx.moveTo(x, y);
-    hCtx.lineTo(x + lean, y - len);
-    hCtx.stroke();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  return buildBundle(c, h, r, 24, 24, 1.8);
+  return buildBundle(c, h, r, 18, 18, 0.25);
 }
 
 function createEarthBundle(seed: number): PBRTextureBundle {
@@ -1396,44 +1396,67 @@ function createEarthBundle(seed: number): PBRTextureBundle {
   const rCtx = r.getContext('2d')!;
 
   const rand = seededRandom(seed);
-  ctx.fillStyle = '#9c8364';
+  // Satter, klar sichtbarer erdbrauner Schmutzweg (ohne Glanzstreifen)
+  ctx.fillStyle = '#6b4b2e';
   ctx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#e6e6e6';
+  rCtx.fillStyle = '#f4f4f4';
   rCtx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 1400; i++) {
+  // Dunklere feuchte Randstreifen links & rechts + eingefahrene Wagenspuren in der Mitte
+  const edgeGradL = ctx.createLinearGradient(0, 0, 56, 0);
+  edgeGradL.addColorStop(0, 'rgba(54, 37, 22, 0.72)');
+  edgeGradL.addColorStop(1, 'rgba(54, 37, 22, 0)');
+  ctx.fillStyle = edgeGradL;
+  ctx.fillRect(0, 0, 56, size);
+
+  const edgeGradR = ctx.createLinearGradient(size - 56, 0, size, 0);
+  edgeGradR.addColorStop(0, 'rgba(54, 37, 22, 0)');
+  edgeGradR.addColorStop(1, 'rgba(54, 37, 22, 0.72)');
+  ctx.fillStyle = edgeGradR;
+  ctx.fillRect(size - 56, 0, 56, size);
+
+  for (const trackX of [size * 0.3, size * 0.7]) {
+    const rutGrad = ctx.createLinearGradient(trackX - 42, 0, trackX + 42, 0);
+    rutGrad.addColorStop(0, 'rgba(130, 96, 62, 0)');
+    rutGrad.addColorStop(0.5, 'rgba(138, 102, 66, 0.38)');
+    rutGrad.addColorStop(1, 'rgba(130, 96, 62, 0)');
+    ctx.fillStyle = rutGrad;
+    ctx.fillRect(trackX - 42, 0, 84, size);
+  }
+
+  for (let i = 0; i < 1200; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rad = 2 + rand() * 11;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(182, 158, 124, 0.25)' : 'rgba(92, 72, 50, 0.22)';
+    const rad = 3 + rand() * 12;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(132, 98, 64, 0.2)' : 'rgba(66, 44, 26, 0.22)';
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
 
-    hCtx.fillStyle = rand() > 0.5 ? 'rgba(210,210,210,0.28)' : 'rgba(60,60,60,0.28)';
+    hCtx.fillStyle = rand() > 0.5 ? 'rgba(154,154,154,0.14)' : 'rgba(102,102,102,0.14)';
     hCtx.beginPath();
     hCtx.arc(x, y, rad * 0.7, 0, Math.PI * 2);
     hCtx.fill();
   }
 
-  // Kleine Kieselsteine im Erdweg
-  for (let i = 0; i < 140; i++) {
-    const x = rand() * size;
+  // Feine Kieselsteine im Erdweg
+  for (let i = 0; i < 120; i++) {
+    const x = 44 + rand() * (size - 88);
     const y = rand() * size;
-    const rad = 2 + rand() * 4.5;
-    ctx.fillStyle = rand() > 0.5 ? '#b4aca0' : '#7b746a';
+    const rad = 1.6 + rand() * 3.4;
+    ctx.fillStyle = rand() > 0.5 ? '#8e7d69' : '#5e5042';
     ctx.beginPath();
-    ctx.ellipse(x, y, rad * 1.3, rad, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rad * 1.25, rad, rand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
-    hCtx.fillStyle = '#ececec';
+    hCtx.fillStyle = '#a8a8a8';
     hCtx.beginPath();
     hCtx.arc(x, y, rad, 0, Math.PI * 2);
     hCtx.fill();
   }
 
-  return buildBundle(c, h, r, 3, 10, 2.4);
+  return buildBundle(c, h, r, 1, 10, 0.45);
 }
 
 function createClothBundle(seed: number): PBRTextureBundle {

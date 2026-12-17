@@ -151,6 +151,12 @@ export class CombatAndVFXSystem {
   private readonly tmpMid = new THREE.Vector3();
   private readonly tmpSeg = new THREE.Vector3();
   private readonly tmpToEnemy = new THREE.Vector3();
+  private readonly tmpMoveDir = new THREE.Vector3();
+  private readonly tmpRadial = new THREE.Vector3();
+  private readonly tmpTangent = new THREE.Vector3();
+  private readonly tmpLungeDir = new THREE.Vector3();
+  private readonly tmpKnockDir = new THREE.Vector3();
+  private readonly tmpHitFlashColor = new THREE.Color(0xffb4c4);
 
   constructor(
     scene: THREE.Scene,
@@ -1359,7 +1365,7 @@ export class CombatAndVFXSystem {
         const flashMix = enemy.hitFlashTimer / 0.18;
         enemy.flashMaterials.forEach((mat, i) => {
           if (mat.color && enemy.baseColors[i]) {
-            mat.color.copy(enemy.baseColors[i]).lerp(new THREE.Color(0xffb4c4), flashMix * 0.78);
+            mat.color.copy(enemy.baseColors[i]).lerp(this.tmpHitFlashColor, flashMix * 0.78);
           }
         });
       }
@@ -1392,7 +1398,7 @@ export class CombatAndVFXSystem {
       const strafeEnterRange = enemy.isBoss ? 6.4 : 5.4;
 
       let moveSpeed = 0;
-      const moveDir = new THREE.Vector3();
+      const moveDir = this.tmpMoveDir.set(0, 0, 0);
       const telegraphMat = enemy.telegraphRing.material as THREE.MeshBasicMaterial;
       let facePlayerDirectly = false;
       let enemyPose: 'normal' | 'windup' | 'attack' | 'stagger' = 'normal';
@@ -1473,8 +1479,8 @@ export class CombatAndVFXSystem {
             break;
           }
 
-          const radial = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
-          const tangent = new THREE.Vector3(-radial.z * enemy.strafeDir, 0, radial.x * enemy.strafeDir);
+          const radial = this.tmpRadial.set(toPlayer.x, 0, toPlayer.z).normalize();
+          const tangent = this.tmpTangent.set(-radial.z * enemy.strafeDir, 0, radial.x * enemy.strafeDir);
 
           const radialPull = distToPlayer > 4.6 ? 0.42 : distToPlayer < 3.2 ? -0.45 : 0.05;
           moveDir.copy(tangent).addScaledVector(radial, radialPull).normalize();
@@ -1519,7 +1525,7 @@ export class CombatAndVFXSystem {
             enemy.stateTimer = enemy.isAoeAttack ? 0.36 : 0.28;
             this.onEnemyAttackSound?.();
             if (!enemy.isAoeAttack) {
-              const lungeDir = new THREE.Vector3(Math.sin(enemy.yaw), 0, Math.cos(enemy.yaw));
+              const lungeDir = this.tmpLungeDir.set(Math.sin(enemy.yaw), 0, Math.cos(enemy.yaw));
               enemy.velocity.addScaledVector(lungeDir, enemy.isBoss ? 6.8 : 5.2);
             }
           }
@@ -1539,12 +1545,12 @@ export class CombatAndVFXSystem {
               this.spawnShockwave(enemy.position.clone().setY(enemy.position.y + 0.16), 6.6, 0xc026d3);
               this.spawnShadowBurst(enemy.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 28, true, true);
               if (distToPlayer <= 6.5 && Math.abs(playerPos.y - enemy.position.y) < 2.6) {
-                const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z);
+                const knock = this.tmpKnockDir.set(toPlayer.x, 0, toPlayer.z);
                 if (knock.lengthSq() > 0.001) knock.normalize();
                 onPlayerDamaged(enemy.bossPhase === 2 ? 28 : 22, knock);
               }
             } else if (distToPlayer <= (enemy.isBoss ? 3.5 : attackRange + 0.45) && Math.abs(playerPos.y - enemy.position.y) < 2.2) {
-              const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z);
+              const knock = this.tmpKnockDir.set(toPlayer.x, 0, toPlayer.z);
               if (knock.lengthSq() > 0.001) knock.normalize();
               const dmg = enemy.isBoss
                 ? enemy.bossPhase === 2
@@ -1762,8 +1768,10 @@ export class CombatAndVFXSystem {
       w.mesh.scale.setScalar(Math.max(0.05, sc));
     }
 
-    const start = this.tmpVec.copy(playerPos).add(new THREE.Vector3(0, 0.95, 0));
-    const end = this.tmpDir.copy(targetPos).add(new THREE.Vector3(0, 0.14, 0));
+    const start = this.tmpVec.copy(playerPos);
+    start.y += 0.95;
+    const end = this.tmpDir.copy(targetPos);
+    end.y += 0.14;
     const dist = start.distanceTo(end);
     this.tmpMid.addVectors(start, end).multiplyScalar(0.5);
     this.tmpMid.y += Math.min(5.2, 1.0 + dist * 0.16);
