@@ -275,7 +275,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
               </div>
               <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
-                Mit Intro-Cutscene, Prolog & voller Vertonung
+                Mit Intro-Cutscene, Prolog & Dark-Fantasy-Soundscape
               </div>
             </button>
 
@@ -346,6 +346,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="font-display title-shimmer text-3xl font-extrabold tracking-[0.24em] text-amber-100 sm:text-5xl">
               {cs.timeSkipTitle || '10.000 Jahre später...'}
             </div>
+            {cs.timeSkipSubtitle && (
+              <p className="font-medieval mt-3 max-w-xl text-base tracking-[0.14em] text-amber-200/85 uppercase sm:text-lg">
+                {cs.timeSkipSubtitle}
+              </p>
+            )}
             <div className="mt-3 flex items-center gap-3">
               <span className="h-px w-14 bg-gradient-to-r from-transparent to-amber-300/80" />
               <span className="text-amber-300">✦</span>
@@ -428,9 +433,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <p className="font-medieval text-lg leading-relaxed text-amber-100/90 sm:text-xl">
-            Nach dem Überleben im alten Elternhaus von Aschenbach, dem Durchqueren des nebelverhangenen
-            Düsterwalds und dem Sieg über lauernde Banditen steht Kael endlich vor den mächtigen Toren der
-            Königsstadt — im Schatten des gewaltigen Schlosses der Feuer-Dynastie.
+            Nach dem Überleben einer längst vergangenen Nacht, dem Erwachen in einer fernen Ära, dem Marsch durch
+            den nebelverhangenen Tannenwald und dem Sieg über lauernde Banditen steht Kael endlich vor dem großen
+            Südtor von Sonnenfeste.
           </p>
 
           <div className="mt-6 grid grid-cols-3 gap-3">

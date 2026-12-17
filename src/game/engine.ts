@@ -319,11 +319,11 @@ export class SchattenritterEngine {
         destroyed,
         false,
         false,
-        destroyed ? 'BARRIKADE ZERSTÖRT!' : undefined,
+        destroyed ? 'VERHAU ZERSCHMETTERT!' : undefined,
         destroyed
       );
       if (destroyed) {
-        this.showToast('Verfluchte Dornenbarrikade zerschmettert! Weg zur Brücke frei!');
+        this.showToast('Waldverhau zerschmettert! Der Weg durch den Tannenwald ist frei!');
         this.emitHUD();
       }
     });
@@ -405,6 +405,7 @@ export class SchattenritterEngine {
     this.cutsceneHUD = null;
     this.cutscene.setTitleEmbersVisible(false);
 
+    this.world.kaelHut.setEra('kael');
     this.world.kaelHut.setDoorOpen(true);
     this.world.kaelHut.tableHelmProp.visible = false;
     this.player.setHelmVisible(true);
@@ -569,6 +570,7 @@ export class SchattenritterEngine {
     this.player.root.quaternion.copy(this.playerQuat);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
+    this.world.kaelHut.setEra('kael');
     this.world.kaelHut.setDoorOpen(true);
     this.world.kaelHut.tableHelmProp.visible = false;
 
@@ -577,7 +579,7 @@ export class SchattenritterEngine {
     this.audio.setMusicZone('village');
     this.showTutorial(
       'hut_awakening',
-      'Erwachen in Kaels Elternhütte',
+      'Erwachen in Kaels Hütte',
       'WASD Bewegen · Maus Umschauen · [I] Inventar',
       'Tritt durch die offene Tür nach draußen auf den Dorfplatz von Aschenbach!'
     );
@@ -762,7 +764,7 @@ export class SchattenritterEngine {
     if (this.storyStep === 'prologue_read_poster') {
       this.storyStep = 'prologue_forest_journey';
       this.grantXP(35);
-      this.audio.speak('Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.', 'kael');
+      this.audio.speak('Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.', 'kael', 'voice_poster');
     }
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
@@ -988,7 +990,7 @@ export class SchattenritterEngine {
     if (code === 'Space') {
       e.preventDefault();
       if (!e.repeat && !this.isHoverMode && this.isGrounded && !this.isShadowAiming && !this.activeSkill) {
-        this.playerVel.y = 9.1;
+        this.playerVel.y = this.isSprintingNow ? 9.65 : 9.1;
         this.isGrounded = false;
         this.audio.playJump();
       }
@@ -1684,20 +1686,20 @@ export class SchattenritterEngine {
           chapters,
         };
       case 'prologue_forest_journey': {
-        const distLeft = Math.max(0, Math.round(this.playerPos.z - 412));
+        const distLeft = Math.max(0, Math.round(this.playerPos.z - 422));
         return {
           stepId: this.storyStep,
           chapter: 0,
-          chapterTitle: 'Prolog · Reise durch den Düsterwald',
+          chapterTitle: 'Prolog · Nebelige Tannen-Allee',
           title: 'Weg zur Königsstadt',
           objective:
             this.playerPos.z > 1152
-              ? 'Überwinde den Schluchtspalt mit Sprint [Strg] + Sprung [Leertaste]!'
+              ? 'Überspringe die umgestürzten Tannenstämme mit Sprint [Strg] + Sprung [Leertaste]!'
               : this.playerPos.z > 995 && !this.world.barricade.destroyed
-                ? 'Zerschlage die Dornenbarrikade mit Schwert [LMB] oder [Q] Schattenwelle!'
+                ? 'Zerschlage das Holz- & Felsverhau mit Schwert [LMB] oder [Q] Schattenwelle!'
                 : this.playerPos.z > 830
-                  ? 'Teleportiere dich über die eingestürzte Brücke mit [Shift] + [LMB]!'
-                  : 'Folge der Düsterwald-Straße nach Norden bis zum gewaltigen Südtor!',
+                  ? 'Überquere die Felsenfurt am Waldfluss mit [Strg+Leertaste] oder [Shift] -> [LMB]!'
+                  : 'Folge der Tannen-Allee nach Norden bis zum gewaltigen Südtor!',
           hint: `Noch ca. ${distLeft} m bis zum Südtor · Besiege Banditen unterwegs`,
           current: Math.max(0, Math.min(930, 1345 - Math.round(this.playerPos.z))),
           target: 930,
@@ -2037,13 +2039,18 @@ export class SchattenritterEngine {
       actionType,
     };
 
+    const firstSpeaker = lines[0]?.speaker === 'Kael' ? 'kael' : 'npc';
+    this.audio.playDialogueCue(firstSpeaker);
     this.emitHUD();
   }
 
   public advanceDialogue(): void {
     if (!this.activeDialogue) return;
     if (this.activeDialogue.lineIndex < this.activeDialogue.lines.length - 1) {
-      this.activeDialogue = { ...this.activeDialogue, lineIndex: this.activeDialogue.lineIndex + 1 };
+      const nextIdx = this.activeDialogue.lineIndex + 1;
+      const speaker = this.activeDialogue.lines[nextIdx]?.speaker === 'Kael' ? 'kael' : 'npc';
+      this.audio.playDialogueCue(speaker);
+      this.activeDialogue = { ...this.activeDialogue, lineIndex: nextIdx };
       this.emitHUD();
     } else if (this.activeDialogue.actionType && this.activeDialogue.actionType !== 'none') {
       this.handleDialogueAction();
@@ -2373,20 +2380,20 @@ export class SchattenritterEngine {
       this.emitHUD();
     }
 
-    // Prolog-Hindernisse & Banditen-Tutorials entlang des Düsterwaldes
+    // Prolog-Hindernisse & Banditen-Tutorials entlang der nebligen Tannen-Allee
     if (this.storyStep === 'prologue_forest_journey') {
       if (this.playerPos.z < 1188 && this.playerPos.z > 1152) {
         this.showTutorial(
           'obstacle_chasm',
-          'Hindernis I · Schluchtspalt & Baumstamm',
+          'Hindernis I · Umgestürzte Tannenstämme',
           '[Strg] Sprinten + [Leertaste] Springen',
-          'Nimm Anlauf durch den Düsterwald und springe über den riesigen umgestürzten Stamm!'
+          'Nimm Anlauf auf dem Waldweg und springe über die beiden übereinander liegenden Baumstämme!'
         );
       }
       if (this.playerPos.z < 1112 && this.playerPos.z > 1072) {
         this.showTutorial(
           'combat_bandits',
-          'Banditen-Hinterhalt!',
+          'Banditen-Hinterhalt im Tannenwald!',
           '[LMB] Schwert-Kombo · [E] Schattenvorstoß · [R] Ultimate',
           'Weiche Telegraphen aus, durchbreche Gegner mit [E] und entfessle auf [R] die Domäne der Schatten!'
         );
@@ -2394,22 +2401,22 @@ export class SchattenritterEngine {
       if (this.playerPos.z < 1030 && this.playerPos.z > 995 && !this.world.barricade.destroyed) {
         this.showTutorial(
           'obstacle_barricade',
-          'Hindernis II · Verfluchte Dornenbarrikade',
-          '[Linksklick] oder [Q] Schattenwelle',
-          'Zerschmettere die dornenbewehrte Holzbarrikade mit Schwertschlägen oder schleudere mit [Q] eine Schattenwelle!'
+          'Hindernis II · Dichtes Holz- & Felsverhau',
+          '[Linksklick] Schwert-Kombo oder [Q] Schattenwelle',
+          'Zerschmettere das natürliche Holz- und Felsverhau mit kräftigen Schwertschlägen oder [Q] Schattenwelle!'
         );
       }
       if (this.playerPos.z < 874 && this.playerPos.z > 844) {
         this.showTutorial(
           'obstacle_bridge',
-          'Hindernis III · Eingestürzte Flussbrücke',
-          '[Shift] Zielen -> [Linksklick] Teleport',
-          'Aktiviere mit [Shift] die 0.1× Schatten-Sicht, ziele auf den violetten Ring am Nordufer und klicke links!'
+          'Hindernis III · Waldfluss & Felsenfurt',
+          '[Strg]+[Leertaste] über den Felsen oder [Shift] -> [LMB]',
+          'Springe mit Anlauf auf den mittleren Flussfelsen oder nutze [Shift] -> [Linksklick] zum Schatten-Teleport ans Nordufer!'
         );
       }
 
       // Ankunft vor dem gewaltigen Südtor -> Prolog-End-Cutscene!
-      if (this.playerPos.z <= 416 && Math.abs(this.playerPos.x) < 28) {
+      if (this.playerPos.z <= 424 && Math.abs(this.playerPos.x) < 28) {
         if (document.pointerLockElement === this.canvas) {
           document.exitPointerLock?.();
         }
@@ -2754,6 +2761,18 @@ export class SchattenritterEngine {
 
     if (this.landingSquash > 0.001) {
       this.landingSquash = Math.max(0, this.landingSquash - dt * 4.4);
+    }
+
+    if (!this.isHoverMode && Math.abs(nextZ - 840) < 11.5 && this.world.isWater(nextX, nextZ) && nextY < -0.15) {
+      const safeX = this.world.obstaclePositions.collapsedBridge.x;
+      const safeZ = 855.5;
+      const safeY = this.world.getGroundHeight(safeX, safeZ);
+      nextX = safeX;
+      nextY = safeY;
+      nextZ = safeZ;
+      this.playerVel.set(0, 0, 0);
+      this.isGrounded = true;
+      this.showToast('Im reißenden Waldfluss abgerutscht — versuche Sprint-Sprung [Strg+Leertaste] oder [Shift]!');
     }
 
     this.playerPos.set(nextX, nextY, nextZ);

@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
-import { createSculptedProfileGeometry, loadVRMCharacterFromUrl, type VRMCharacterRig } from './characterSystem';
-import type { BossHUDInfo, BoxCollider, DestructibleBarricade, EnemySpawnPoint, GraphicsQuality } from './types';
+import {
+  createSculptedProfileGeometry,
+  loadVRMCharacterFromUrl,
+  type MedievalOutfitStyle,
+  type VRMCharacterRig,
+} from './characterSystem';
+import type { BanditArchetype, BossHUDInfo, BoxCollider, DestructibleBarricade, EnemySpawnPoint, GraphicsQuality } from './types';
 
 export type EnemyAIState = 'patrol' | 'chase' | 'strafe' | 'windup' | 'attack' | 'recover' | 'stagger' | 'dead';
 
@@ -9,6 +14,10 @@ export interface EnemyEntity {
   id: string;
   name: string;
   zone: 'scouts' | 'bandits' | 'citadel';
+  archetype?: BanditArchetype;
+  attackRange?: number;
+  moveSpeed?: number;
+  attackDamage?: number;
   level: number;
   isBoss: boolean;
   bossPhase: 1 | 2;
@@ -280,48 +289,269 @@ export class CombatAndVFXSystem {
     return Math.max(5, Math.round(count * 0.75));
   }
 
+  private buildBanditBattleAxe(bladeMat: THREE.Material, hiltMat: THREE.Material, outlineMat: THREE.Material): THREE.Group {
+    const weapon = new THREE.Group();
+    const shaft = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: -0.22, rx: 0.025, rz: 0.025 },
+          { y: 0.88, rx: 0.021, rz: 0.021 },
+        ],
+        8
+      ),
+      hiltMat
+    );
+    weapon.add(shaft);
+
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.07), bladeMat);
+    collar.position.set(0, 0.72, 0.01);
+    weapon.add(collar);
+
+    const axeEdge = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.34, 0.24), bladeMat);
+    axeEdge.position.set(0, 0.72, 0.14);
+    axeEdge.rotation.x = 0.08;
+    const axeOut = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.35, 0.25), outlineMat);
+    axeOut.position.copy(axeEdge.position);
+    axeOut.rotation.copy(axeEdge.rotation);
+    weapon.add(axeEdge, axeOut);
+
+    const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 5), bladeMat);
+    backSpike.rotation.x = -Math.PI * 0.5;
+    backSpike.position.set(0, 0.74, -0.09);
+    weapon.add(backSpike);
+    return weapon;
+  }
+
+  private buildBanditDagger(bladeMat: THREE.Material, hiltMat: THREE.Material, outlineMat: THREE.Material): THREE.Group {
+    const weapon = new THREE.Group();
+    const grip = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: -0.08, rx: 0.018, rz: 0.018 },
+          { y: 0.06, rx: 0.017, rz: 0.017 },
+        ],
+        7
+      ),
+      hiltMat
+    );
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.03), bladeMat);
+    guard.position.y = 0.065;
+    const bladeGeo = createSculptedProfileGeometry(
+      [
+        { y: 0.08, rx: 0.024, rz: 0.008 },
+        { y: 0.32, rx: 0.021, rz: 0.007, oz: 0.018 },
+        { y: 0.52, rx: 0.003, rz: 0.002, oz: 0.042 },
+      ],
+      6
+    );
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    const out = new THREE.Mesh(bladeGeo, outlineMat);
+    out.scale.setScalar(1.06);
+    blade.add(out);
+    weapon.add(grip, guard, blade);
+    return weapon;
+  }
+
+  private buildBanditBroadsword(bladeMat: THREE.Material, hiltMat: THREE.Material, outlineMat: THREE.Material): THREE.Group {
+    const weapon = new THREE.Group();
+    const grip = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: -0.18, rx: 0.024, rz: 0.024 },
+          { y: 0.08, rx: 0.02, rz: 0.02 },
+        ],
+        8
+      ),
+      hiltMat
+    );
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.034, 0.044), bladeMat);
+    guard.position.y = 0.085;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), bladeMat);
+    pommel.position.y = -0.2;
+    const bladeGeo = createSculptedProfileGeometry(
+      [
+        { y: 0.1, rx: 0.048, rz: 0.013 },
+        { y: 0.65, rx: 0.042, rz: 0.011 },
+        { y: 1.04, rx: 0.032, rz: 0.009 },
+        { y: 1.24, rx: 0.004, rz: 0.003 },
+      ],
+      6
+    );
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    const out = new THREE.Mesh(bladeGeo, outlineMat);
+    out.scale.setScalar(1.045);
+    blade.add(out);
+    weapon.add(grip, guard, pommel, blade);
+    return weapon;
+  }
+
+  private buildBanditSpear(bladeMat: THREE.Material, hiltMat: THREE.Material, outlineMat: THREE.Material): THREE.Group {
+    const weapon = new THREE.Group();
+    const shaft = new THREE.Mesh(
+      createSculptedProfileGeometry(
+        [
+          { y: -0.45, rx: 0.019, rz: 0.019 },
+          { y: 1.35, rx: 0.017, rz: 0.017 },
+        ],
+        7
+      ),
+      hiltMat
+    );
+    const tipGeo = createSculptedProfileGeometry(
+      [
+        { y: 1.35, rx: 0.022, rz: 0.012 },
+        { y: 1.48, rx: 0.046, rz: 0.011 },
+        { y: 1.76, rx: 0.003, rz: 0.003 },
+      ],
+      6
+    );
+    const tip = new THREE.Mesh(tipGeo, bladeMat);
+    const out = new THREE.Mesh(tipGeo, outlineMat);
+    out.scale.setScalar(1.05);
+    tip.add(out);
+    weapon.add(shaft, tip);
+    return weapon;
+  }
+
   private createEnemyEntity(id: string, spawn: EnemySpawnPoint, index: number): EnemyEntity {
     const isBoss = Boolean(spawn.isBoss);
     const isBandit = spawn.zone === 'bandits';
-    const isBanditBoss = isBandit && (spawn.name.includes('Hauptmann') || spawn.name.includes('Rädelsführer'));
+    const archetypeCycle: BanditArchetype[] = ['axe_brute', 'dagger_skirmisher', 'armored_captain', 'spear_scout'];
+    const archetype: BanditArchetype | undefined = isBandit
+      ? spawn.archetype ??
+        (spawn.name.includes('Hauptmann') || spawn.name.includes('Rädelsführer')
+          ? 'armored_captain'
+          : spawn.name.includes('Späher') || spawn.name.includes('Speer')
+            ? 'spear_scout'
+            : spawn.name.includes('Klinge') || spawn.name.includes('Messer') || spawn.name.includes('Meuchler')
+              ? 'dagger_skirmisher'
+              : archetypeCycle[index % archetypeCycle.length])
+      : undefined;
+
+    const isBanditBoss = isBandit && archetype === 'armored_captain';
     const isLeader = spawn.name.includes('Anführer');
     const isGuard = spawn.name.includes('Wächter');
-    const targetHeight = isBoss
-      ? 2.14
-      : isBanditBoss
-        ? 1.84
-        : isBandit
-          ? 1.76 + (index % 2) * 0.04
-          : isLeader
-            ? 1.88
-            : isGuard
-              ? 1.82
-              : 1.72;
-    const maxHp = isBoss
-      ? 650
-      : isBandit
-        ? isBanditBoss
-          ? 135
-          : 92
-        : spawn.zone === 'citadel'
-          ? 185
-          : isLeader
-            ? 165
-            : isGuard
-              ? 135
-              : 100;
-    const level = isBoss ? 12 : isBandit ? 1 : spawn.zone === 'citadel' ? 9 : isLeader ? 6 : isGuard ? 4 : 3;
+
+    let modelUrl = 'models/enemy_raider.vrm';
+    let targetHeight = 1.72;
+    let bodyWidthScale = 1.0;
+    let outfitStyle: MedievalOutfitStyle = 'shadow_scout';
+    let topColorHex: number | undefined;
+    let bottomColorHex: number | undefined;
+    let accentColorHex: number | undefined;
+    let hairTintHex: number | undefined;
+    let clothingTintHex: number | undefined;
+    let maxHp = 100;
+    let attackDamage = 11;
+    let moveSpeed = 4.25;
+    let attackRange = 2.45;
+
+    if (isBoss) {
+      modelUrl = 'models/npc_male.vrm';
+      targetHeight = 2.14;
+      bodyWidthScale = 1.18;
+      outfitStyle = 'bandit_armored_captain';
+      clothingTintHex = 0x581028;
+      topColorHex = 0x261428;
+      bottomColorHex = 0x18131d;
+      accentColorHex = 0x7c1d3d;
+      hairTintHex = 0x1c1228;
+      maxHp = 650;
+      attackDamage = 17;
+      moveSpeed = 4.45;
+      attackRange = 3.2;
+    } else if (isBandit && archetype) {
+      switch (archetype) {
+        case 'axe_brute':
+          modelUrl = 'models/npc_male.vrm';
+          targetHeight = 1.98;
+          bodyWidthScale = 1.15;
+          outfitStyle = 'bandit_axe_brute';
+          topColorHex = 0x3b2c22;
+          bottomColorHex = 0x26201c;
+          accentColorHex = 0x5c3a21;
+          clothingTintHex = 0x3b2c22;
+          hairTintHex = 0x2c1e16;
+          maxHp = 118;
+          attackDamage = 20;
+          moveSpeed = 3.45;
+          attackRange = 2.65;
+          break;
+        case 'dagger_skirmisher':
+          modelUrl = 'models/enemy_raider.vrm';
+          targetHeight = 1.66;
+          bodyWidthScale = 0.94;
+          outfitStyle = 'bandit_dagger_skirmisher';
+          topColorHex = 0x24282b;
+          bottomColorHex = 0x1a1c1f;
+          accentColorHex = 0x582c2c;
+          clothingTintHex = 0x24282b;
+          hairTintHex = 0x1b1a20;
+          maxHp = 78;
+          attackDamage = 14;
+          moveSpeed = 4.45;
+          attackRange = 2.15;
+          break;
+        case 'armored_captain':
+          modelUrl = 'models/npc_male.vrm';
+          targetHeight = 1.94;
+          bodyWidthScale = 1.12;
+          outfitStyle = 'bandit_armored_captain';
+          topColorHex = 0x2a2328;
+          bottomColorHex = 0x1f1d24;
+          accentColorHex = 0x6b2128;
+          clothingTintHex = 0x2a2328;
+          hairTintHex = 0x221d26;
+          maxHp = 148;
+          attackDamage = 22;
+          moveSpeed = 3.8;
+          attackRange = 2.6;
+          break;
+        case 'spear_scout':
+          modelUrl = 'models/npc_female.vrm';
+          targetHeight = 1.74;
+          bodyWidthScale = 0.98;
+          outfitStyle = 'bandit_spear_scout';
+          topColorHex = 0x2f3b2c;
+          bottomColorHex = 0x242922;
+          accentColorHex = 0x63482e;
+          clothingTintHex = 0x2f3b2c;
+          hairTintHex = 0x3b291d;
+          maxHp = 88;
+          attackDamage = 16;
+          moveSpeed = 4.0;
+          attackRange = 2.95;
+          break;
+      }
+    } else if (spawn.zone === 'citadel') {
+      modelUrl = 'models/npc_male.vrm';
+      targetHeight = 1.92;
+      bodyWidthScale = 1.1;
+      outfitStyle = 'bandit_armored_captain';
+      clothingTintHex = 0x2e1f3a;
+      topColorHex = 0x281e34;
+      bottomColorHex = 0x1c1824;
+      accentColorHex = 0x5c2448;
+      maxHp = 185;
+      attackDamage = 15;
+      moveSpeed = 4.25;
+      attackRange = 2.6;
+    } else {
+      targetHeight = isLeader ? 1.88 : isGuard ? 1.82 : 1.72;
+      bodyWidthScale = isLeader ? 1.09 : isGuard ? 1.06 : 0.99 + (index % 3) * 0.03;
+      outfitStyle = 'shadow_scout';
+      clothingTintHex = isLeader ? 0x4c1d28 : isGuard ? 0x332046 : 0x272a36;
+      topColorHex = isLeader ? 0x461c26 : 0x292d38;
+      bottomColorHex = 0x1a1c22;
+      accentColorHex = isLeader ? 0x6d2b32 : 0x423354;
+      maxHp = isLeader ? 165 : isGuard ? 135 : 100;
+      attackDamage = isLeader ? 14 : 11;
+      moveSpeed = 4.25;
+      attackRange = 2.45;
+    }
+
+    const level = isBoss ? 12 : isBandit ? (isBanditBoss ? 2 : 1) : spawn.zone === 'citadel' ? 9 : isLeader ? 6 : isGuard ? 4 : 3;
     const maxStagger = isBoss ? 220 : isBanditBoss || isLeader ? 80 : 60;
-    const banditTints = [0x4a2518, 0x36241b, 0x5b1d1d];
-    const clothingTintHex = isBoss
-      ? 0x581028
-      : isBandit
-        ? banditTints[index % banditTints.length]
-        : isLeader
-          ? 0x6b1224
-          : isGuard
-            ? 0x3b1d52
-            : undefined;
 
     const group = new THREE.Group();
     group.position.copy(spawn.position);
@@ -345,6 +575,10 @@ export class CombatAndVFXSystem {
       id,
       name: spawn.name,
       zone: spawn.zone,
+      archetype,
+      attackRange,
+      moveSpeed,
+      attackDamage,
       level,
       isBoss,
       bossPhase: 1,
@@ -378,12 +612,17 @@ export class CombatAndVFXSystem {
     entity.ensureLoaded = () => {
       if (loadStarted) return;
       loadStarted = true;
-      void loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
+      void loadVRMCharacterFromUrl(modelUrl, {
         targetHeight,
+        bodyWidthScale,
+        outfitStyle,
+        topColorHex,
+        bottomColorHex,
+        accentColorHex,
         athleticBuild: isBoss,
         rimRole: isBoss ? 'boss' : 'enemy',
         clothingTintHex,
-        hairTintHex: isBoss ? 0x1c1228 : undefined,
+        hairTintHex,
       })
         .then((rig) => {
           if (!rig) return;
@@ -392,47 +631,63 @@ export class CombatAndVFXSystem {
           group.add(rig.wrapper);
 
           const bladeMat = createAnimeToonMaterial({
-            color: isBoss ? 0x3b1c54 : 0x6b707d,
+            color: isBoss ? 0x3b1c54 : archetype === 'spear_scout' || archetype === 'axe_brute' ? 0x5d626e : 0x6b707d,
             emissive: isBoss ? 0x581c87 : 0x000000,
             emissiveIntensity: isBoss ? 0.55 : 0,
-            roughness: 0.32,
+            roughness: 0.36,
             rimColor: isBoss ? 0xf0abfc : 0xffe4e6,
-            rimStrength: isBoss ? 0.72 : 0.48,
+            rimStrength: isBoss ? 0.72 : 0.42,
           });
-          const hiltMat = createAnimeToonMaterial({ color: isBoss ? 0x2a1420 : 0x3b281c, roughness: 0.78 });
-          const weapon = new THREE.Group();
+          const hiltMat = createAnimeToonMaterial({ color: isBoss ? 0x2a1420 : 0x3b281c, roughness: 0.82 });
+          const outlineMat = createOutlineMaterial(0x160f19);
           const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-          weapon.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
-          weapon.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-          if (isBoss) weapon.scale.setScalar(1.28);
 
-          const wGrip = new THREE.Mesh(
-            createSculptedProfileGeometry(
+          const mountHandWeapon = (weapon: THREE.Group, leftHand = false, scale = 1.0) => {
+            weapon.position.set(leftHand ? (isVRM0 ? -0.04 : 0.04) : isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
+            weapon.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+            if (scale !== 1.0) weapon.scale.setScalar(scale);
+            if (leftHand) rig.attachToLeftHand(weapon);
+            else rig.attachToRightHand(weapon);
+          };
+
+          if (archetype === 'axe_brute') {
+            mountHandWeapon(this.buildBanditBattleAxe(bladeMat, hiltMat, outlineMat), false, 1.08);
+          } else if (archetype === 'dagger_skirmisher') {
+            mountHandWeapon(this.buildBanditDagger(bladeMat, hiltMat, outlineMat), false, 1.0);
+            mountHandWeapon(this.buildBanditDagger(bladeMat, hiltMat, outlineMat), true, 0.96);
+          } else if (archetype === 'armored_captain' || isBoss) {
+            mountHandWeapon(this.buildBanditBroadsword(bladeMat, hiltMat, outlineMat), false, isBoss ? 1.24 : 1.04);
+          } else if (archetype === 'spear_scout') {
+            mountHandWeapon(this.buildBanditSpear(bladeMat, hiltMat, outlineMat), false, 1.0);
+          } else {
+            const weapon = new THREE.Group();
+            const wGrip = new THREE.Mesh(
+              createSculptedProfileGeometry(
+                [
+                  { y: -0.14, rx: 0.022, rz: 0.022 },
+                  { y: 0.08, rx: 0.02, rz: 0.02 },
+                ],
+                8
+              ),
+              hiltMat
+            );
+            weapon.add(wGrip);
+            const saberGeo = createSculptedProfileGeometry(
               [
-                { y: -0.14, rx: 0.022, rz: 0.022 },
-                { y: 0.08, rx: 0.02, rz: 0.02 },
+                { y: 0.1, rx: 0.036, rz: 0.012 },
+                { y: 0.55, rx: 0.046, rz: 0.011, oz: 0.025 },
+                { y: 0.92, rx: 0.036, rz: 0.009, oz: 0.075 },
+                { y: 1.12, rx: 0.004, rz: 0.003, oz: 0.11 },
               ],
-              8
-            ),
-            hiltMat
-          );
-          weapon.add(wGrip);
-          const saberGeo = createSculptedProfileGeometry(
-            [
-              { y: 0.1, rx: 0.036, rz: 0.012 },
-              { y: 0.55, rx: 0.046, rz: 0.011, oz: 0.025 },
-              { y: 0.92, rx: 0.036, rz: 0.009, oz: 0.075 },
-              { y: 1.12, rx: 0.004, rz: 0.003, oz: 0.11 },
-            ],
-            6
-          );
-          const saber = new THREE.Mesh(saberGeo, bladeMat);
-          saber.castShadow = false;
-          const saberOut = new THREE.Mesh(saberGeo, createOutlineMaterial(0x160f19));
-          saberOut.scale.setScalar(1.045);
-          saber.add(saberOut);
-          weapon.add(saber);
-          rig.attachToRightHand(weapon);
+              6
+            );
+            const saber = new THREE.Mesh(saberGeo, bladeMat);
+            const saberOut = new THREE.Mesh(saberGeo, outlineMat);
+            saberOut.scale.setScalar(1.045);
+            saber.add(saberOut);
+            weapon.add(saber);
+            mountHandWeapon(weapon, false, 1.0);
+          }
 
           for (const m of rig.bodyMaterials) {
             const matWithCol = m as THREE.Material & { color?: THREE.Color };
@@ -650,10 +905,9 @@ export class CombatAndVFXSystem {
         const bDmg = Math.round(attackPower * mult);
         const destroyed = this.barricade.takeDamage(bDmg);
         const hitPos = this.barricade.position.clone().setY(playerPos.y + 1.15);
-        this.spawnSlashSparks(hitPos, destroyed ? 28 : 14, true);
+        this.spawnSlashSparks(hitPos, destroyed ? 26 : 14, false);
         if (destroyed) {
-          this.spawnShadowBurst(hitPos, 32, true, true);
-          this.spawnShockwave(hitPos.clone().setY(this.barricade.position.y), 6.2, 0x9333ea);
+          this.spawnShockwave(hitPos.clone().setY(this.barricade.position.y), 5.6, 0xb59b78);
         }
         this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
       }
@@ -808,7 +1062,7 @@ export class CombatAndVFXSystem {
       proj.age += worldDt;
       proj.group.position.copy(proj.position);
 
-      // Verfluchte Dornenbarrikade mit Schattenwelle treffen / zerschmettern
+      // Wald- & Felsverhau mit Schattenwelle treffen / zerschmettern
       let hitBarricade = false;
       if (this.barricade && !this.barricade.destroyed) {
         const bc = this.barricade.collider;
@@ -819,8 +1073,8 @@ export class CombatAndVFXSystem {
           hitBarricade = true;
           const bDmg = Math.round(proj.attackPower * 2.6);
           const destroyed = this.barricade.takeDamage(bDmg);
-          this.spawnShadowBurst(proj.position, destroyed ? 34 : 18, true, true);
-          this.spawnShockwave(proj.position.clone().setY(gy + 0.18), destroyed ? 6.4 : 3.2, 0x9333ea);
+          this.spawnSlashSparks(proj.position, destroyed ? 32 : 18, false);
+          this.spawnShockwave(proj.position.clone().setY(gy + 0.18), destroyed ? 6.2 : 3.2, 0xb59b78);
           this.onBarricadeDamaged?.(bDmg, destroyed, proj.position.clone());
         }
       }
@@ -945,7 +1199,7 @@ export class CombatAndVFXSystem {
         const bDmg = Math.round(attackPower * 2.5);
         const destroyed = this.barricade.takeDamage(bDmg);
         const hitPos = this.barricade.position.clone().setY(endPos.y + 1.15);
-        this.spawnSlashSparks(hitPos, destroyed ? 28 : 16, true);
+        this.spawnSlashSparks(hitPos, destroyed ? 28 : 16, false);
         this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
       }
     }
@@ -1048,7 +1302,7 @@ export class CombatAndVFXSystem {
         const bDmg = Math.round(attackPower * 1.4);
         const destroyed = this.barricade.takeDamage(bDmg);
         const hitPos = this.barricade.position.clone().setY(playerPos.y + 1.15);
-        this.spawnSlashSparks(hitPos, destroyed ? 28 : 14, true);
+        this.spawnSlashSparks(hitPos, destroyed ? 28 : 14, false);
         this.onBarricadeDamaged?.(bDmg, destroyed, hitPos);
       }
     }
@@ -1134,7 +1388,7 @@ export class CombatAndVFXSystem {
             : playerPos.z > 400 && playerPos.z < 545;
       const aggroRadius = enemy.isBoss ? 24.0 : enemy.zone === 'citadel' ? 18.0 : enemy.zone === 'bandits' ? 14.5 : 16.0;
       const leashRadius = enemy.isBoss ? 34.0 : enemy.zone === 'bandits' ? 28.0 : 30.0;
-      const attackRange = enemy.isBoss ? 3.2 : 2.45;
+      const attackRange = enemy.isBoss ? 3.2 : (enemy.attackRange ?? 2.45);
       const strafeEnterRange = enemy.isBoss ? 6.4 : 5.4;
 
       let moveSpeed = 0;
@@ -1201,7 +1455,11 @@ export class CombatAndVFXSystem {
             break;
           }
           moveDir.set(toPlayer.x, 0, toPlayer.z).normalize();
-          moveSpeed = enemy.isBoss ? (enemy.bossPhase === 2 ? 5.1 : 4.45) : enemy.zone === 'bandits' ? 3.8 : 4.25;
+          moveSpeed = enemy.isBoss
+            ? enemy.bossPhase === 2
+              ? 5.1
+              : 4.45
+            : (enemy.moveSpeed ?? (enemy.zone === 'bandits' ? 3.8 : 4.25));
           break;
         }
 
@@ -1285,22 +1543,15 @@ export class CombatAndVFXSystem {
                 if (knock.lengthSq() > 0.001) knock.normalize();
                 onPlayerDamaged(enemy.bossPhase === 2 ? 28 : 22, knock);
               }
-            } else if (distToPlayer <= (enemy.isBoss ? 3.5 : 2.9) && Math.abs(playerPos.y - enemy.position.y) < 2.2) {
+            } else if (distToPlayer <= (enemy.isBoss ? 3.5 : attackRange + 0.45) && Math.abs(playerPos.y - enemy.position.y) < 2.2) {
               const knock = new THREE.Vector3(toPlayer.x, 0, toPlayer.z);
               if (knock.lengthSq() > 0.001) knock.normalize();
               const dmg = enemy.isBoss
                 ? enemy.bossPhase === 2
                   ? 22
                   : 17
-                : enemy.zone === 'citadel'
-                  ? 15
-                  : enemy.zone === 'bandits'
-                    ? enemy.name.includes('Hauptmann') || enemy.name.includes('Rädelsführer')
-                      ? 12
-                      : 9
-                    : enemy.name.includes('Anführer')
-                      ? 14
-                      : 11;
+                : (enemy.attackDamage ??
+                    (enemy.zone === 'citadel' ? 15 : enemy.name.includes('Anführer') ? 14 : 11));
               onPlayerDamaged(dmg, knock);
             }
           }

@@ -11,8 +11,10 @@ import {
   createSculptedProfileGeometry,
   createTableHelmetProp,
   loadVRMCharacterFromUrl,
+  type MedievalOutfitStyle,
 } from './characterSystem';
 import type {
+  BanditArchetype,
   BannerRef,
   BoxCollider,
   BridgeZone,
@@ -742,8 +744,6 @@ export function buildWorld(): WorldData {
   const flameInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff099 });
 
   const treeTrunkMat = createAnimeToonMaterial({ color: 0x5c3e26, map: tex.darkTimber.map, roughness: 0.95 });
-  const treeCanopyDarkMat = createAnimeToonMaterial({ color: 0x3b6932, roughness: 0.88, rimColor: 0xffe296, rimStrength: 0.28 });
-  const treeCanopyLightMat = createAnimeToonMaterial({ color: 0x5d8d3b, roughness: 0.85, rimColor: 0xfff0a8, rimStrength: 0.34 });
 
   // Hilfsfunktion für solide Gebäude-Banner (immer +0.38m Abstand von der Mauer, niemals Clipping!)
   const addCastleBanner = (
@@ -805,13 +805,6 @@ export function buildWorld(): WorldData {
     if (Math.hypot(wx - LAKE_CX, wz - LAKE_CZ) < LAKE_R - 0.8) return -0.65;
 
     let h = wz > 495 ? getCountrysideHeight(wx, wz) : 0;
-
-    // Hindernis 1: Steiler Schluchtspalt quer über die Königsstraße (z ≈ 1161) für Sprint + Sprung!
-    const ravineDistZ = Math.abs(wz - 1161.0);
-    if (ravineDistZ < 7.4 && Math.abs(wx - getRoadCenterX(1161.0)) < 28.0) {
-      const chasmMask = 1.0 - smooth01(1.8, 7.4, ravineDistZ);
-      h -= chasmMask * 5.8;
-    }
 
     // Sanft verschmolzenes Panorama-Gebirge im fernen Norden & an den Flanken (KEINE kantigen Low-Poly-Kegel!)
     if (r > 465) {
@@ -950,7 +943,7 @@ export function buildWorld(): WorldData {
       if (i < rSteps) {
         const zNext = THREE.MathUtils.lerp(roadStartZ, roadEndZ, (i + 1) / rSteps);
         const zMid = 0.5 * (z + zNext);
-        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 2.0 && Math.abs(zMid - 1161.0) > 4.6) {
+        if (Math.abs(zMid - RIVER_Z) > RIVER_HALF_W + 2.0) {
           const a = i * 3;
           // Linke Straßenspur + Rechte Straßenspur (3 Vertices breit!)
           rIdx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
@@ -1391,13 +1384,13 @@ export function buildWorld(): WorldData {
       addRadialBridge(`outer_gate_b_${idx}`, 'Festungstor-Brücke', ang, OUTER_MOAT_INNER_R - 2.0, OUTER_MOAT_OUTER_R + 2.0, ISLAND_Y, 0, 0.8, 13.5, false);
     }
 
-    // Alte Steinbrücke über den Aschenfluss — MITTELTEIL EINGESTÜRZT (Hindernis 3: Shift-Teleport über 14m!)
+    // Alte Steinbrücke & felsige Flussfurt über den Aschenfluss (Hindernis 3: Sprint-Sprung oder Shift-Teleport!)
     const rSegs = 8;
     const rSpan = 28.0;
     const cosB = Math.cos(riverBridgeYaw);
     const sinB = Math.sin(riverBridgeYaw);
     for (let i = 0; i < rSegs; i++) {
-      // Nur Nord-Brückenkopf (0,1) und Süd-Brückenkopf (6,7) intakt; Mitte eingestürzt!
+      // Nur Nord-Brückenkopf (0,1) und Süd-Brückenkopf (6,7) intakt; Mitte weggespült!
       if (i >= 2 && i <= 5) continue;
       const t = (i + 0.5) / rSegs;
       const localZ = -14.0 + t * rSpan;
@@ -1410,52 +1403,54 @@ export function buildWorld(): WorldData {
     }
     bridgePierInsts.push({ x: riverBridgeX - sinB * 9.0, y: 0.4, z: RIVER_Z - cosB * 9.0, sx: 12.0, sy: 3.0, sz: 1.8, ry: riverBridgeYaw });
     bridgePierInsts.push({ x: riverBridgeX + sinB * 9.0, y: 0.4, z: RIVER_Z + cosB * 9.0, sx: 12.0, sy: 3.0, sz: 1.8, ry: riverBridgeYaw });
-    // Eingestürzte Trümmer-Blöcke im Aschenfluss
-    for (const [rOffsetZ, rOffsetX, rTilt] of [
-      [-3.8, -1.8, 0.36],
-      [0.4, 2.1, -0.44],
-      [3.9, -1.4, 0.28],
+
+    // Herausstehende geborstene Holzbohlen am Rand beider Brückenköpfe
+    for (const endSign of [-1, 1]) {
+      for (const offX of [-1.8, 0.2, 1.9]) {
+        const pz = endSign * 6.05;
+        const px = riverBridgeX + sinB * pz + cosB * offX;
+        const pzz = RIVER_Z + cosB * pz - sinB * offX;
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.16, 2.2), darkTimberMat);
+        plank.position.set(px, 1.14, pzz);
+        plank.rotation.set(endSign * 0.16, riverBridgeYaw + offX * 0.08, offX * 0.04);
+        worldGroup.add(plank);
+      }
+    }
+
+    // Begehbarer flacher Moos-Felsbrocken in der Flussmitte (für Sprung oder Shift!)
+    {
+      const boulderX = riverBridgeX + sinB * 0.1;
+      const boulderZ = RIVER_Z + cosB * 0.1;
+      const boulderTop = new THREE.Mesh(new THREE.BoxGeometry(5.0, 1.45, 3.4), castleMossyMat);
+      boulderTop.position.set(boulderX, 0.2, boulderZ);
+      boulderTop.rotation.y = riverBridgeYaw;
+      worldGroup.add(boulderTop);
+      walkableMeshes.push(boulderTop);
+
+      const boulderBase = new THREE.Mesh(new THREE.DodecahedronGeometry(2.6, 0), castleRockMat);
+      boulderBase.position.set(boulderX, -0.1, boulderZ);
+      boulderBase.scale.set(1.25, 0.55, 0.95);
+      boulderBase.rotation.y = riverBridgeYaw + 0.4;
+      worldGroup.add(boulderBase);
+    }
+
+    // Spitze Fluss- & Klippenfelsen an den Flanken und im Flussbett
+    for (const [rOffsetZ, rOffsetX, rScaleY] of [
+      [-3.2, -5.2, 1.85],
+      [2.8, -5.8, 2.15],
+      [-2.6, 5.4, 1.95],
+      [3.4, 5.1, 2.25],
+      [-4.1, -2.5, 1.2],
+      [4.0, 2.4, 1.3],
     ] as [number, number, number][]) {
       const rx = riverBridgeX + sinB * rOffsetZ + cosB * rOffsetX;
       const rz = RIVER_Z + cosB * rOffsetZ - sinB * rOffsetX;
-      bridgePierInsts.push({
-        x: rx,
-        y: -0.15,
-        z: rz,
-        sx: 3.8,
-        sy: 1.4,
-        sz: 2.6,
-        ry: riverBridgeYaw + rTilt,
-        rx: rTilt * 0.7,
-        rz: -rTilt * 0.5,
-      });
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.6 * rScaleY, 6), castleRockMat);
+      spire.position.set(rx, -0.25 + rScaleY * 0.72, rz);
+      spire.rotation.set(rOffsetX * 0.05, rOffsetZ, rOffsetX * -0.06);
+      worldGroup.add(spire);
     }
-    // Leuchtender violetter Schatten-Teleport-Zielring auf dem Nord-Brückenkopf (localZ = -9.6)
-    {
-      const tx = riverBridgeX + sinB * -9.6;
-      const tz = RIVER_Z + cosB * -9.6;
-      const targetY = Math.sin(((4.4) / 28.0) * Math.PI) * 1.65 + 0.08;
-      const shiftPad = new THREE.Mesh(
-        new THREE.RingGeometry(1.4, 2.05, 24),
-        new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
-      );
-      shiftPad.rotation.x = -Math.PI / 2;
-      shiftPad.position.set(tx, targetY, tz);
-      worldGroup.add(shiftPad);
-      const shiftBeacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.38, 4.5, 8, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: 0xa855f7,
-          transparent: true,
-          opacity: 0.24,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      shiftBeacon.position.set(tx, targetY + 2.2, tz);
-      worldGroup.add(shiftBeacon);
-    }
+
     heightZones.push({
       minX: riverBridgeX - 20.0,
       maxX: riverBridgeX + 20.0,
@@ -1466,7 +1461,10 @@ export function buildWorld(): WorldData {
         const dz = z - RIVER_Z;
         const localX = dx * cosB - dz * sinB;
         const localZ = dx * sinB + dz * cosB;
-        if (Math.abs(localX) <= 6.2 && Math.abs(localZ) >= 6.4 && Math.abs(localZ) <= 14.5) {
+        if (Math.abs(localX) <= 2.5 && localZ >= -1.6 && localZ <= 1.8) {
+          return 0.92;
+        }
+        if (Math.abs(localX) <= 6.2 && Math.abs(localZ) >= 5.8 && Math.abs(localZ) <= 14.5) {
           const t = THREE.MathUtils.clamp((localZ + 14.5) / 29.0, 0, 1);
           return Math.sin(t * Math.PI) * 1.65;
         }
@@ -1999,7 +1997,7 @@ export function buildWorld(): WorldData {
       addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
     });
 
-    // 6B. KAELS BEGEHBARE ELTERNHÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378)
+    // 6B. BEGEHBARE HÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378 — Eltern-Ära & Kaels Ära)
     {
       const hutX = 0;
       const hutZ = VILLAGE_Z + 28.0; // 1378
@@ -2009,13 +2007,11 @@ export function buildWorld(): WorldData {
       // Holzdielen-Boden (Top y = 0.08) + Eingangsschwelle
       const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
       hutFloor.position.set(hutX, 0.0, hutZ);
-      hutFloor.receiveShadow = true;
       hutGroup.add(hutFloor);
       walkableMeshes.push(hutFloor);
 
       const stoop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.6), woodMat);
       stoop.position.set(hutX, 0.04, hutZ - 4.2);
-      stoop.receiveShadow = true;
       hutGroup.add(stoop);
 
       heightZones.push({
@@ -2026,12 +2022,10 @@ export function buildWorld(): WorldData {
         getHeight: (_x, z) => (z < hutZ - 3.6 ? 0.04 : 0.08),
       });
 
-      // Solide Fachwerkwände + offene 2.5m Türöffnung im Norden (z = 1374.4)
+      // Solide Fachwerkwände + Türpfosten + saubere Türöffnung im Norden (z = 1374.45)
       const addHutWall = (wx: number, wy: number, wz: number, ww: number, wh: number, wd: number, addCol = true) => {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), plasterCreamMat);
         wall.position.set(wx, wy, wz);
-        wall.castShadow = true;
-        wall.receiveShadow = true;
         hutGroup.add(wall);
         cameraObstacleMeshes.push(wall);
         if (addCol) colliders.push(createBoxCollider(wx, wy, wz, ww, wh, wd));
@@ -2039,11 +2033,17 @@ export function buildWorld(): WorldData {
       addHutWall(hutX - 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Westwand
       addHutWall(hutX + 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Ostwand
       addHutWall(hutX, 1.85, hutZ + 3.55, 8.4, 3.6, 0.28); // Südwand
-      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West
-      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost
-      addHutWall(hutX, 3.15, hutZ - 3.55, 2.6, 1.0, 0.28, false); // Türsturz
+      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West (bis x=-1.275)
+      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost (ab x=+1.275)
+      addHutWall(hutX, 3.18, hutZ - 3.55, 2.6, 0.96, 0.28, false); // Türsturz (Unterkante y=2.70)
 
-      // Eckbalken & Dachsparren
+      for (const jSide of [-1, 1]) {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.13, 2.64, 0.34), darkTimberMat);
+        jamb.position.set(hutX + jSide * 1.21, 1.4, hutZ - 3.55);
+        hutGroup.add(jamb);
+      }
+
+      // Eckbalken
       for (const sx of [-4.08, 4.08]) {
         for (const sz of [hutZ - 3.52, hutZ + 3.52]) {
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.65, 0.32), darkTimberMat);
@@ -2052,107 +2052,230 @@ export function buildWorld(): WorldData {
         }
       }
 
-      // Scharnier-Haustür (Schwingt in Akt 3 auf / steht im Gameplay offen!)
+      // Echte Scharnier-Haustür: Drehpunkt exakt am Innen-Westpfosten, schwingt nach innen (+Z) ohne Wand-Clipping!
       const doorPivot = new THREE.Group();
       doorPivot.userData.noMerge = true;
-      doorPivot.position.set(-1.18, 0.08, hutZ - 3.55);
-      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.55, 0.14), darkTimberMat);
-      doorLeaf.position.set(1.15, 1.28, 0);
-      doorLeaf.castShadow = true;
+      doorPivot.position.set(-1.14, 0.08, hutZ - 3.4);
+      const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.26, 2.55, 0.1), woodMat);
+      doorLeaf.position.set(1.13, 1.275, -0.05);
       doorPivot.add(doorLeaf);
-      doorPivot.rotation.y = -1.35;
+      for (const barY of [0.55, 1.95]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.12, 0.13), ironMat);
+        strap.position.set(1.13, barY, -0.05);
+        doorPivot.add(strap);
+      }
+      const doorHandle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.2), goldMat);
+      doorHandle.position.set(2.04, 1.15, -0.05);
+      doorPivot.add(doorHandle);
+      doorPivot.rotation.y = -1.48;
       hutGroup.add(doorPivot);
 
-      // Stroh-Giebeldach über der Hütte (hoch genug für Innenkamera)
+      // Stroh-Giebeldach über der Hütte
       const hutRoofL = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
       hutRoofL.position.set(hutX, 4.45, hutZ - 1.9);
       hutRoofL.rotation.x = 0.44;
-      hutRoofL.castShadow = true;
       hutGroup.add(hutRoofL);
       const hutRoofR = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
       hutRoofR.position.set(hutX, 4.45, hutZ + 1.9);
       hutRoofR.rotation.x = -0.44;
-      hutRoofR.castShadow = true;
       hutGroup.add(hutRoofR);
 
-      // Großer Holzkasten / Kleiderschrank (links hinten, für Akt 2 & Akt 3 Kastenschlitz-POV!)
-      const wardrobePos = new THREE.Vector3(-2.6, 0.08, hutZ + 0.4);
-      const cabW = 1.45;
-      const cabH = 2.05;
-      const cabD = 1.2;
-      const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.12), darkTimberMat);
-      cabBack.position.set(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z + cabD / 2);
-      hutGroup.add(cabBack);
-      const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.12, cabD), darkTimberMat);
+      // -----------------------------------------------------------------------
+      // ÄRA A: ELTERN-HÜTTE (für Intro Akte 1-3: Schrank an Südwand, Kamin an Ostwand!)
+      // -----------------------------------------------------------------------
+      const parentsInteriorGroup = new THREE.Group();
+      parentsInteriorGroup.userData.noMerge = true;
+      hutGroup.add(parentsInteriorGroup);
+
+      // Großer Doppeltür-Holzkasten mittig an der Südwand -> direkte, freie Sichtlinie auf Raummitte & Haustür!
+      const wardrobePos = new THREE.Vector3(-0.2, 0.08, hutZ + 2.74);
+      const cabW = 1.48;
+      const cabH = 2.1;
+      const cabD = 0.9;
+      const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.1), darkTimberMat);
+      cabBack.position.set(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z + cabD / 2 - 0.04);
+      parentsInteriorGroup.add(cabBack);
+      const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.08, 0.12, cabD + 0.06), darkTimberMat);
       cabTop.position.set(wardrobePos.x, wardrobePos.y + cabH, wardrobePos.z);
-      hutGroup.add(cabTop);
+      parentsInteriorGroup.add(cabTop);
+      const cabBase = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.08, cabD), darkTimberMat);
+      cabBase.position.set(wardrobePos.x, wardrobePos.y + 0.04, wardrobePos.z);
+      parentsInteriorGroup.add(cabBase);
       for (const s of [-1, 1]) {
-        const cabSide = new THREE.Mesh(new THREE.BoxGeometry(0.12, cabH, cabD), darkTimberMat);
-        cabSide.position.set(wardrobePos.x + s * (cabW / 2 - 0.06), wardrobePos.y + cabH / 2, wardrobePos.z);
-        hutGroup.add(cabSide);
+        const cabSide = new THREE.Mesh(new THREE.BoxGeometry(0.1, cabH, cabD), darkTimberMat);
+        cabSide.position.set(wardrobePos.x + s * (cabW / 2 - 0.05), wardrobePos.y + cabH / 2, wardrobePos.z);
+        parentsInteriorGroup.add(cabSide);
       }
+
       const cabinetDoorPivot = new THREE.Group();
       cabinetDoorPivot.userData.noMerge = true;
-      cabinetDoorPivot.position.set(wardrobePos.x - cabW / 2 + 0.08, wardrobePos.y, wardrobePos.z - cabD / 2);
-      const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.46, cabH - 0.12, 0.1), woodMat);
-      cabDoorL.position.set(cabW * 0.23, cabH / 2, 0);
+      cabinetDoorPivot.position.set(wardrobePos.x - 0.66, wardrobePos.y, wardrobePos.z - cabD / 2 + 0.04);
+      const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
+      cabDoorL.position.set(0.325, cabH / 2, 0);
       cabinetDoorPivot.add(cabDoorL);
-      hutGroup.add(cabinetDoorPivot);
-      const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.46, cabH - 0.12, 0.1), woodMat);
-      cabDoorR.position.set(wardrobePos.x + cabW * 0.24, wardrobePos.y + cabH / 2, wardrobePos.z - cabD / 2);
-      hutGroup.add(cabDoorR);
-      colliders.push(createBoxCollider(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z, cabW, cabH, cabD));
+      const cabHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
+      cabHandleL.position.set(0.58, 1.05, -0.02);
+      cabinetDoorPivot.add(cabHandleL);
+      parentsInteriorGroup.add(cabinetDoorPivot);
 
-      // Holztisch rechts vorne + Helm darauf (für Akt 5)
-      const helmetTablePos = new THREE.Vector3(1.55, 0.08, hutZ - 1.15);
-      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 1.05), woodMat);
-      tableTop.position.set(helmetTablePos.x, helmetTablePos.y + 0.78, helmetTablePos.z);
-      tableTop.castShadow = true;
-      hutGroup.add(tableTop);
-      for (const lx of [-0.72, 0.72]) {
-        for (const lz of [-0.42, 0.42]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.76, 0.1), darkTimberMat);
-          leg.position.set(helmetTablePos.x + lx, helmetTablePos.y + 0.38, helmetTablePos.z + lz);
-          hutGroup.add(leg);
+      const cabinetRightDoorPivot = new THREE.Group();
+      cabinetRightDoorPivot.userData.noMerge = true;
+      cabinetRightDoorPivot.position.set(wardrobePos.x + 0.66, wardrobePos.y, wardrobePos.z - cabD / 2 + 0.04);
+      const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
+      cabDoorR.position.set(-0.325, cabH / 2, 0);
+      cabinetRightDoorPivot.add(cabDoorR);
+      const cabHandleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
+      cabHandleR.position.set(-0.58, 1.05, -0.02);
+      cabinetRightDoorPivot.add(cabHandleR);
+      parentsInteriorGroup.add(cabinetRightDoorPivot);
+
+      // Gemauerter Steinkamin an der Ostwand für klares warmes Licht in Raummitte
+      const hearthPos = new THREE.Vector3(2.95, 1.15, hutZ - 0.35);
+      const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.24, 1.95), castleRockMat);
+      hearthBase.position.set(3.48, 0.2, hutZ - 0.35);
+      const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.5, 1.65), castleMossyMat);
+      hearthHood.position.set(3.58, 2.45, hutZ - 0.35);
+      for (const zSide of [-0.68, 0.68]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.36), castleRockMat);
+        pillar.position.set(3.55, 0.82, hutZ - 0.35 + zSide);
+        parentsInteriorGroup.add(pillar);
+      }
+      const fireOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.65, 6), flameOuterMat);
+      fireOuter.position.set(3.38, 0.62, hutZ - 0.35);
+      const fireInner = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), flameInnerMat);
+      fireInner.position.set(3.36, 0.56, hutZ - 0.35);
+      parentsInteriorGroup.add(hearthBase, hearthHood, fireOuter, fireInner);
+
+      // Gewebter Teppich in der Raummitte
+      const rugMat = createAnimeToonMaterial({ color: 0x6b2c2a, roughness: 0.94 });
+      const centerRug = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.025, 2.6), rugMat);
+      centerRug.position.set(0, 0.095, hutZ - 0.25);
+      parentsInteriorGroup.add(centerRug);
+
+      // Elterntisch + Kerze an der Westwand (komplett aus der Tür- & Kastensichtlinie)
+      const pTable = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 1.75), woodMat);
+      pTable.position.set(-2.95, 0.86, hutZ - 0.45);
+      parentsInteriorGroup.add(pTable);
+      for (const lx of [-0.4, 0.4]) {
+        for (const lz of [-0.72, 0.72]) {
+          const pLeg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.09), darkTimberMat);
+          pLeg.position.set(-2.95 + lx, 0.46, hutZ - 0.45 + lz);
+          parentsInteriorGroup.add(pLeg);
         }
       }
-      colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.75, 0.9, 1.1));
+      const pCandle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 7), plasterCreamMat);
+      pCandle.position.set(-2.85, 1.0, hutZ - 0.4);
+      const pFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), flameInnerMat);
+      pFlame.position.set(-2.85, 1.13, hutZ - 0.4);
+      parentsInteriorGroup.add(pCandle, pFlame);
 
+      // Elternbett in der Südost-Ecke
+      const pBed = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.36, 2.1), darkTimberMat);
+      pBed.position.set(2.65, 0.26, hutZ + 2.2);
+      const pQuilt = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.14, 1.9), rugMat);
+      pQuilt.position.set(2.65, 0.48, hutZ + 2.2);
+      parentsInteriorGroup.add(pBed, pQuilt);
+
+      // -----------------------------------------------------------------------
+      // ÄRA B: KAELS EIGENE WANDERER-HÜTTE (10.000 Jahre später, eigener Grundriss!)
+      // -----------------------------------------------------------------------
+      const kaelInteriorGroup = new THREE.Group();
+      kaelInteriorGroup.userData.noMerge = true;
+      hutGroup.add(kaelInteriorGroup);
+
+      // Rüstungs- & Helm-Tisch im Nordosten (x=+1.72, z=hutZ-1.55, Tischplatte Top y = 0.92)
+      const helmetTablePos = new THREE.Vector3(1.72, 0.08, hutZ - 1.55);
+      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.12, 0.96), woodMat);
+      tableTop.position.set(helmetTablePos.x, helmetTablePos.y + 0.78, helmetTablePos.z);
+      kaelInteriorGroup.add(tableTop);
+      for (const lx of [-0.68, 0.68]) {
+        for (const lz of [-0.38, 0.38]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.76, 0.1), darkTimberMat);
+          leg.position.set(helmetTablePos.x + lx, helmetTablePos.y + 0.38, helmetTablePos.z + lz);
+          kaelInteriorGroup.add(leg);
+        }
+      }
+      colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.7, 0.9, 1.02));
+
+      // Helm exakt bündig auf dem Tisch (Helm-Origin 0.142m über Hals-Kettenabschluss)
+      const tableHelmHomePos = new THREE.Vector3(1.56, 0.92 + 0.142, hutZ - 1.32);
+      const tableHelmHomeRotY = 0.28;
       const tableHelmetProp = createTableHelmetProp();
       tableHelmetProp.userData.noMerge = true;
-      tableHelmetProp.position.set(helmetTablePos.x - 0.24, helmetTablePos.y + 0.96, helmetTablePos.z);
-      tableHelmetProp.rotation.y = -0.35;
-      hutGroup.add(tableHelmetProp);
+      tableHelmetProp.position.copy(tableHelmHomePos);
+      tableHelmetProp.rotation.y = tableHelmHomeRotY;
+      tableHelmetProp.visible = false;
+      kaelInteriorGroup.add(tableHelmetProp);
 
-      // Warme Kerze auf dem Tisch
-      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.2, 7), plasterCreamMat);
-      candle.position.set(helmetTablePos.x + 0.5, helmetTablePos.y + 0.94, helmetTablePos.z - 0.22);
-      hutGroup.add(candle);
-      const candleFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), flameInnerMat);
-      candleFlame.position.set(helmetTablePos.x + 0.5, helmetTablePos.y + 1.08, helmetTablePos.z - 0.22);
-      hutGroup.add(candleFlame);
+      // Warme Eisen-Laterne neben dem Helm auf dem Tisch
+      const lanternPos = new THREE.Vector3(2.24, 1.32, hutZ - 1.7);
+      const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), ironMat);
+      lanternBase.position.set(2.24, 1.03, hutZ - 1.72);
+      const lanternGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), flameInnerMat);
+      lanternGlow.position.set(2.24, 1.15, hutZ - 1.72);
+      const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.1, 6), ironMat);
+      lanternCap.position.set(2.24, 1.24, hutZ - 1.72);
+      kaelInteriorGroup.add(lanternBase, lanternGlow, lanternCap);
 
-      // Einfaches Strohbett in der Südwest-Ecke
-      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 2.2), darkTimberMat);
-      bedFrame.position.set(-2.6, 0.25, hutZ + 2.0);
-      hutGroup.add(bedFrame);
-      const strawMat = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.14, 2.0), thatchRoofMat);
-      strawMat.position.set(-2.6, 0.45, hutZ + 2.0);
-      hutGroup.add(strawMat);
-      colliders.push(createBoxCollider(-2.6, 0.35, hutZ + 2.0, 1.5, 0.8, 2.3));
+      // Schlichte Pritsche an der Südost-Wand
+      const kCot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.32, 2.15), darkTimberMat);
+      kCot.position.set(2.85, 0.24, hutZ + 1.55);
+      const kBlanket = new THREE.Mesh(
+        new THREE.BoxGeometry(1.2, 0.12, 1.95),
+        createAnimeToonMaterial({ color: 0x2c323d, roughness: 0.92 })
+      );
+      kBlanket.position.set(2.85, 0.44, hutZ + 1.55);
+      kaelInteriorGroup.add(kCot, kBlanket);
+      colliders.push(createBoxCollider(2.85, 0.35, hutZ + 1.55, 1.4, 0.8, 2.22));
+
+      // Waffenständer & Reise-Truhe entlang der Westwand (komplett anders als das Elternhaus)
+      const rackStand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.65, 1.25), darkTimberMat);
+      rackStand.position.set(-3.15, 0.9, hutZ + 0.85);
+      const kChest = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.56, 1.3), woodMat);
+      kChest.position.set(-2.95, 0.36, hutZ + 2.45);
+      const kBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.88, 9), darkTimberMat);
+      kBarrel.position.set(-2.95, 0.52, hutZ - 0.65);
+      kaelInteriorGroup.add(rackStand, kChest, kBarrel);
+      colliders.push(createBoxCollider(-3.05, 0.8, hutZ + 1.4, 1.2, 1.8, 3.6));
+
+      const kMat = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.35, 1.35, 0.024, 14),
+        createAnimeToonMaterial({ color: 0x3b3530, roughness: 0.95 })
+      );
+      kMat.position.set(0.2, 0.092, hutZ + 0.45);
+      kaelInteriorGroup.add(kMat);
+
+      const setEra = (era: 'parents' | 'kael') => {
+        parentsInteriorGroup.visible = era === 'parents';
+        kaelInteriorGroup.visible = era === 'kael';
+      };
+      setEra('kael');
 
       kaelHut = {
         center: new THREE.Vector3(hutX, 0.08, hutZ),
-        interiorSpawn: new THREE.Vector3(hutX + 0.4, 0.08, hutZ + 0.2),
+        interiorSpawn: new THREE.Vector3(0.35, 0.08, hutZ + 0.45),
         doorPivot,
         cabinetDoorPivot,
+        cabinetRightDoorPivot,
         cabinetPos: wardrobePos,
         tableHelmProp: tableHelmetProp,
+        tableHelmHomePos,
+        tableHelmHomeRotY,
+        hearthPos,
+        lanternPos,
         doorOpen: true,
-        setDoorOpen: (open: boolean) => {
-          kaelHut.doorOpen = open;
-          doorPivot.rotation.y = open ? -1.38 : 0;
+        setDoorAngle: (radians: number) => {
+          doorPivot.rotation.y = radians;
+          kaelHut.doorOpen = Math.abs(radians) > 0.35;
         },
+        setDoorOpen: (open: boolean) => {
+          kaelHut.setDoorAngle(open ? -1.48 : 0);
+        },
+        setCabinetOpen: (leftRad: number, rightRad: number) => {
+          cabinetDoorPivot.rotation.y = leftRad;
+          cabinetRightDoorPivot.rotation.y = rightRad;
+        },
+        setEra,
       };
     }
 
@@ -2392,57 +2515,75 @@ export function buildWorld(): WorldData {
       spawnWorldPickup(iId, amt, new THREE.Vector3(px, sampleTerrainMeshHeight(px, pz), pz));
     }
 
-    // 6E. HINDERNIS 1: UMGESTÜRZTER RIESENBAUM & SCHLUCHTSPALT (z ≈ 1161, Sprint + Sprung!)
+    // 6E. HINDERNIS 1: ZWEI ÜBEREINANDER LIEGENDE UMGESTÜRZTE TANNENSTÄMME (z ≈ 1166, Sprint + Sprung!)
     {
-      const rz = 1161.0;
-      const rx = getRoadCenterX(rz);
-      const rYaw = Math.atan2(getRoadCenterX(rz + 4) - getRoadCenterX(rz - 4), 8);
       const logZ = 1166.0;
       const logX = getRoadCenterX(logZ);
+      const rYaw = Math.atan2(getRoadCenterX(logZ + 4) - getRoadCenterX(logZ - 4), 8);
+      const cosL = Math.cos(rYaw);
+      const sinL = Math.sin(rYaw);
       const edgeY = sampleTerrainMeshHeight(logX, logZ);
 
-      // Umgestürzter knorriger Riesenstamm über den südlichen Rand des Spalts
-      const fallenLog = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.78, 17.5, 9), darkTimberMat);
-      fallenLog.rotation.order = 'YXZ';
-      fallenLog.rotation.y = rYaw;
-      fallenLog.rotation.z = Math.PI / 2;
-      fallenLog.position.set(logX, edgeY + 0.56, logZ);
-      fallenLog.castShadow = true;
-      fallenLog.receiveShadow = true;
-      worldGroup.add(fallenLog);
-      colliders.push(createBoxCollider(logX, edgeY + 0.52, logZ, 16.5, 1.05, 1.45));
+      // Unterer schwerer Tannen-Baumstamm quer über den Pfad
+      const fallenLogLower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 17.5, 9), treeTrunkMat);
+      fallenLogLower.rotation.order = 'YXZ';
+      fallenLogLower.rotation.y = rYaw;
+      fallenLogLower.rotation.z = Math.PI / 2;
+      fallenLogLower.position.set(logX + sinL * 0.14, edgeY + 0.42, logZ + cosL * 0.14);
+      worldGroup.add(fallenLogLower);
 
-      // Leuchtende Wind-/Sprung-Rune als visuelle Hilfestellung vor dem Stamm
-      const leapRune = new THREE.Mesh(
-        new THREE.RingGeometry(1.1, 1.55, 24),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
-      );
-      leapRune.rotation.x = -Math.PI / 2;
-      leapRune.position.set(getRoadCenterX(1171.0), sampleTerrainMeshHeight(getRoadCenterX(1171.0), 1171.0) + 0.1, 1171.0);
-      worldGroup.add(leapRune);
+      // Zweiter umgestürzter Tannenstamm exakt darüber gestapelt (klare Sprunghöhe ~1.22m!)
+      const fallenLogUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 16.5, 9), darkTimberMat);
+      fallenLogUpper.rotation.order = 'YXZ';
+      fallenLogUpper.rotation.y = rYaw + 0.03;
+      fallenLogUpper.rotation.z = Math.PI / 2;
+      fallenLogUpper.position.set(logX - sinL * 0.12, edgeY + 0.94, logZ - cosL * 0.12);
+      worldGroup.add(fallenLogUpper);
+      walkableMeshes.push(fallenLogUpper);
 
-      // Flankierende Canyon-Felsen rechts & links, plus Ausstiegs-Steinstufen falls man in die Schlucht fällt
-      for (const side of [-1, 1]) {
-        const fx = rx + side * 11.5;
-        const fRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.8, 0), castleRockMat);
-        fRock.position.set(fx, edgeY + 1.8, rz);
-        fRock.scale.set(1.4, 1.6, 2.2);
-        fRock.castShadow = true;
-        worldGroup.add(fRock);
-        colliders.push(createBoxCollider(fx, edgeY + 2.0, rz, 7.2, 7.0, 12.0));
+      // Abgebrochene Äste & verwurzelter Moos-Stumpf am Rand (kein Umgehen, rein natürlich)
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 1.35, 8), treeTrunkMat);
+      stump.position.set(logX - cosL * 8.9, edgeY + 0.62, logZ + sinL * 8.9);
+      worldGroup.add(stump);
+      for (const bSide of [-6.4, -3.2, 2.8, 6.2]) {
+        const branch = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.45, 5), darkTimberMat);
+        branch.position.set(logX + cosL * bSide, edgeY + 1.05, logZ - sinL * bSide);
+        branch.rotation.set(bSide > 0 ? 0.65 : -0.65, rYaw, bSide * 0.2);
+        worldGroup.add(branch);
       }
-      // Kletterstufen aus flachen Felsen auf der Südost-Seite für sicheres Entkommen aus der Schlucht
-      for (let st = 0; st < 3; st++) {
-        const sx = rx - 4.2 + st * 2.2;
-        const sz = rz + 1.5 + st * 1.8;
-        const sy = sampleTerrainMeshHeight(sx, sz);
-        const stepRock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 2.2), castleRockMat);
-        stepRock.position.set(sx, sy + 0.45, sz);
-        worldGroup.add(stepRock);
+
+      colliders.push(createBoxCollider(logX, edgeY + 0.61, logZ, 16.2, 1.22, 1.65, true));
+      heightZones.push({
+        minX: logX - 9.5,
+        maxX: logX + 9.5,
+        minZ: logZ - 2.4,
+        maxZ: logZ + 2.4,
+        getHeight: (x, z) => {
+          const dx = x - logX;
+          const dz = z - logZ;
+          const lx = dx * cosL - dz * sinL;
+          const lz = dx * sinL + dz * cosL;
+          if (Math.abs(lx) <= 8.2 && Math.abs(lz) <= 0.88) {
+            return sampleTerrainMeshHeight(x, z) + 1.22;
+          }
+          return -999;
+        },
+      });
+
+      // Flankierende moosige Wald-Felsblöcke rechts & links
+      for (const side of [-1, 1]) {
+        const fx = logX + cosL * side * 10.6;
+        const fz = logZ - sinL * side * 10.6;
+        const fy = sampleTerrainMeshHeight(fx, fz);
+        const fRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.3, 0), castleMossyMat);
+        fRock.position.set(fx, fy + 1.5, fz);
+        fRock.scale.set(1.25, 1.45, 1.6);
+        worldGroup.add(fRock);
+        colliders.push(createBoxCollider(fx, fy + 1.8, fz, 6.0, 5.5, 6.5));
       }
     }
 
-    // 6F. HINDERNIS 2: VERFLUCHTE HOLZ- & DORNENBARRIKADE (z = 1005, zerstörbar per Schwert / Q!)
+    // 6F. HINDERNIS 2: DICHTES HOLZ-, GESTRÜPP- & FELSBROCKEN-VERHAU (z = 1005, zerstörbar per Schwert / Q!)
     {
       const bz = 1005.0;
       const bx = getRoadCenterX(bz);
@@ -2455,53 +2596,73 @@ export function buildWorld(): WorldData {
       barGroup.rotation.y = bYaw;
 
       const visualGroup = new THREE.Group();
-      const curseMat = createAnimeToonMaterial({
-        color: 0x3b0764,
-        emissive: 0x9333ea,
-        emissiveIntensity: 0.72,
-        rimColor: 0xe9d5ff,
-        rimStrength: 0.85,
+      const brushMat = createAnimeToonMaterial({
+        color: 0x2a3b2c,
+        roughness: 0.92,
+        rimColor: 0x5c7264,
+        rimStrength: 0.2,
       });
 
-      // Gekreuzte schwere Palisaden-Pfähle & Dornenranken über den gesamten Weg
-      for (let s = -6.0; s <= 6.0; s += 1.5) {
-        const stakeL = new THREE.Mesh(new THREE.ConeGeometry(0.24, 3.2, 6), darkTimberMat);
-        stakeL.position.set(s, 1.35, -0.35);
-        stakeL.rotation.set(0.45, 0, (s % 2) * 0.14);
-        stakeL.castShadow = true;
+      // Schweres natürliches Holzverhau, spitze trockene Äste & verschränkte Stämme
+      for (let s = -5.8; s <= 5.8; s += 1.45) {
+        const stakeL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 3.0, 6), darkTimberMat);
+        stakeL.position.set(s, 1.25, -0.35);
+        stakeL.rotation.set(0.48, 0, (s % 2) * 0.16);
         visualGroup.add(stakeL);
 
-        const stakeR = new THREE.Mesh(new THREE.ConeGeometry(0.22, 3.0, 6), woodMat);
-        stakeR.position.set(s + 0.55, 1.25, 0.42);
-        stakeR.rotation.set(-0.42, 0, -0.15);
-        stakeR.castShadow = true;
+        const stakeR = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 2.8, 6), woodMat);
+        stakeR.position.set(s + 0.45, 1.15, 0.42);
+        stakeR.rotation.set(-0.44, 0, -0.18);
         visualGroup.add(stakeR);
 
-        const thorn = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.08, 6, 12), curseMat);
-        thorn.position.set(s * 0.85, 1.1 + (Math.abs(s) % 1.2) * 0.4, 0);
-        thorn.rotation.set(s * 0.4, s * 0.3, 0.25);
-        visualGroup.add(thorn);
+        const bough = new THREE.Mesh(new THREE.DodecahedronGeometry(0.82, 0), brushMat);
+        bough.position.set(s * 0.9, 0.85 + (Math.abs(s) % 1.1) * 0.35, (s % 2) * 0.25);
+        bough.scale.set(1.25, 0.82, 1.1);
+        bough.rotation.set(s * 0.35, s * 0.5, 0.2);
+        visualGroup.add(bough);
       }
-      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.48, 0.52), darkTimberMat);
-      crossBeam.position.set(0, 1.25, 0);
-      crossBeam.castShadow = true;
-      visualGroup.add(crossBeam);
+      const crossLog = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 13.4, 8), darkTimberMat);
+      crossLog.rotation.z = Math.PI / 2;
+      crossLog.position.set(0, 1.18, 0);
+      visualGroup.add(crossLog);
+
+      // Zerklüfteter Felsblock in der Wegmitte zwischen den Stämmen
+      const centerBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 0), castleRockMat);
+      centerBoulder.position.set(-0.4, 1.1, 0.1);
+      centerBoulder.scale.set(1.45, 1.05, 1.25);
+      centerBoulder.rotation.set(0.25, 0.7, 0.15);
+      visualGroup.add(centerBoulder);
+
+      const mossSlab = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1, 0), castleMossyMat);
+      mossSlab.position.set(2.2, 0.85, -0.2);
+      mossSlab.scale.set(1.3, 0.88, 1.1);
+      visualGroup.add(mossSlab);
 
       barGroup.add(visualGroup);
 
-      // Zersplitterte Überreste (zunächst unsichtbar, nach Zerstörung sichtbar)
+      // Natürliche zerschmetterte Holzsplitter & Felsbrocken (nach Zerstörung sichtbar)
       const rubbleGroup = new THREE.Group();
       rubbleGroup.visible = false;
       for (let s = -5.5; s <= 5.5; s += 1.8) {
-        const shard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.22, 0.42), darkTimberMat);
-        shard.position.set(s, 0.12, (s % 2) * 0.5);
+        const shard = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.2, 0.38), darkTimberMat);
+        shard.position.set(s, 0.1, (s % 2) * 0.55);
         shard.rotation.y = s * 0.7;
         rubbleGroup.add(shard);
+      }
+      for (const [rx, rz] of [
+        [-1.8, 0.65],
+        [1.1, -0.75],
+        [2.9, 0.5],
+      ] as [number, number][]) {
+        const rockChunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), castleRockMat);
+        rockChunk.position.set(rx, 0.22, rz);
+        rockChunk.scale.set(1.2, 0.65, 1.0);
+        rubbleGroup.add(rockChunk);
       }
       barGroup.add(rubbleGroup);
       worldGroup.add(barGroup);
 
-      // Unpassierbare Fels-Flanken neben der Barrikade
+      // Unpassierbare Fels-Flanken neben dem Verhau
       for (const side of [-1, 1]) {
         const rxSide = bx + Math.cos(bYaw) * side * 9.8;
         const rzSide = bz - Math.sin(bYaw) * side * 9.8;
@@ -2869,7 +3030,7 @@ export function buildWorld(): WorldData {
   );
   worldGroup.add(boatHullInst, boatMastInst, boatSailInst);
 
-  // Volumetrische Sonnenlicht-Strahlen (God-Rays: Thronsaal, Skyline & Waldsee, 1 Draw-Call!)
+  // Volumetrische Sonnenlicht-Strahlen (God-Rays: Thronsaal, Skyline, Waldsee & Tannen-Allee, 1 Draw-Call!)
   const godRayMat = createGodRayMaterial();
   const godRayInsts: InstanceTransform[] = [
     { x: -11.5, y: CASTLE_TIER2_Y + 13.0, z: -22, sx: 6.4, sy: 25.0, sz: 6.4, ry: 0.15, rz: -0.34, rx: 0.1 },
@@ -2885,8 +3046,23 @@ export function buildWorld(): WorldData {
     { x: LAKE_CX + 6, y: 16.0, z: LAKE_CZ - 4, sx: 8.5, sy: 28.0, sz: 8.5, ry: 0.15, rz: -0.24, rx: 0.16 },
     { x: -14, y: 15.5, z: VILLAGE_Z + 4, sx: 7.5, sy: 26.0, sz: 7.5, ry: -0.1, rz: -0.22, rx: 0.16 },
     { x: 12, y: 15.5, z: VILLAGE_Z - 6, sx: 7.5, sy: 26.0, sz: 7.5, ry: 0.1, rz: -0.22, rx: 0.16 },
-    { x: 0, y: 18.0, z: 1055, sx: 10.0, sy: 34.0, sz: 10.0, ry: 0, rz: -0.22, rx: 0.16 },
   ];
+  // Durch Tannenwipfel brechende Nebel-Lichtschächte entlang des gesamten Waldpfads
+  for (let gz = 535; gz <= 1255; gz += 60) {
+    const gx = getRoadCenterX(gz) + ((gz % 120 === 55 ? -1 : 1) * 2.4);
+    const gy = sampleTerrainMeshHeight(gx, gz);
+    godRayInsts.push({
+      x: gx,
+      y: gy + 12.8,
+      z: gz,
+      sx: 7.2,
+      sy: 26.0,
+      sz: 7.2,
+      ry: (gz * 0.03) % Math.PI,
+      rz: gz % 120 === 55 ? -0.26 : 0.24,
+      rx: 0.16,
+    });
+  }
   const maxGodRays = godRayInsts.length;
   const godRayMesh = buildInstancedMesh(
     new THREE.ConeGeometry(0.82, 1.0, 12, 1, true),
@@ -2899,52 +3075,127 @@ export function buildWorld(): WorldData {
   worldGroup.add(godRayMesh);
 
   // =========================================================================
-  // 9. UMLAND: GLATTE BERGHÄNGE, WÄLDER, WINDMÜHLEN & GRAS (EXAKT GEERDET!)
+  // 9. UMLAND: DICHTE NEBLIGE TANNENWALD-ALLEE, RUINEN & BODENNEBEL (INSTANCED!)
   // =========================================================================
   {
     const trunkInsts: InstanceTransform[] = [];
-    const canopy1Insts: InstanceTransform[] = [];
-    const canopy2Insts: InstanceTransform[] = [];
+    const pineTier1Insts: InstanceTransform[] = [];
+    const pineTier2Insts: InstanceTransform[] = [];
+    const pineTier3Insts: InstanceTransform[] = [];
     const rockInsts: InstanceTransform[] = [];
 
-    const addTree = (x: number, z: number, scale: number, seed: number) => {
+    const pineDarkMat = createAnimeToonMaterial({
+      color: 0x20352b,
+      roughness: 0.91,
+      rimColor: 0x62807a,
+      rimStrength: 0.22,
+    });
+    const pineMidMat = createAnimeToonMaterial({
+      color: 0x294235,
+      roughness: 0.89,
+      rimColor: 0x71928e,
+      rimStrength: 0.24,
+    });
+    const pineTipMat = createAnimeToonMaterial({
+      color: 0x314e3f,
+      roughness: 0.87,
+      rimColor: 0x89aab0,
+      rimStrength: 0.28,
+    });
+
+    const addPine = (x: number, z: number, scale: number, seed: number) => {
       const ty = sampleTerrainMeshHeight(x, z);
-      const isSpooky = z >= 510 && z <= 1285;
-      const effScale = isSpooky ? scale * 1.28 : scale;
+      const isAlley = z >= 460 && z <= 1330;
+      const effScale = isAlley ? scale : scale * 0.92;
       const ry = (seed * 1.37) % (Math.PI * 2);
-      const canopyCol = isSpooky ? (seed % 2 === 0 ? 0x6f847c : 0x7e948c) : 0xffffff;
-      const crownCol = isSpooky ? 0x758880 : 0xffffff;
-      trunkInsts.push({ x, y: ty + 2.2 * effScale, z, sx: 0.55 * effScale, sy: 4.4 * effScale, sz: 0.55 * effScale, ry });
-      canopy1Insts.push({ x, y: ty + 5.0 * effScale, z, sx: 2.7 * effScale, sy: 2.2 * effScale, sz: 2.7 * effScale, ry, color: canopyCol });
-      canopy2Insts.push({
-        x: x + Math.cos(ry) * 0.5,
-        y: ty + 6.8 * effScale,
-        z: z + Math.sin(ry) * 0.5,
-        sx: 2.0 * effScale,
-        sy: 1.9 * effScale,
-        sz: 2.0 * effScale,
-        ry: ry + 1.0,
-        color: crownCol,
+      const leanX = Math.sin(seed * 2.17) * 0.045;
+      const leanZ = Math.cos(seed * 1.73) * 0.045;
+      const tintA = seed % 3 === 0 ? 0xffffff : seed % 3 === 1 ? 0xdde7e0 : 0xc7d6cd;
+      const tintB = seed % 2 === 0 ? 0xffffff : 0xd5e2db;
+
+      trunkInsts.push({
+        x,
+        y: ty + 2.5 * effScale,
+        z,
+        sx: 0.68 * effScale,
+        sy: 5.2 * effScale,
+        sz: 0.68 * effScale,
+        ry,
+        rx: leanX,
+        rz: leanZ,
+      });
+      pineTier1Insts.push({
+        x,
+        y: ty + 4.35 * effScale,
+        z,
+        sx: 2.55 * effScale,
+        sy: 3.9 * effScale,
+        sz: 2.55 * effScale,
+        ry,
+        rx: leanX,
+        rz: leanZ,
+        color: tintA,
+      });
+      pineTier2Insts.push({
+        x: x + leanZ * 0.6,
+        y: ty + 6.45 * effScale,
+        z: z - leanX * 0.6,
+        sx: 2.4 * effScale,
+        sy: 3.55 * effScale,
+        sz: 2.4 * effScale,
+        ry: ry + 0.55,
+        rx: leanX,
+        rz: leanZ,
+        color: tintB,
+      });
+      pineTier3Insts.push({
+        x: x + leanZ * 1.1,
+        y: ty + 8.45 * effScale,
+        z: z - leanX * 1.1,
+        sx: 2.05 * effScale,
+        sy: 3.25 * effScale,
+        sz: 2.05 * effScale,
+        ry: ry + 1.15,
+        rx: leanX,
+        rz: leanZ,
+        color: tintA,
       });
     };
 
-    // Dichte Wälder rund um Dorf Aschenbach & entlang der kurvigen Serpentinen-Königsstraße!
-    let tSeed = 1;
-    for (let i = 0; i < 310; i++) {
-      const z = 420 + (i / 310) * 1010;
+    // 1. Enge, beklemmende Tannen-Allee dicht entlang beider Wegesränder (z = 488 .. 1318)
+    let alleySeed = 11;
+    for (let z = 488; z <= 1318; z += 4.5) {
       const roadX = getRoadCenterX(z);
-      const side = i % 2 === 0 ? -1 : 1;
-      const x = roadX + side * (11.5 + ((tSeed * 37) % 165));
-      tSeed++;
-      if (Math.hypot(x, z - VILLAGE_Z) < 42) continue;
-      if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 4.5) continue;
-      if (Math.abs(z - RIVER_Z) < RIVER_HALF_W + 5) continue;
-      if (Math.abs(x - roadX) < 10.5) continue;
-      if (z < 495 && Math.abs(x) < 42) continue;
-      addTree(x, z, 0.88 + (tSeed % 5) * 0.16, tSeed);
+      for (const side of [-1, 1]) {
+        alleySeed++;
+        const offset = 7.8 + ((alleySeed * 23) % 28) * 0.11;
+        const x = roadX + side * offset;
+        const zJit = z + (((alleySeed * 13) % 10) - 5) * 0.28;
+        if (Math.hypot(x, zJit - VILLAGE_Z) < 40) continue;
+        if (Math.hypot(x - LAKE_CX, zJit - LAKE_CZ) < LAKE_R + 4.2) continue;
+        if (Math.abs(zJit - RIVER_Z) < RIVER_HALF_W + 3.5) continue;
+        if (zJit < 495 && Math.abs(x) < 44) continue;
+        addPine(x, zJit, 1.05 + ((alleySeed * 7) % 11) * 0.085, alleySeed);
+      }
     }
 
-    // Wegmarkierungs-Felsen (Cairns), alte Ruinen-Säulen, schiefe Wegweiser & verlassene Karren im Düsterwald!
+    // 2. Tiefer, dichter Tannenwald links & rechts hinter der Allee (z = 460 .. 1420)
+    let tSeed = 101;
+    for (let i = 0; i < 620; i++) {
+      const z = 460 + (i / 620) * 965;
+      const roadX = getRoadCenterX(z);
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = roadX + side * (11.4 + ((tSeed * 37) % 128));
+      tSeed++;
+      if (Math.hypot(x, z - VILLAGE_Z) < 41) continue;
+      if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 4.5) continue;
+      if (Math.abs(z - RIVER_Z) < RIVER_HALF_W + 4.5) continue;
+      if (Math.abs(x - roadX) < 10.6) continue;
+      if (z < 495 && Math.abs(x) < 45) continue;
+      addPine(x, z, 0.92 + (tSeed % 9) * 0.13, tSeed);
+    }
+
+    // Wegmarkierungs-Felsen (Cairns), alte Ruinen-Säulen, schiefe Wegweiser & verlassene Karren im Tannenwald!
     const ruinInsts: InstanceTransform[] = [];
     const signInsts: InstanceTransform[] = [];
     const cartInsts: InstanceTransform[] = [];
@@ -2964,7 +3215,7 @@ export function buildWorld(): WorldData {
         ry: rz * 0.11,
       });
 
-      // Verwitterte Ruinen-Säulen entlang des Gruselwalds
+      // Verwitterte Ruinen-Säulen entlang des Tannenwalds
       const ruinX = rx - side * 9.5;
       const ruinY = sampleTerrainMeshHeight(ruinX, rz + 14);
       ruinInsts.push({
@@ -2975,7 +3226,7 @@ export function buildWorld(): WorldData {
         sy: 4.4 + (rz % 3) * 0.7,
         sz: 1.15,
         ry: rz * 0.25,
-        rx: (side * 0.08),
+        rx: side * 0.08,
       });
     }
 
@@ -3015,13 +3266,13 @@ export function buildWorld(): WorldData {
       });
     }
 
-    // Bäume & Felsen rund um den Waldsee & außerhalb der Ringstadt
-    for (let i = 0; i < 28; i++) {
-      const a = (i / 28) * Math.PI * 2;
+    // Tannen & Felsen rund um den Waldsee & außerhalb der Ringstadt
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
       if (Math.abs(a) < 0.35) continue; // Fischersteg frei lassen
-      const tx = LAKE_CX + Math.cos(a) * (LAKE_R + 4.5 + (i % 3) * 2.4);
-      const tz = LAKE_CZ + Math.sin(a) * (LAKE_R + 4.5 + (i % 3) * 2.4);
-      addTree(tx, tz, 0.95 + (i % 3) * 0.2, 500 + i);
+      const tx = LAKE_CX + Math.cos(a) * (LAKE_R + 4.8 + (i % 3) * 2.5);
+      const tz = LAKE_CZ + Math.sin(a) * (LAKE_R + 4.8 + (i % 3) * 2.5);
+      addPine(tx, tz, 0.98 + (i % 4) * 0.18, 500 + i);
       const rx = LAKE_CX + Math.cos(a + 0.12) * (LAKE_R + 1.2);
       const rz = LAKE_CZ + Math.sin(a + 0.12) * (LAKE_R + 1.2);
       rockInsts.push({
@@ -3034,18 +3285,19 @@ export function buildWorld(): WorldData {
         ry: a,
       });
     }
-    for (let i = 0; i < 90; i++) {
-      const a = (i / 90) * Math.PI * 2;
+    for (let i = 0; i < 110; i++) {
+      const a = (i / 110) * Math.PI * 2;
       const r = 420 + (i % 5) * 24;
       const tx = Math.cos(a) * r;
       const tz = Math.sin(a) * r;
       if (Math.abs(tx) < 22 || Math.abs(tz) < 22) continue;
-      addTree(tx, tz, 1.05 + (i % 4) * 0.18, 900 + i);
+      addPine(tx, tz, 1.0 + (i % 5) * 0.18, 900 + i);
     }
 
-    worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.7, 1.0, 1, 6), treeTrunkMat, trunkInsts, false, true));
-    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyDarkMat, canopy1Insts, true, true));
-    worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(1, 0), treeCanopyLightMat, canopy2Insts, false, true));
+    worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.24, 0.48, 1, 6), treeTrunkMat, trunkInsts, false, true));
+    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), pineDarkMat, pineTier1Insts, false, true));
+    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(0.82, 1, 7), pineMidMat, pineTier2Insts, false, true));
+    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(0.58, 1, 7), pineTipMat, pineTier3Insts, false, true));
     addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
     if (ruinInsts.length > 0) {
       worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, false, false));
@@ -3057,14 +3309,14 @@ export function buildWorld(): WorldData {
       addCompactSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, false);
     }
 
-    // Dichter Bodennebel-Schleier im Düsterwald (26 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
+    // Dichter Bodennebel-Schleier in der Tannen-Allee (38 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
     const mistCanvas = document.createElement('canvas');
     mistCanvas.width = 128;
     mistCanvas.height = 128;
     const mCtx = mistCanvas.getContext('2d')!;
-    const mGrad = mCtx.createRadialGradient(64, 64, 6, 64, 64, 64);
-    mGrad.addColorStop(0, 'rgba(175, 198, 218, 0.34)');
-    mGrad.addColorStop(0.5, 'rgba(130, 152, 175, 0.16)');
+    const mGrad = mCtx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    mGrad.addColorStop(0, 'rgba(182, 204, 218, 0.40)');
+    mGrad.addColorStop(0.52, 'rgba(138, 160, 178, 0.19)');
     mGrad.addColorStop(1, 'rgba(130, 152, 175, 0.0)');
     mCtx.fillStyle = mGrad;
     mCtx.fillRect(0, 0, 128, 128);
@@ -3076,11 +3328,11 @@ export function buildWorld(): WorldData {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const mistGeo = new THREE.PlaneGeometry(34, 34);
-    for (let m = 0; m < 26; m++) {
-      const mz = 535 + (m / 25) * 740;
-      const mx = getRoadCenterX(mz) + ((m % 3) - 1) * 14.0;
-      const my = sampleTerrainMeshHeight(mx, mz) + 1.05;
+    const mistGeo = new THREE.PlaneGeometry(36, 36);
+    for (let m = 0; m < 38; m++) {
+      const mz = 490 + (m / 37) * 800;
+      const mx = getRoadCenterX(mz) + ((m % 3) - 1) * 11.5;
+      const my = sampleTerrainMeshHeight(mx, mz) + 0.85 + (m % 3) * 0.42;
       const wisp = new THREE.Mesh(mistGeo, mistMat);
       wisp.userData.noMerge = true;
       wisp.rotation.x = -Math.PI / 2;
@@ -3140,7 +3392,7 @@ export function buildWorld(): WorldData {
   );
 
   // =========================================================================
-  // 10. 18 VRM-SCHLÜSSEL-NPCs (DORF, MARKT, SÜDTOR, HAFEN, SCHLOSS & THRONSAAL!)
+  // 10. 37 VRM-NPCs (MITTELALTER-GEWÄNDER, GRÖSSEN- & STATUR-VIELFALT)
   // =========================================================================
   interface NPCSpec {
     id: string;
@@ -3153,7 +3405,14 @@ export function buildWorld(): WorldData {
     baseYaw: number;
     poseStyle: NPCPoseStyle;
     targetHeight?: number;
+    bodyWidthScale?: number;
+    outfitStyle?: MedievalOutfitStyle;
     clothingTintHex?: number;
+    topColorHex?: number;
+    bottomColorHex?: number;
+    accentColorHex?: number;
+    hairTintHex?: number;
+    skinTintHex?: number;
     isQuestGiver?: boolean;
     hasHalberd?: boolean;
     hasHammer?: boolean;
@@ -3201,7 +3460,14 @@ export function buildWorld(): WorldData {
       loadStarted = true;
       void loadVRMCharacterFromUrl(cfg.modelUrl, {
         targetHeight: cfg.targetHeight ?? 1.74,
+        bodyWidthScale: cfg.bodyWidthScale,
+        outfitStyle: cfg.outfitStyle,
         clothingTintHex: cfg.clothingTintHex,
+        topColorHex: cfg.topColorHex,
+        bottomColorHex: cfg.bottomColorHex,
+        accentColorHex: cfg.accentColorHex,
+        hairTintHex: cfg.hairTintHex,
+        skinTintHex: cfg.skinTintHex,
         rimRole: 'npc',
       }).then((rig) => {
         if (!rig) return;
@@ -3285,18 +3551,25 @@ export function buildWorld(): WorldData {
     npcs.push(npcData);
   };
 
-  // --- A. START-DORF ASCHENBACH (8 PERMANENTE VRM-ANIME-BEWOHNER!) ---
+  // --- A. START-DORF ASCHENBACH (9 PERMANENTE VRM-ANIME-BEWOHNER & KINDER!) ---
   spawnNPC({
     id: 'village_elder_bram',
     name: 'Dorfältester Bram',
     role: 'Ältester von Aschenbach',
     accentColor: '#fbbf24',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: -5.2,
     z: VILLAGE_Z + 5.5,
     baseYaw: 0.6,
     poseStyle: 'idle_relaxed',
+    targetHeight: 1.74,
+    bodyWidthScale: 1.02,
+    outfitStyle: 'merchant',
+    topColorHex: 0x5d4734,
+    bottomColorHex: 0x3a2f27,
+    accentColorHex: 0x8d6c45,
     clothingTintHex: 0x574332,
+    hairTintHex: 0xa8a298,
     dialogue: [
       {
         speaker: 'Dorfältester Bram',
@@ -3320,7 +3593,14 @@ export function buildWorld(): WorldData {
     z: LAKE_CZ + 2.8,
     baseYaw: -1.4,
     poseStyle: 'idle_relaxed',
-    clothingTintHex: 0x3b5249,
+    targetHeight: 1.62,
+    bodyWidthScale: 0.93,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x45584e,
+    bottomColorHex: 0x40352d,
+    accentColorHex: 0xa4967d,
+    clothingTintHex: 0x3e5248,
+    hairTintHex: 0x5e3e29,
     dialogue: [
       { speaker: 'Fischerin Marta', role: 'Waldsee-Bewohnerin', text: 'Hier draußen am Waldsee ist es ruhig... doch weit im Norden leuchten die Feuer des Königsschlosses über der Metropole.' },
     ],
@@ -3335,10 +3615,18 @@ export function buildWorld(): WorldData {
     z: VILLAGE_Z - 9.5,
     baseYaw: -0.7,
     poseStyle: 'arms_crossed',
-    clothingTintHex: 0x4b3b2c,
+    targetHeight: 1.94,
+    bodyWidthScale: 1.13,
+    outfitStyle: 'villager_male',
+    topColorHex: 0x5c412d,
+    bottomColorHex: 0x332b24,
+    accentColorHex: 0x725034,
+    clothingTintHex: 0x4e3b2b,
+    hairTintHex: 0x462f20,
+    skinTintHex: 0xebd3bd,
     patrolPoints: [[8.2, VILLAGE_Z - 9.5], [8.2, VILLAGE_Z + 12.0]],
     dialogue: [
-      { speaker: 'Holzfäller Jost', role: 'Dorfbewohner', text: 'Über die Aschenfluss-Brücke dauert der Fußmarsch zur Hauptstadt eine Weile — drück [T], wenn du schneller ankommen willst!' },
+      { speaker: 'Holzfäller Jost', role: 'Dorfbewohner', text: 'Über die Felsenfurt am Aschenfluss dauert der Fußmarsch durch den nebligen Tannenwald eine Weile — drück [T], wenn du schneller ankommen willst!' },
     ],
   });
   spawnNPC({
@@ -3351,7 +3639,14 @@ export function buildWorld(): WorldData {
     z: VILLAGE_Z - 5.2,
     baseYaw: 1.25,
     poseStyle: 'merchant_gesture',
+    targetHeight: 1.60,
+    bodyWidthScale: 0.96,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x7b4a33,
+    bottomColorHex: 0x543a2e,
+    accentColorHex: 0xb29e80,
     clothingTintHex: 0x6d4534,
+    hairTintHex: 0x784a2a,
     dialogue: [
       { speaker: 'Bäckerin Greta', role: 'Dorfbewohnerin', text: 'Nimm dir warmes Brot mit auf die lange Wanderung die Königsstraße hinauf, Kael!' },
     ],
@@ -3361,14 +3656,21 @@ export function buildWorld(): WorldData {
     name: 'Dorfhändler Matz',
     role: 'Fahrender Händler am Lagerfeuer',
     accentColor: '#facc15',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: -5.8,
     z: VILLAGE_Z + 18.2,
     baseYaw: 0.9,
     poseStyle: 'idle_relaxed',
+    targetHeight: 1.79,
+    bodyWidthScale: 1.03,
+    outfitStyle: 'merchant',
+    topColorHex: 0x4d4a3a,
+    bottomColorHex: 0x352e27,
+    accentColorHex: 0x7c5a37,
     clothingTintHex: 0x4f4638,
+    hairTintHex: 0x2c221b,
     dialogue: [
-      { speaker: 'Dorfhändler Matz', role: 'Fahrender Händler', text: 'Wärm dich ruhig am Lagerfeuer auf. Vor dem Südtor von Sonnenfeste wimmelt es schon von Schatten-Spähern!' },
+      { speaker: 'Dorfhändler Matz', role: 'Fahrender Händler', text: 'Wärm dich ruhig am Lagerfeuer auf. Draußen im Tannenwald und vor Sonnenfeste wimmelt es schon von Wegelagerern und Spähern!' },
     ],
   });
   spawnNPC({
@@ -3381,11 +3683,40 @@ export function buildWorld(): WorldData {
     z: VILLAGE_Z + 22.0,
     baseYaw: -0.4,
     poseStyle: 'stroll',
-    targetHeight: 1.68,
+    targetHeight: 1.24,
+    bodyWidthScale: 0.92,
+    outfitStyle: 'villager_child',
+    topColorHex: 0x526142,
+    bottomColorHex: 0x3d3328,
+    accentColorHex: 0x9b8668,
     clothingTintHex: 0x4b5c3e,
+    hairTintHex: 0x7d5c38,
     patrolPoints: [[4.8, VILLAGE_Z + 22.0], [-5.2, VILLAGE_Z + 25.5], [3.5, VILLAGE_Z + 12.0]],
     dialogue: [
-      { speaker: 'Hirte Tobi', role: 'Dorfjunge', text: 'Ich habe die riesigen Türme des Königsschlosses am Horizont funkeln sehen!' },
+      { speaker: 'Hirte Tobi', role: 'Dorfjunge', text: 'Ich habe die riesigen Türme des Königsschlosses weit hinter dem Tannenwald funkeln sehen!' },
+    ],
+  });
+  spawnNPC({
+    id: 'village_child_mira',
+    name: 'Klein Mira',
+    role: 'Dorfkind',
+    accentColor: '#fbbf24',
+    modelUrl: 'models/npc_female.vrm',
+    x: -3.2,
+    z: VILLAGE_Z + 14.5,
+    baseYaw: 0.35,
+    poseStyle: 'stroll',
+    targetHeight: 1.12,
+    bodyWidthScale: 0.90,
+    outfitStyle: 'villager_child',
+    topColorHex: 0x7d4c3e,
+    bottomColorHex: 0x584035,
+    accentColorHex: 0xa89476,
+    clothingTintHex: 0x73493c,
+    hairTintHex: 0x623b25,
+    patrolPoints: [[-3.2, VILLAGE_Z + 14.5], [2.4, VILLAGE_Z + 17.5], [-2.5, VILLAGE_Z + 20.5]],
+    dialogue: [
+      { speaker: 'Klein Mira', role: 'Dorfkind', text: 'Dein dunkler Eisenhelm macht dich richtig groß! Passt du im Tannenwald auf die Banditen auf?' },
     ],
   });
   spawnNPC({
@@ -3398,7 +3729,14 @@ export function buildWorld(): WorldData {
     z: LAKE_CZ - 8.5,
     baseYaw: 0.4,
     poseStyle: 'stroll',
-    clothingTintHex: 0x3f6250,
+    targetHeight: 1.66,
+    bodyWidthScale: 0.92,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x3f5e4d,
+    bottomColorHex: 0x3b352c,
+    accentColorHex: 0x9c896d,
+    clothingTintHex: 0x3f5e4d,
+    hairTintHex: 0x241c1a,
     patrolPoints: [[LAKE_CX + LAKE_R + 6.5, LAKE_CZ - 8.5], [LAKE_CX + LAKE_R + 7.5, LAKE_CZ + 9.0]],
     dialogue: [
       { speaker: 'Kräuterkundige Lin', role: 'Heilerin am See', text: 'Am Ufer des Waldsees wachsen heilende Kräuter im sanften Nachmittagslicht.' },
@@ -3414,10 +3752,17 @@ export function buildWorld(): WorldData {
     z: VILLAGE_Z - 31.0,
     baseYaw: 0.25,
     poseStyle: 'guard_ready',
+    targetHeight: 1.89,
+    bodyWidthScale: 1.09,
+    outfitStyle: 'guard',
+    topColorHex: 0x4b4e54,
+    bottomColorHex: 0x2e2623,
+    accentColorHex: 0x6b282b,
     clothingTintHex: 0x5c2727,
+    hairTintHex: 0x3e2a1e,
     hasHalberd: true,
     dialogue: [
-      { speaker: 'Dorfwächter Kuno', role: 'Wachtposten Nordpfad', text: 'Folge dem befestigten Pfad nach Norden zur Aschenfluss-Brücke und weiter nach Sonnenfeste.' },
+      { speaker: 'Dorfwächter Kuno', role: 'Wachtposten Nordpfad', text: 'Folge der Tannen-Allee nach Norden über die umgestürzten Stämme und die Felsenfurt bis nach Sonnenfeste.' },
     ],
   });
 
@@ -3432,8 +3777,14 @@ export function buildWorld(): WorldData {
     z: 217.5,
     baseYaw: 0.45,
     poseStyle: 'idle_relaxed',
-    targetHeight: 1.82,
-    clothingTintHex: 0x991b1b,
+    targetHeight: 1.85,
+    bodyWidthScale: 1.06,
+    outfitStyle: 'royal',
+    topColorHex: 0x6e2528,
+    bottomColorHex: 0x2f2926,
+    accentColorHex: 0x9b793e,
+    clothingTintHex: 0x6b2427,
+    hairTintHex: 0x523a28,
     isQuestGiver: true,
     dialogue: [{ speaker: 'Gildenführer Aldric', role: 'Gildenmeister', text: 'Willkommen am Großen Marktplatz von Sonnenfeste, Kael!' }],
   });
@@ -3442,13 +3793,20 @@ export function buildWorld(): WorldData {
     name: 'Meisterschmied Torben',
     role: 'Waffenschmied',
     accentColor: '#f97316',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: 18.8,
     z: 222.0,
     baseYaw: -1.45,
     poseStyle: 'blacksmith_work',
-    targetHeight: 1.83,
-    clothingTintHex: 0x451a03,
+    targetHeight: 1.96,
+    bodyWidthScale: 1.16,
+    outfitStyle: 'blacksmith',
+    topColorHex: 0x473326,
+    bottomColorHex: 0x2d241e,
+    accentColorHex: 0x6d4a30,
+    clothingTintHex: 0x452b1b,
+    hairTintHex: 0x291d17,
+    skinTintHex: 0xe6c8b2,
     hasHammer: true,
     dialogue: [
       { speaker: 'Meisterschmied Torben', role: 'Waffenschmied', text: 'Die Glut brennt heiß! Schließ Kapitel 2 ab, dann schmiede ich dir eine echte Schattenstahl-Klinge!' },
@@ -3459,12 +3817,19 @@ export function buildWorld(): WorldData {
     name: 'Gewürzhändler Oskar',
     role: 'Marktstand',
     accentColor: '#f59e0b',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: -11.5,
     z: 207.8,
     baseYaw: 0.65,
     poseStyle: 'merchant_gesture',
-    clothingTintHex: 0x92400e,
+    targetHeight: 1.76,
+    bodyWidthScale: 1.05,
+    outfitStyle: 'merchant',
+    topColorHex: 0x764c2b,
+    bottomColorHex: 0x3b2e24,
+    accentColorHex: 0x99703c,
+    clothingTintHex: 0x6d4729,
+    hairTintHex: 0x4f3a29,
     dialogue: [{ speaker: 'Gewürzhändler Oskar', role: 'Marktstand', text: 'Frische Waren aus allen 5 Ringen der Metropole!' }],
   });
   spawnNPC({
@@ -3477,7 +3842,14 @@ export function buildWorld(): WorldData {
     z: 207.8,
     baseYaw: -0.65,
     poseStyle: 'merchant_gesture',
-    clothingTintHex: 0x9d174d,
+    targetHeight: 1.64,
+    bodyWidthScale: 0.94,
+    outfitStyle: 'noble_female',
+    topColorHex: 0x6e2a38,
+    bottomColorHex: 0x4b222c,
+    accentColorHex: 0xa28b65,
+    clothingTintHex: 0x6c2836,
+    hairTintHex: 0x38241d,
     dialogue: [{ speaker: 'Seidenhändlerin Mira', role: 'Marktstand', text: 'Schau dir das gigantische Königsschloss da oben an — der Thronsaal steht heute offen!' }],
   });
   spawnNPC({
@@ -3490,7 +3862,14 @@ export function buildWorld(): WorldData {
     z: 226.0,
     baseYaw: 0,
     poseStyle: 'stroll',
-    clothingTintHex: 0x0f766e,
+    targetHeight: 1.61,
+    bodyWidthScale: 0.93,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x4b5c49,
+    bottomColorHex: 0x43372e,
+    accentColorHex: 0xa49276,
+    clothingTintHex: 0x495747,
+    hairTintHex: 0x6b4b32,
     patrolPoints: [[-6.0, 226.0], [-6.0, 202.0], [6.0, 202.0], [6.0, 226.0]],
     dialogue: [{ speaker: 'Bürgerin Elena', role: 'Stadtbewohnerin', text: 'Die Straßen sind so belebt heute! Überall strömen Bürger über die offenen Kanalbrücken.' }],
   });
@@ -3504,7 +3883,14 @@ export function buildWorld(): WorldData {
     z: 199.0,
     baseYaw: -0.4,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x7f1d1d,
+    targetHeight: 1.92,
+    bodyWidthScale: 1.10,
+    outfitStyle: 'guard',
+    topColorHex: 0x4a4e56,
+    bottomColorHex: 0x2c2724,
+    accentColorHex: 0x6f262a,
+    clothingTintHex: 0x602728,
+    hairTintHex: 0x443427,
     hasHalberd: true,
     dialogue: [{ speaker: 'Marktwache Dieter', role: 'Stadtwache', text: 'Nördlich hinter der Kanalbrücke liegt das Adelsviertel und die große Königsbrücke zum Schloss.' }],
   });
@@ -3518,7 +3904,14 @@ export function buildWorld(): WorldData {
     z: 228.5,
     baseYaw: 0.9,
     poseStyle: 'merchant_gesture',
-    clothingTintHex: 0x581c87,
+    targetHeight: 1.68,
+    bodyWidthScale: 0.97,
+    outfitStyle: 'merchant',
+    topColorHex: 0x52423a,
+    bottomColorHex: 0x352c27,
+    accentColorHex: 0x73523b,
+    clothingTintHex: 0x524139,
+    hairTintHex: 0x5b3224,
     dialogue: [{ speaker: 'Rüstungshändlerin Klara', role: 'Marktstand', text: 'Feuergehärteter Stahl hält selbst Schattenklingen stand!' }],
   });
   spawnNPC({
@@ -3531,7 +3924,14 @@ export function buildWorld(): WorldData {
     z: 158.0,
     baseYaw: 1.5,
     poseStyle: 'stroll',
-    clothingTintHex: 0x6b21a8,
+    targetHeight: 1.67,
+    bodyWidthScale: 0.92,
+    outfitStyle: 'noble_female',
+    topColorHex: 0x592d46,
+    bottomColorHex: 0x3f2032,
+    accentColorHex: 0xa28859,
+    clothingTintHex: 0x582c44,
+    hairTintHex: 0x2a1d21,
     patrolPoints: [[-18.0, 158.0], [18.0, 158.0]],
     dialogue: [{ speaker: 'Edelfrau Vivien', role: 'Adelsviertel', text: 'Im Adelsviertel vor den Königsbrücken herrscht festlicher Glanz.' }],
   });
@@ -3540,12 +3940,19 @@ export function buildWorld(): WorldData {
     name: 'Chronist Aurel',
     role: 'Gelehrter',
     accentColor: '#60a5fa',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: 5.5,
     z: 232.0,
     baseYaw: -0.8,
     poseStyle: 'arms_crossed',
-    clothingTintHex: 0x1e3a8a,
+    targetHeight: 1.75,
+    bodyWidthScale: 0.99,
+    outfitStyle: 'merchant',
+    topColorHex: 0x454954,
+    bottomColorHex: 0x303038,
+    accentColorHex: 0x806640,
+    clothingTintHex: 0x454852,
+    hairTintHex: 0x8e867c,
     dialogue: [{ speaker: 'Chronist Aurel', role: 'Gelehrter', text: 'Jede Welle deiner Schattenkraft stammt aus einer vergessenen Dynastie.' }],
   });
   spawnNPC({
@@ -3558,7 +3965,14 @@ export function buildWorld(): WorldData {
     z: 266.0,
     baseYaw: 1.2,
     poseStyle: 'stroll',
-    clothingTintHex: 0x78350f,
+    targetHeight: 1.84,
+    bodyWidthScale: 1.07,
+    outfitStyle: 'villager_male',
+    topColorHex: 0x61442c,
+    bottomColorHex: 0x362b23,
+    accentColorHex: 0x7b5839,
+    clothingTintHex: 0x5c412b,
+    hairTintHex: 0x5a402b,
     patrolPoints: [[-24.0, 266.0], [24.0, 266.0]],
     dialogue: [{ speaker: 'Zimmermann Hannes', role: 'Handwerker', text: 'Alle Fachwerkhäuser zwischen dem ersten und zweiten Kanal werden ständig gepflegt.' }],
   });
@@ -3572,7 +3986,14 @@ export function buildWorld(): WorldData {
     z: 229.0,
     baseYaw: -0.7,
     poseStyle: 'idle_relaxed',
-    clothingTintHex: 0x065f46,
+    targetHeight: 1.59,
+    bodyWidthScale: 0.91,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x4b5c43,
+    bottomColorHex: 0x453b2f,
+    accentColorHex: 0xab9779,
+    clothingTintHex: 0x4b5c43,
+    hairTintHex: 0x7e5a34,
     dialogue: [{ speaker: 'Blumenhändlerin Ida', role: 'Marktstand', text: 'Frische Sonnenblumen direkt vor dem Brunnenplatz!' }],
   });
   spawnNPC({
@@ -3585,7 +4006,14 @@ export function buildWorld(): WorldData {
     z: 325.0,
     baseYaw: Math.PI,
     poseStyle: 'stroll',
-    clothingTintHex: 0x334155,
+    targetHeight: 1.73,
+    bodyWidthScale: 0.98,
+    outfitStyle: 'villager_male',
+    topColorHex: 0x4d4a46,
+    bottomColorHex: 0x332e2a,
+    accentColorHex: 0x72583d,
+    clothingTintHex: 0x4b4844,
+    hairTintHex: 0x3d2a20,
     patrolPoints: [[-4.2, 325.0], [-4.2, 265.0]],
     dialogue: [{ speaker: 'Eilbote Jonas', role: 'Bote der Unterstadt', text: 'Alle großen Stadttore stehen offen — freie Durchfahrt bis zum Schloss!' }],
   });
@@ -3601,8 +4029,14 @@ export function buildWorld(): WorldData {
     z: 372.0,
     baseYaw: Math.PI - 0.3,
     poseStyle: 'guard_ready',
-    targetHeight: 1.85,
-    clothingTintHex: 0x7f1d1d,
+    targetHeight: 1.98,
+    bodyWidthScale: 1.14,
+    outfitStyle: 'guard',
+    topColorHex: 0x464a52,
+    bottomColorHex: 0x2c2724,
+    accentColorHex: 0x72262c,
+    clothingTintHex: 0x5c272b,
+    hairTintHex: 0x3b2a1e,
     hasHalberd: true,
     dialogue: [{ speaker: 'Hauptmann Henrik', role: 'Kommandant am Südtor', text: 'Halte die Augen offen, Ritter! Draußen vor der äußeren Festungsmauer treiben sich Schatten-Späher herum.' }],
   });
@@ -3616,7 +4050,14 @@ export function buildWorld(): WorldData {
     z: 372.0,
     baseYaw: Math.PI + 0.3,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x7f1d1d,
+    targetHeight: 1.90,
+    bodyWidthScale: 1.09,
+    outfitStyle: 'guard',
+    topColorHex: 0x4a4e56,
+    bottomColorHex: 0x2c2926,
+    accentColorHex: 0x6c2429,
+    clothingTintHex: 0x5b2b2b,
+    hairTintHex: 0x25201e,
     hasHalberd: true,
     dialogue: [{ speaker: 'Torwache Konrad', role: 'Stadtwache', text: 'Willkommen in Sonnenfeste! Direkt vor dem offenen Tor steht der blaue Schnellreise-Wegschrein.' }],
   });
@@ -3625,12 +4066,19 @@ export function buildWorld(): WorldData {
     name: 'Hafenmeister Finn',
     role: 'Hafenmeister am Kanal',
     accentColor: '#38bdf8',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: Math.cos(harborClueAngle) * (CANAL1_OUTER_R + 3.8),
     z: Math.sin(harborClueAngle) * (CANAL1_OUTER_R + 3.8),
     baseYaw: harborClueAngle + Math.PI,
     poseStyle: 'arms_crossed',
-    clothingTintHex: 0x1e3a5f,
+    targetHeight: 1.77,
+    bodyWidthScale: 1.04,
+    outfitStyle: 'merchant',
+    topColorHex: 0x3b4852,
+    bottomColorHex: 0x2c2a26,
+    accentColorHex: 0x6b5136,
+    clothingTintHex: 0x3d4850,
+    hairTintHex: 0x6b533b,
     dialogue: [{ speaker: 'Hafenmeister Finn', role: 'Hafenmeister', text: 'Draußen auf dem Holzsteg glitzern unheimliche violette Schatten-Kristalle!' }],
   });
   spawnNPC({
@@ -3643,7 +4091,14 @@ export function buildWorld(): WorldData {
     z: -372.0,
     baseYaw: 0.25,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x7f1d1d,
+    targetHeight: 1.94,
+    bodyWidthScale: 1.12,
+    outfitStyle: 'guard',
+    topColorHex: 0x454952,
+    bottomColorHex: 0x2b2824,
+    accentColorHex: 0x6d2328,
+    clothingTintHex: 0x5c2626,
+    hairTintHex: 0x4a3525,
     hasHalberd: true,
     dialogue: [{ speaker: 'Nordtor-Wache Bodo', role: 'Stadtwache', text: 'Das Nordtor liegt genau vor dem großen Souverän-Bergfried des Feuer-Schlosses!' }],
   });
@@ -3657,7 +4112,14 @@ export function buildWorld(): WorldData {
     z: 5.5,
     baseYaw: Math.PI * 0.5,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.91,
+    bodyWidthScale: 1.09,
+    outfitStyle: 'guard',
+    topColorHex: 0x464a52,
+    bottomColorHex: 0x2e2a26,
+    accentColorHex: 0x6a212e,
+    clothingTintHex: 0x62252e,
+    hairTintHex: 0x2c221d,
     hasHalberd: true,
     dialogue: [{ speaker: 'Brückenwache Kaspar', role: 'Brückengarde', text: 'Die östliche Königsbrücke führt direkt hinauf in den Äußeren Burghof.' }],
   });
@@ -3671,7 +4133,14 @@ export function buildWorld(): WorldData {
     z: 196.0,
     baseYaw: Math.PI,
     poseStyle: 'stroll',
-    clothingTintHex: 0x0e7490,
+    targetHeight: 1.63,
+    bodyWidthScale: 0.94,
+    outfitStyle: 'villager_female',
+    topColorHex: 0x48584d,
+    bottomColorHex: 0x4a3d33,
+    accentColorHex: 0x9c8b74,
+    clothingTintHex: 0x4a554c,
+    hairTintHex: 0x5c3c28,
     patrolPoints: [[4.5, 198.0], [4.5, 162.0]],
     dialogue: [{ speaker: 'Spaziergängerin Nora', role: 'Stadtbewohnerin', text: 'Der Blick von den Kanalbrücken auf die Boote und Türme ist unvergleichlich.' }],
   });
@@ -3687,7 +4156,14 @@ export function buildWorld(): WorldData {
     z: 99.0,
     baseYaw: 0.15,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.93,
+    bodyWidthScale: 1.10,
+    outfitStyle: 'guard',
+    topColorHex: 0x4c4f57,
+    bottomColorHex: 0x322628,
+    accentColorHex: 0x73232e,
+    clothingTintHex: 0x6a242c,
+    hairTintHex: 0x362820,
     hasHalberd: true,
     dialogue: [{ speaker: 'Königsgardist Bram', role: 'Königsgarde', text: 'Steig die Große Treppe direkt hinauf! Das Hauptportal der Großen Thronhalle steht weit offen.' }],
   });
@@ -3701,7 +4177,14 @@ export function buildWorld(): WorldData {
     z: 99.0,
     baseYaw: -0.15,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.95,
+    bodyWidthScale: 1.11,
+    outfitStyle: 'guard',
+    topColorHex: 0x4c4f57,
+    bottomColorHex: 0x322628,
+    accentColorHex: 0x73232e,
+    clothingTintHex: 0x6a242c,
+    hairTintHex: 0x73563a,
     hasHalberd: true,
     dialogue: [{ speaker: 'Königsgardist Erik', role: 'Königsgarde', text: 'Sei gewarnt: Auf dem Vorplatz der Thronhalle lauert Schatten-Kommandant Vael!' }],
   });
@@ -3715,8 +4198,14 @@ export function buildWorld(): WorldData {
     z: -24.0,
     baseYaw: 0.2,
     poseStyle: 'royal_poise',
-    targetHeight: 1.86,
-    clothingTintHex: 0x7c1118,
+    targetHeight: 1.92,
+    bodyWidthScale: 1.08,
+    outfitStyle: 'royal',
+    topColorHex: 0x6b2025,
+    bottomColorHex: 0x2b2422,
+    accentColorHex: 0xa37e3a,
+    clothingTintHex: 0x6a1d22,
+    hairTintHex: 0x8e8880,
     dialogue: [
       {
         speaker: 'König Ignis IV.',
@@ -3740,8 +4229,14 @@ export function buildWorld(): WorldData {
     z: -24.0,
     baseYaw: -0.2,
     poseStyle: 'priestess_serene',
-    targetHeight: 1.72,
-    clothingTintHex: 0xfff1f2,
+    targetHeight: 1.69,
+    bodyWidthScale: 0.94,
+    outfitStyle: 'priestess',
+    topColorHex: 0xb7ab98,
+    bottomColorHex: 0x6d363e,
+    accentColorHex: 0x9e7d43,
+    clothingTintHex: 0x9f9282,
+    hairTintHex: 0x4b3329,
     dialogue: [
       {
         speaker: 'Hohepriesterin Lyra',
@@ -3760,7 +4255,14 @@ export function buildWorld(): WorldData {
     z: -20.0,
     baseYaw: 0.5,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.96,
+    bodyWidthScale: 1.12,
+    outfitStyle: 'guard',
+    topColorHex: 0x484b54,
+    bottomColorHex: 0x2e2326,
+    accentColorHex: 0x73232e,
+    clothingTintHex: 0x68242c,
+    hairTintHex: 0x2b211c,
     hasHalberd: true,
     dialogue: [{ speaker: 'Thronwache Gregor', role: 'Leibgarde', text: 'Du stehst im Allerheiligsten des Königsschlosses. Zeig dem König gebührenden Respekt!' }],
   });
@@ -3774,7 +4276,14 @@ export function buildWorld(): WorldData {
     z: -20.0,
     baseYaw: -0.5,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.94,
+    bodyWidthScale: 1.12,
+    outfitStyle: 'guard',
+    topColorHex: 0x484b54,
+    bottomColorHex: 0x2e2326,
+    accentColorHex: 0x73232e,
+    clothingTintHex: 0x68242c,
+    hairTintHex: 0x5c422c,
     hasHalberd: true,
     dialogue: [{ speaker: 'Thronwache Lukas', role: 'Leibgarde', text: 'Die Säulen dieser Großen Halle tragen die Krone des Feuerkönigreichs seit einem Jahrtausend.' }],
   });
@@ -3788,7 +4297,14 @@ export function buildWorld(): WorldData {
     z: 8.0,
     baseYaw: 0.1,
     poseStyle: 'stroll',
-    clothingTintHex: 0x86198f,
+    targetHeight: 1.66,
+    bodyWidthScale: 0.93,
+    outfitStyle: 'noble_female',
+    topColorHex: 0x632d3b,
+    bottomColorHex: 0x4b212c,
+    accentColorHex: 0xa2885c,
+    clothingTintHex: 0x612b38,
+    hairTintHex: 0x7a4830,
     patrolPoints: [[-9.0, 8.0], [-9.0, 26.0]],
     dialogue: [{ speaker: 'Hofdame Selene', role: 'Königlicher Hof', text: 'Goldene Sonnenstrahlen fluten durch die hohen Buntglasfenster der Thronhalle.' }],
   });
@@ -3802,7 +4318,14 @@ export function buildWorld(): WorldData {
     z: 24.0,
     baseYaw: -0.45,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x7f1d1d,
+    targetHeight: 1.95,
+    bodyWidthScale: 1.11,
+    outfitStyle: 'guard',
+    topColorHex: 0x4c5059,
+    bottomColorHex: 0x2e2624,
+    accentColorHex: 0x7c2d26,
+    clothingTintHex: 0x642424,
+    hairTintHex: 0x262124,
     hasHalberd: true,
     dialogue: [{ speaker: 'Palastritter Roderic', role: 'Orden der Flamme', text: 'Nur ein wahrer Ritter bezwingt die Stufen zur oberen Zitadelle.' }],
   });
@@ -3816,7 +4339,14 @@ export function buildWorld(): WorldData {
     z: 102.5,
     baseYaw: 0.35,
     poseStyle: 'guard_ready',
-    clothingTintHex: 0x881337,
+    targetHeight: 1.90,
+    bodyWidthScale: 1.08,
+    outfitStyle: 'guard',
+    topColorHex: 0x4a4e57,
+    bottomColorHex: 0x2e2624,
+    accentColorHex: 0x6f232c,
+    clothingTintHex: 0x66252b,
+    hairTintHex: 0x4b3828,
     hasHalberd: true,
     dialogue: [{ speaker: 'Burghof-Wache Timo', role: 'Königsgarde', text: 'Die Königsbrücke verbindet die innere Metropole direkt mit diesem Burghof.' }],
   });
@@ -3825,12 +4355,19 @@ export function buildWorld(): WorldData {
     name: 'Hofgelehrter Otto',
     role: 'Königlicher Chronist',
     accentColor: '#fbbf24',
-    modelUrl: 'models/npc_merchant.vrm',
+    modelUrl: 'models/npc_male.vrm',
     x: 8.8,
     z: -4.0,
     baseYaw: -0.5,
     poseStyle: 'arms_crossed',
-    clothingTintHex: 0x4338ca,
+    targetHeight: 1.75,
+    bodyWidthScale: 1.00,
+    outfitStyle: 'royal',
+    topColorHex: 0x464854,
+    bottomColorHex: 0x312f36,
+    accentColorHex: 0x8d6e3f,
+    clothingTintHex: 0x454652,
+    hairTintHex: 0x9b968e,
     dialogue: [{ speaker: 'Hofgelehrter Otto', role: 'Königlicher Chronist', text: 'Deine Taten am Hafensteg und am Südtor werden bereits in den Annalen verzeichnet.' }],
   });
 
@@ -3851,24 +4388,33 @@ export function buildWorld(): WorldData {
     enemySpawns.push({ position: new THREE.Vector3(ex, 0, ez), patrolRadius: 7.5, name: ename, zone: 'scouts' });
   }
 
-  // Prolog-Hinterhalte im Düsterwald (3 Gruppen, 8 echte VRM-Anime-Banditen!)
-  const banditSpecs: [number, number, string][] = [
-    // Hinterhalt 1 (nach Schluchtspalt, z ≈ 1092)
-    [-3.8, 1094, 'Waldbandit'],
-    [4.4, 1089, 'Banditen-Plünderer'],
-    // Hinterhalt 2 (nach Barrikade, z ≈ 924)
-    [-5.0, 926, 'Düsterwald-Wegelagerer'],
-    [4.6, 922, 'Banditen-Klingenläufer'],
-    [0.2, 916, 'Räuber-Rädelsführer'],
-    // Hinterhalt 3 (im nördlichen Gruselwald vor der Stadt, z ≈ 665)
-    [-5.5, 668, 'Finsterwald-Bandit'],
-    [5.2, 664, 'Banditen-Scharfrichter'],
-    [0.0, 656, 'Banditen-Hauptmann'],
+  // Prolog-Hinterhalte im nebligen Tannenwald (4 Gruppen, 10 echte VRM-Banditen mit 4 Archetypen!)
+  const banditSpecs: [number, number, string, BanditArchetype][] = [
+    // Hinterhalt 1 (nach den umgestürzten Baumstämmen, z ≈ 1094)
+    [-4.0, 1094, 'Knochenbrecher-Bandit', 'axe_brute'],
+    [4.4, 1089, 'Schatten-Messermann', 'dagger_skirmisher'],
+    // Hinterhalt 2 (nach dem Wald- & Felsverhau, z ≈ 924)
+    [-5.0, 926, 'Tannenwald-Späher', 'spear_scout'],
+    [4.8, 922, 'Wegelagerer-Klinge', 'dagger_skirmisher'],
+    [0.2, 916, 'Räuber-Rädelsführer', 'armored_captain'],
+    // Hinterhalt 3 (nördlich der Aschenfluss-Felsenfurt, z ≈ 765)
+    [-4.6, 767, 'Ufer-Schläger', 'axe_brute'],
+    [4.6, 762, 'Dickicht-Speerträger', 'spear_scout'],
+    // Hinterhalt 4 (im tiefen Tannenwald vor der Stadt, z ≈ 630)
+    [-5.4, 634, 'Finsterwald-Meuchler', 'dagger_skirmisher'],
+    [5.2, 629, 'Banditen-Scharfrichter', 'axe_brute'],
+    [0.0, 622, 'Banditen-Hauptmann', 'armored_captain'],
   ];
-  for (const [offX, bz, bname] of banditSpecs) {
+  for (const [offX, bz, bname, archetype] of banditSpecs) {
     const bx = getRoadCenterX(bz) + offX;
     const by = sampleTerrainMeshHeight(bx, bz);
-    enemySpawns.push({ position: new THREE.Vector3(bx, by, bz), patrolRadius: 6.5, name: bname, zone: 'bandits' });
+    enemySpawns.push({
+      position: new THREE.Vector3(bx, by, bz),
+      patrolRadius: 6.5,
+      name: bname,
+      zone: 'bandits',
+      archetype,
+    });
   }
 
   // Kapitel 3: Königlicher Palast-Vorplatz vor dem offenen Thronsaal-Portal (y = 20.0m, z = 54..66)!
@@ -3940,7 +4486,7 @@ export function buildWorld(): WorldData {
       if (Math.abs(x) < 7.0 || Math.abs(z) < 7.0) return false;
       return true;
     }
-    // 5. Aschenfluss (außer erhaltene Nord/Süd-Brückenköpfe entlang der Straße — Mitte eingestürzt!)
+    // 5. Aschenfluss (Süd-/Nord-Brückenköpfe + flacher Moos-Felsbrocken in der Flussmitte!)
     if (Math.abs(z - RIVER_Z) < RIVER_HALF_W) {
       const dxR = x - riverBridgeX;
       const dzR = z - RIVER_Z;
@@ -3948,7 +4494,9 @@ export function buildWorld(): WorldData {
       const sinB = Math.sin(riverBridgeYaw);
       const localX = dxR * cosB - dzR * sinB;
       const localZ = dxR * sinB + dzR * cosB;
-      if (Math.abs(localX) > 6.2 || Math.abs(localZ) < 6.4) return true;
+      const onBoulder = Math.abs(localX) <= 2.5 && localZ >= -1.6 && localZ <= 1.8;
+      const onHead = Math.abs(localX) <= 6.2 && Math.abs(localZ) >= 5.8;
+      if (!onBoulder && !onHead) return true;
     }
     // 6. Waldsee von Aschenbach (außer Holzsteg)
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R - 0.5) {
@@ -3973,10 +4521,10 @@ export function buildWorld(): WorldData {
   };
 
   const getRegionName = (x: number, z: number): string => {
-    if (isInsideKaelHut(x, z)) return 'Kaels Elternhütte · Dorf Aschenbach';
+    if (isInsideKaelHut(x, z)) return 'Kaels Hütte · Dorf Aschenbach';
     if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 18) return 'Waldsee von Aschenbach';
     if (Math.hypot(x, z - VILLAGE_Z) < 78) return 'Dorf Aschenbach';
-    if (Math.abs(z - RIVER_Z) < 42) return 'Eingestürzte Aschenfluss-Brücke';
+    if (Math.abs(z - RIVER_Z) < 42) return 'Aschenfluss · Felsenfurt';
     if (z > 495) {
       return getRoadElevation(z) > 4.2 ? 'Düsterwald · Serpentinen-Pass' : 'Düsterwald · Alte Königsstraße';
     }
@@ -4046,7 +4594,7 @@ export function buildWorld(): WorldData {
       chunk.detailGroup.visible = inView && dist < detailRange + sectorPad;
     }
 
-    const inForestArea = pz > 440;
+    const inForestArea = pz > 395;
     const inCityArea = pz < 560;
     for (let i = 0; i < grassInstMeshes.length; i++) {
       const gm = grassInstMeshes[i];
@@ -4096,11 +4644,11 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // 2C. Gruselwald-Bodennebel (<= 60m)
+    // 2C. Tannenwald-Bodennebel (<= 78m)
     if (inForestArea) {
       for (const w of fogWisps) {
         const dist = Math.hypot(px - w.baseX, pz - w.baseZ);
-        w.mesh.visible = currentQuality !== 'low' && dist < 60;
+        w.mesh.visible = currentQuality !== 'low' && dist < 78;
         if (w.mesh.visible) {
           w.mesh.position.x = w.baseX + Math.sin(elapsedTime * w.speed + w.phase) * 4.2;
           w.mesh.position.z = w.baseZ + Math.cos(elapsedTime * w.speed * 0.7 + w.phase) * 2.8;

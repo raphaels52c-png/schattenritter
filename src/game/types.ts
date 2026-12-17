@@ -102,12 +102,15 @@ export interface NPCData {
   dialogue: NPCDialogueLine[];
 }
 
+export type BanditArchetype = 'axe_brute' | 'dagger_skirmisher' | 'armored_captain' | 'spear_scout';
+
 export interface EnemySpawnPoint {
   position: THREE.Vector3;
   patrolRadius: number;
   name: string;
   zone: 'bandits' | 'scouts' | 'citadel';
   isBoss?: boolean;
+  archetype?: BanditArchetype;
 }
 
 export interface BridgeZone {
@@ -179,6 +182,7 @@ export interface CutsceneHUDState {
   showCabinetSlit: boolean;
   showTimeSkipCard: boolean;
   timeSkipTitle: string;
+  timeSkipSubtitle?: string;
   blackoutAlpha: number;
   lightningFlash: number;
   progress: number;
@@ -196,10 +200,18 @@ export interface KaelHutData {
   interiorSpawn: THREE.Vector3;
   doorPivot: THREE.Group;
   cabinetDoorPivot: THREE.Group;
+  cabinetRightDoorPivot: THREE.Group;
   cabinetPos: THREE.Vector3;
   tableHelmProp: THREE.Group;
+  tableHelmHomePos: THREE.Vector3;
+  tableHelmHomeRotY: number;
+  hearthPos: THREE.Vector3;
+  lanternPos: THREE.Vector3;
   doorOpen: boolean;
   setDoorOpen: (open: boolean) => void;
+  setDoorAngle: (radians: number) => void;
+  setCabinetOpen: (leftRad: number, rightRad: number) => void;
+  setEra: (era: 'parents' | 'kael') => void;
 }
 
 export interface RecruitmentPosterData {

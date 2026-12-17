@@ -1,6 +1,13 @@
 import * as THREE from 'three';
+import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
 import type { AudioManager } from './audioManager';
-import { loadVRMCharacterFromUrl, PlayerCharacterController, type VRMCharacterRig } from './characterSystem';
+import {
+  createSculptedProfileGeometry,
+  loadVRMCharacterFromUrl,
+  PlayerCharacterController,
+  type CutsceneActorPose,
+  type VRMCharacterRig,
+} from './characterSystem';
 import type { AtmosphereMood, CutsceneHUDState, WorldData } from './types';
 
 interface IntroVrmActors {
@@ -18,10 +25,62 @@ const DEFAULT_CUTSCENE_HUD: CutsceneHUDState = {
   showCabinetSlit: false,
   showTimeSkipCard: false,
   timeSkipTitle: '10.000 Jahre später...',
+  timeSkipSubtitle: 'Eine ferne Ära · Ein anderes Dorf am Rand des Düsterwaldes',
   blackoutAlpha: 0,
   lightningFlash: 0,
   progress: 0,
 };
+
+function easeOutCubic(x: number): number {
+  const t = THREE.MathUtils.clamp(x, 0, 1);
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function easeInOutCubic(x: number): number {
+  const t = THREE.MathUtils.clamp(x, 0, 1);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function createAssassinBlade(isHeavy: boolean): THREE.Group {
+  const group = new THREE.Group();
+  const gripMat = createAnimeToonMaterial({ color: 0x1c1518, roughness: 0.8 });
+  const bladeMat = createAnimeToonMaterial({
+    color: 0x9aa4b4,
+    roughness: 0.28,
+    rimColor: 0xffe4e6,
+    rimStrength: 0.65,
+  });
+  const outlineMat = createOutlineMaterial(0x0c090e);
+
+  const grip = new THREE.Mesh(
+    createSculptedProfileGeometry(
+      [
+        { y: -0.14, rx: 0.02, rz: 0.02 },
+        { y: 0.07, rx: 0.018, rz: 0.018 },
+      ],
+      7
+    ),
+    gripMat
+  );
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(isHeavy ? 0.2 : 0.15, 0.028, 0.036), bladeMat);
+  guard.position.y = 0.075;
+
+  const bladeGeo = createSculptedProfileGeometry(
+    [
+      { y: 0.09, rx: isHeavy ? 0.04 : 0.028, rz: 0.01 },
+      { y: 0.48, rx: isHeavy ? 0.036 : 0.025, rz: 0.009, oz: 0.022 },
+      { y: isHeavy ? 0.94 : 0.78, rx: 0.024, rz: 0.007, oz: 0.055 },
+      { y: isHeavy ? 1.1 : 0.92, rx: 0.003, rz: 0.002, oz: 0.085 },
+    ],
+    6
+  );
+  const blade = new THREE.Mesh(bladeGeo, bladeMat);
+  const out = new THREE.Mesh(bladeGeo, outlineMat);
+  out.scale.setScalar(1.05);
+  blade.add(out);
+  group.add(grip, guard, blade);
+  return group;
+}
 
 export class CutsceneDirector {
   private readonly scene: THREE.Scene;
@@ -36,6 +95,18 @@ export class CutsceneDirector {
   private readonly rainGroup = new THREE.Group();
   private readonly raindrops: { mesh: THREE.Mesh; ox: number; oy: number; oz: number; speed: number }[] = [];
 
+  // Temporäre Cutscene-Lichter (strikt auf Intro begrenzt, im Cleanup sofort entfernt!)
+  private hearthLight: THREE.PointLight | null = null;
+  private stormDoorLight: THREE.PointLight | null = null;
+  private lanternLight: THREE.PointLight | null = null;
+
+  // Temporäre 3D Klingenblitze & Funken im Elternhaus
+  private cutsceneFxGroup: THREE.Group | null = null;
+  private bladeFlashMesh: THREE.Mesh | null = null;
+  private bladeFlashMat: THREE.MeshBasicMaterial | null = null;
+  private bladeSparks: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
+  private bladeBurstAge = 999;
+
   private introActors: IntroVrmActors = {
     childKael: null,
     mother: null,
@@ -47,12 +118,28 @@ export class CutsceneDirector {
   private introActorsReady = false;
   private introLoadingStarted = false;
   private introElapsed = 0;
-  private readonly introDuration = 37.5;
+  private readonly introDuration = 41.0;
+
   private finaleElapsed = 0;
-  private readonly finaleDuration = 11.5;
+  private readonly finaleDuration = 12.5;
   private lightningFlash = 0;
+  private shakeIntensity = 0;
   private readonly triggeredCues = new Set<string>();
+
+  private lastShotId = '';
+  private readonly camDesiredPos = new THREE.Vector3();
+  private readonly camDesiredLook = new THREE.Vector3();
+  private readonly camCurrentPos = new THREE.Vector3();
+  private readonly camCurrentLook = new THREE.Vector3();
   private readonly camLookAt = new THREE.Vector3();
+
+  private readonly helmMidPos = new THREE.Vector3();
+  private readonly helmWorkPos = new THREE.Vector3();
+  private readonly helmTargetPos = new THREE.Vector3();
+  private readonly helmStartQuat = new THREE.Quaternion();
+  private readonly helmTargetQuat = new THREE.Quaternion();
+  private readonly helmWorkQuat = new THREE.Quaternion();
+  private readonly helmEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor(
     scene: THREE.Scene,
@@ -67,7 +154,7 @@ export class CutsceneDirector {
     this.audio = audio;
     this.setAtmosphereMood = setAtmosphereMood;
 
-    // 1. Aufsteigende glühende Funken für Titelbildschirm & Prolog-Abschluss
+    // 1. Aufsteigende glühende Funken für Titelbildschirm & Finale
     const emberGeo = new THREE.OctahedronGeometry(0.16, 0);
     const amberMat = new THREE.MeshBasicMaterial({
       color: 0xfbbf24,
@@ -104,12 +191,12 @@ export class CutsceneDirector {
     this.emberGroup.visible = true;
     this.scene.add(this.emberGroup);
 
-    // 2. Leichtgewichtiger Unwetter-Regen rund um Kaels Elternhütte (Akt 2 & 3)
+    // 2. Leichtgewichtiger Unwetter-Regen rund um das Elternhaus (Akt 2 & 3)
     const rainGeo = new THREE.BoxGeometry(0.025, 0.95, 0.025);
     const rainMat = new THREE.MeshBasicMaterial({
-      color: 0x9ec5e8,
+      color: 0xaad0f2,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       depthWrite: false,
     });
     for (let i = 0; i < 90; i++) {
@@ -126,6 +213,147 @@ export class CutsceneDirector {
     this.rainGroup.position.copy(this.world.kaelHut.center);
     this.rainGroup.visible = false;
     this.scene.add(this.rainGroup);
+  }
+
+  private ensureIntroLightsAndFx(): void {
+    const hz = this.world.kaelHut.center.z;
+
+    if (!this.hearthLight) {
+      this.hearthLight = new THREE.PointLight(0xff8b3d, 0, 11.5, 1.4);
+      this.hearthLight.position.copy(this.world.kaelHut.hearthPos);
+      this.scene.add(this.hearthLight);
+    }
+    if (!this.stormDoorLight) {
+      this.stormDoorLight = new THREE.PointLight(0x9cc4ff, 0, 16.0, 1.3);
+      this.stormDoorLight.position.set(0, 2.35, hz - 4.8);
+      this.scene.add(this.stormDoorLight);
+    }
+    if (!this.lanternLight) {
+      this.lanternLight = new THREE.PointLight(0xffaa55, 0, 9.0, 1.5);
+      this.lanternLight.position.copy(this.world.kaelHut.lanternPos);
+      this.scene.add(this.lanternLight);
+    }
+
+    if (!this.cutsceneFxGroup) {
+      const fxGroup = new THREE.Group();
+      this.bladeFlashMat = new THREE.MeshBasicMaterial({
+        color: 0xf8fafc,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const flashGeo = new THREE.RingGeometry(0.45, 1.15, 18, 1, -0.45, Math.PI * 0.92);
+      this.bladeFlashMesh = new THREE.Mesh(flashGeo, this.bladeFlashMat);
+      this.bladeFlashMesh.visible = false;
+      fxGroup.add(this.bladeFlashMesh);
+
+      const sparkGeo = new THREE.OctahedronGeometry(0.055, 0);
+      const sparkMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.bladeSparks = [];
+      for (let i = 0; i < 14; i++) {
+        const mesh = new THREE.Mesh(sparkGeo, sparkMat);
+        mesh.visible = false;
+        fxGroup.add(mesh);
+        this.bladeSparks.push({ mesh, vel: new THREE.Vector3() });
+      }
+      this.cutsceneFxGroup = fxGroup;
+      this.bladeBurstAge = 999;
+      this.scene.add(fxGroup);
+    }
+  }
+
+  private removeIntroLightsAndFx(): void {
+    if (this.hearthLight) {
+      this.scene.remove(this.hearthLight);
+      this.hearthLight = null;
+    }
+    if (this.stormDoorLight) {
+      this.scene.remove(this.stormDoorLight);
+      this.stormDoorLight = null;
+    }
+    if (this.lanternLight) {
+      this.scene.remove(this.lanternLight);
+      this.lanternLight = null;
+    }
+    if (this.cutsceneFxGroup) {
+      this.scene.remove(this.cutsceneFxGroup);
+      this.bladeFlashMesh?.geometry.dispose();
+      this.bladeFlashMat?.dispose();
+      if (this.bladeSparks.length > 0) {
+        this.bladeSparks[0].mesh.geometry.dispose();
+        (this.bladeSparks[0].mesh.material as THREE.Material).dispose();
+      }
+      this.bladeSparks = [];
+      this.bladeFlashMesh = null;
+      this.bladeFlashMat = null;
+      this.cutsceneFxGroup = null;
+    }
+  }
+
+  private triggerBladeBurst(worldPos: THREE.Vector3, tiltZ = 0.55): void {
+    if (!this.cutsceneFxGroup || !this.bladeFlashMesh || !this.bladeFlashMat) return;
+    this.bladeBurstAge = 0;
+    this.bladeFlashMesh.position.copy(worldPos);
+    this.bladeFlashMesh.rotation.set(0.28, 0.2, tiltZ);
+    this.bladeFlashMesh.scale.setScalar(0.8);
+    this.bladeFlashMesh.visible = true;
+    this.bladeFlashMat.opacity = 0.95;
+
+    for (let i = 0; i < this.bladeSparks.length; i++) {
+      const sp = this.bladeSparks[i];
+      sp.mesh.position.copy(worldPos);
+      sp.mesh.visible = true;
+      sp.mesh.scale.setScalar(1.0);
+      const ang = (i / this.bladeSparks.length) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 2.4 + Math.random() * 3.0;
+      sp.vel.set(Math.cos(ang) * spd, 1.4 + Math.random() * 2.6, Math.sin(ang) * spd);
+    }
+  }
+
+  private updateBladeBurst(dt: number): void {
+    if (!this.bladeFlashMesh || !this.bladeFlashMat || this.bladeBurstAge > 0.45) return;
+    this.bladeBurstAge += dt;
+    const p = THREE.MathUtils.clamp(this.bladeBurstAge / 0.36, 0, 1);
+    this.bladeFlashMesh.scale.setScalar(0.8 + p * 0.85);
+    this.bladeFlashMesh.rotation.z += dt * 4.5;
+    this.bladeFlashMat.opacity = (1 - p) * 0.95;
+    if (p >= 1) this.bladeFlashMesh.visible = false;
+
+    for (const sp of this.bladeSparks) {
+      sp.vel.y -= 9.5 * dt;
+      sp.mesh.position.addScaledVector(sp.vel, dt);
+      sp.mesh.scale.setScalar(Math.max(0.01, 1 - p));
+      if (p >= 1) sp.mesh.visible = false;
+    }
+  }
+
+  private applySmoothCamera(shotId: string, dt: number, camera: THREE.PerspectiveCamera, followFactor = 7.5): void {
+    if (this.lastShotId !== shotId) {
+      this.lastShotId = shotId;
+      this.camCurrentPos.copy(this.camDesiredPos);
+      this.camCurrentLook.copy(this.camDesiredLook);
+    } else {
+      const alpha = 1 - Math.exp(-followFactor * Math.min(dt, 0.08));
+      this.camCurrentPos.lerp(this.camDesiredPos, alpha);
+      this.camCurrentLook.lerp(this.camDesiredLook, alpha);
+    }
+
+    camera.position.copy(this.camCurrentPos);
+    if (this.shakeIntensity > 0.002) {
+      const s = this.shakeIntensity;
+      camera.position.x += (Math.random() - 0.5) * s * 0.45;
+      camera.position.y += (Math.random() - 0.5) * s * 0.38;
+    }
+    this.camLookAt.copy(this.camCurrentLook);
+    camera.lookAt(this.camLookAt);
   }
 
   public setTitleEmbersVisible(visible: boolean): void {
@@ -158,6 +386,9 @@ export class CutsceneDirector {
 
   public startIntro(): void {
     this.disposeIntroActors();
+    this.removeIntroLightsAndFx();
+    this.ensureIntroLightsAndFx();
+
     this.introSessionToken += 1;
     const token = this.introSessionToken;
 
@@ -165,14 +396,17 @@ export class CutsceneDirector {
     this.rainGroup.visible = false;
     this.introElapsed = 0;
     this.lightningFlash = 0;
+    this.shakeIntensity = 0;
+    this.lastShotId = '';
     this.triggeredCues.clear();
     this.introActorsReady = false;
     this.introLoadingStarted = true;
 
     this.player.root.visible = false;
     this.player.setHelmVisible(false);
-    this.world.kaelHut.setDoorOpen(false);
-    this.world.kaelHut.cabinetDoorPivot.rotation.y = 0;
+    this.world.kaelHut.setEra('parents');
+    this.world.kaelHut.setDoorAngle(0);
+    this.world.kaelHut.setCabinetOpen(0, 0);
     this.world.kaelHut.tableHelmProp.visible = false;
     this.setAtmosphereMood('daylight', 0);
     this.audio.setMusicZone('intro_village');
@@ -181,32 +415,56 @@ export class CutsceneDirector {
     void Promise.all([
       loadVRMCharacterFromUrl('models/player.vrm', {
         targetHeight: 1.08,
+        bodyWidthScale: 0.92,
+        outfitStyle: 'villager_child',
+        topColorHex: 0x45586b,
+        bottomColorHex: 0x352e27,
+        accentColorHex: 0x8b7355,
         wearShadowHelm: false,
-        clothingTintHex: 0x3b4f6b,
         rimRole: 'npc',
         priority: true,
       }),
       loadVRMCharacterFromUrl('models/npc_female.vrm', {
         targetHeight: 1.66,
+        bodyWidthScale: 0.94,
+        outfitStyle: 'villager_female',
+        topColorHex: 0x6d3b47,
+        bottomColorHex: 0x4b3830,
+        accentColorHex: 0xb09d82,
         clothingTintHex: 0x6d3b47,
         rimRole: 'npc',
         priority: true,
       }),
       loadVRMCharacterFromUrl('models/npc_male.vrm', {
-        targetHeight: 1.8,
-        clothingTintHex: 0x4b5544,
+        targetHeight: 1.84,
+        bodyWidthScale: 1.06,
+        outfitStyle: 'villager_male',
+        topColorHex: 0x4a5742,
+        bottomColorHex: 0x322b24,
+        accentColorHex: 0x6e5134,
+        clothingTintHex: 0x4a5742,
         rimRole: 'npc',
         priority: true,
       }),
-      loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
-        targetHeight: 1.84,
-        clothingTintHex: 0x16111c,
+      loadVRMCharacterFromUrl('models/npc_male.vrm', {
+        targetHeight: 1.94,
+        bodyWidthScale: 1.12,
+        outfitStyle: 'assassin_heavy',
+        topColorHex: 0x1a1720,
+        bottomColorHex: 0x131118,
+        accentColorHex: 0x4a212a,
+        clothingTintHex: 0x191620,
         rimRole: 'enemy',
         priority: true,
       }),
       loadVRMCharacterFromUrl('models/enemy_raider.vrm', {
-        targetHeight: 1.82,
-        clothingTintHex: 0x1a1423,
+        targetHeight: 1.76,
+        bodyWidthScale: 0.98,
+        outfitStyle: 'assassin_swift',
+        topColorHex: 0x1f1b26,
+        bottomColorHex: 0x15131b,
+        accentColorHex: 0x3d2432,
+        clothingTintHex: 0x1d1924,
         rimRole: 'enemy',
         priority: true,
       }),
@@ -226,6 +484,17 @@ export class CutsceneDirector {
             rig.wrapper.visible = false;
             this.scene.add(rig.wrapper);
           }
+        }
+        for (const [rig, heavy] of [
+          [intruderA, true],
+          [intruderB, false],
+        ] as [VRMCharacterRig | null, boolean][]) {
+          if (!rig) continue;
+          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
+          const sword = createAssassinBlade(heavy);
+          sword.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.01);
+          sword.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+          rig.attachToRightHand(sword);
         }
         this.introActorsReady = true;
         this.introLoadingStarted = false;
@@ -254,7 +523,10 @@ export class CutsceneDirector {
     dt: number,
     elapsed: number,
     visible = true,
-    attackProgress = 0
+    attackProgress = 0,
+    cutscenePose: CutsceneActorPose = 'none',
+    cutscenePoseProgress = 0,
+    hasSwordInHand = false
   ): void {
     if (!rig) return;
     rig.wrapper.visible = visible;
@@ -272,7 +544,9 @@ export class CutsceneDirector {
       attackProgress,
       comboStep: 1,
       isShadowAiming: false,
-      hasSwordInHand: false,
+      hasSwordInHand,
+      cutscenePose,
+      cutscenePoseProgress,
     });
   }
 
@@ -297,6 +571,8 @@ export class CutsceneDirector {
     this.introElapsed += dt;
     const t = this.introElapsed;
     this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.1);
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.85);
+    this.updateBladeBurst(dt);
 
     const hutCenter = this.world.kaelHut.center;
     const hz = hutCenter.z; // 1378
@@ -308,7 +584,6 @@ export class CutsceneDirector {
     let showTimeSkipCard = false;
     let blackoutAlpha = 0;
 
-    // Regen animieren falls sichtbar
     if (this.rainGroup.visible) {
       for (const drop of this.raindrops) {
         drop.mesh.position.y -= drop.speed * dt;
@@ -318,209 +593,422 @@ export class CutsceneDirector {
       }
     }
 
+    // Standardmäßig Lichter drosseln, je nach Akt hochfahren
+    if (this.hearthLight) this.hearthLight.intensity = 0;
+    if (this.stormDoorLight) this.stormDoorLight.intensity = 0;
+    if (this.lanternLight) this.lanternLight.intensity = 0;
+
     if (t < 7.5) {
-      // AKT 1: Kindheit (5 Jahre alt) bei warmem Tageslicht vor der Hütte
+      // AKT 1: Behütete Kindheit vor dem Elternhaus im warmen Tageslicht
       this.setAtmosphereMood('daylight', dt, 0);
       this.rainGroup.visible = false;
-      this.world.kaelHut.setDoorOpen(false);
-      this.world.kaelHut.cabinetDoorPivot.rotation.y = 0;
+      this.world.kaelHut.setEra('parents');
+      this.world.kaelHut.setDoorAngle(0);
+      this.world.kaelHut.setCabinetOpen(0, 0);
       subtitleSpeaker = 'Erzähler';
-      subtitleText = 'Vor zehntausend Jahren wuchs der fünfjährige Kael behütet bei seinen Eltern im Dorf Aschenbach auf.';
+      subtitleText = 'Vor zehntausend Jahren wuchs der fünfjährige Kael behütet bei seinen Eltern in einem stillen Tal auf.';
 
       this.fireCue('act1_open', () => {
         this.audio.setMusicZone('intro_village');
-        this.audio.speak(subtitleText, 'narrator');
+        this.audio.speak(subtitleText, 'narrator', 'voice_intro_1');
       });
 
-      const playAngle = t * 1.35;
-      const kx = Math.sin(playAngle) * 2.2;
-      const kz = hz - 7.6 + Math.cos(playAngle * 1.4) * 1.3;
-      const nextKx = Math.sin(playAngle + 0.08) * 2.2;
-      const nextKz = hz - 7.6 + Math.cos((playAngle + 0.08) * 1.4) * 1.3;
+      const playAngle = t * 1.28;
+      const kx = Math.sin(playAngle) * 2.15;
+      const kz = hz - 7.6 + Math.cos(playAngle * 1.35) * 1.25;
+      const nextKx = Math.sin(playAngle + 0.08) * 2.15;
+      const nextKz = hz - 7.6 + Math.cos((playAngle + 0.08) * 1.35) * 1.25;
       const ky = this.world.getGroundHeight(kx, kz);
       const kYaw = Math.atan2(nextKx - kx, nextKz - kz);
-      this.poseActor(childKael, kx, ky, kz, kYaw, 2.8, dt, t, true);
+      this.poseActor(childKael, kx, ky, kz, kYaw, 2.7, dt, t, true);
 
-      this.poseActor(mother, -1.6, 0.04, hz - 4.4, Math.PI, 0, dt, t, true);
-      this.poseActor(father, 1.5, 0.04, hz - 4.3, Math.PI - 0.25, 0, dt, t, true);
+      this.poseActor(mother, -1.7, 0.04, hz - 4.4, Math.PI - 0.15, 0, dt, t, true);
+      this.poseActor(father, 1.55, 0.04, hz - 4.35, Math.PI + 0.2, 0, dt, t, true);
       this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
       this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
 
-      const camAngle = -0.38 + (t / 7.5) * 0.76;
-      camera.position.set(Math.sin(camAngle) * 6.8, 1.95, hz - 13.8 + Math.cos(camAngle) * 1.4);
-      this.camLookAt.set(kx * 0.45, 0.95, hz - 6.8);
-      camera.lookAt(this.camLookAt);
+      const camP = easeInOutCubic(t / 7.5);
+      const camAngle = THREE.MathUtils.lerp(-0.42, 0.38, camP);
+      this.camDesiredPos.set(Math.sin(camAngle) * 6.8, 1.92, hz - 13.8 + Math.cos(camAngle) * 1.4);
+      this.camDesiredLook.set(kx * 0.4, 0.98, hz - 6.6);
+      this.applySmoothCamera('act1', dt, camera, 5.5);
     } else if (t < 14.5) {
-      // AKT 2: Unwetter bricht aus & Verstecken im Holzkasten
+      // AKT 2: Plötzliches Unwetter, Flucht ins Haus & Verstecken im Holzkasten an der Südwand
       this.rainGroup.visible = true;
+      this.world.kaelHut.setEra('parents');
+      if (this.hearthLight) {
+        this.hearthLight.intensity = 3.2 + Math.sin(t * 9.4) * 0.35 + Math.cos(t * 15.1) * 0.2;
+      }
+      if (this.stormDoorLight) {
+        this.stormDoorLight.intensity = 0.8 + this.lightningFlash * 5.2;
+      }
+
       this.fireCue('act2_storm', () => {
-        this.lightningFlash = 1.15;
+        this.lightningFlash = 1.2;
         this.audio.setMusicZone('intro_storm');
         this.audio.playThunderCrack();
-        this.world.kaelHut.setDoorOpen(true);
       });
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
-      if (t < 11.2) {
+      if (t < 11.1) {
         subtitleSpeaker = 'Mutter';
-        subtitleText = 'Ein finsteres Unwetter! Schnell ins Haus, Kael — dunkle Gestalten schleichen um den Wald!';
+        subtitleText = 'Ein finsteres Unwetter! Schnell ins Haus, Kael — dunkle Gestalten schleichen durch die Nacht!';
         this.fireCue('act2_mother', () => {
-          this.audio.speak(subtitleText, 'mother');
+          this.audio.speak(subtitleText, 'mother', 'voice_intro_2');
         });
-        const p = THREE.MathUtils.clamp((t - 7.5) / 3.7, 0, 1);
-        const kx = THREE.MathUtils.lerp(0.8, -1.4, p);
-        const kz = THREE.MathUtils.lerp(hz - 7.4, hz - 0.6, p);
-        this.poseActor(childKael, kx, 0.08, kz, 0, 4.1, dt, t, true);
-        this.poseActor(mother, kx - 0.9, 0.08, kz + 0.35, 0.2, 4.2, dt, t, true);
-        this.poseActor(father, kx + 0.9, 0.08, kz + 0.25, -0.2, 4.1, dt, t, true);
+        const p = easeInOutCubic((t - 7.5) / 3.6);
+        const doorOpen = easeOutCubic(Math.min(1, (t - 7.5) / 0.8));
+        this.world.kaelHut.setDoorAngle(-1.46 * doorOpen);
 
-        camera.position.set(2.4, 1.8, hz - 6.8);
-        this.camLookAt.set(kx, 1.0, kz);
-        camera.lookAt(this.camLookAt);
+        const kx = THREE.MathUtils.lerp(0.5, -0.35, p);
+        const kz = THREE.MathUtils.lerp(hz - 7.2, hz + 0.55, p);
+        this.poseActor(childKael, kx, 0.08, kz, 0, 4.1, dt, t, true);
+        this.poseActor(mother, kx - 0.85, 0.08, kz - 0.25, 0.15, 4.1, dt, t, true);
+        this.poseActor(father, kx + 0.85, 0.08, kz - 0.15, -0.15, 4.0, dt, t, true);
+
+        this.camDesiredPos.set(THREE.MathUtils.lerp(2.4, 2.2, p), 1.82, THREE.MathUtils.lerp(hz - 6.6, hz - 3.9, p));
+        this.camDesiredLook.set(kx, 1.02, kz);
+        this.applySmoothCamera('act2_run', dt, camera, 6.0);
       } else {
         subtitleSpeaker = 'Vater';
         subtitleText = 'Versteck dich hier im Holzkasten, mein Junge, und halte dich ganz still!';
         this.fireCue('act2_hide', () => {
           this.audio.playCabinetCreak();
-          this.audio.speak(subtitleText, 'father');
+          this.audio.speak(subtitleText, 'father', 'voice_intro_3');
         });
-        const p = THREE.MathUtils.clamp((t - 11.2) / 3.0, 0, 1);
+        const p = THREE.MathUtils.clamp((t - 11.1) / 3.3, 0, 1);
         const cab = this.world.kaelHut.cabinetPos;
-        const kx = THREE.MathUtils.lerp(-1.4, cab.x, p);
-        const kz = THREE.MathUtils.lerp(hz - 0.6, cab.z, p);
-        this.poseActor(childKael, kx, cab.y, kz, Math.PI, p < 0.85 ? 2.4 : 0, dt, t, p < 0.92);
-        this.poseActor(mother, -0.6, 0.08, hz - 1.2, -0.6, 0, dt, t, true);
-        this.poseActor(father, -1.5, 0.08, hz - 0.5, -1.1, 0, dt, t, true);
+        const stepInP = easeInOutCubic(Math.min(1, p / 0.65));
+        const kx = THREE.MathUtils.lerp(-0.35, cab.x, stepInP);
+        const kz = THREE.MathUtils.lerp(hz + 0.55, cab.z - 0.08, stepInP);
+        this.poseActor(childKael, kx, cab.y, kz, p > 0.58 ? Math.PI : 0, p < 0.62 ? 2.4 : 0, dt, t, p < 0.9);
+        this.poseActor(mother, -0.85, 0.08, hz - 0.1, 0.25, 0, dt, t, true);
+        this.poseActor(father, 0.78, 0.08, hz + 1.05, 0.6, 0, dt, t, true);
 
-        this.world.kaelHut.cabinetDoorPivot.rotation.y = p < 0.55 ? -1.35 : THREE.MathUtils.lerp(-1.35, -0.1, (p - 0.55) / 0.45);
-        if (t > 13.7) {
-          this.world.kaelHut.setDoorOpen(false);
+        if (p < 0.55) {
+          this.world.kaelHut.setCabinetOpen(1.42, -1.42);
+        } else {
+          const closeP = easeInOutCubic((p - 0.55) / 0.42);
+          const ang = THREE.MathUtils.lerp(1.42, 0.22, closeP);
+          this.world.kaelHut.setCabinetOpen(ang, -ang);
         }
 
-        camera.position.set(1.2, 1.55, hz + 1.8);
-        this.camLookAt.set(cab.x + 0.3, 1.05, cab.z);
-        camera.lookAt(this.camLookAt);
+        // Haustür schwingt wieder zu, bevor der Schlag folgt
+        const doorCloseP = THREE.MathUtils.clamp((t - 13.4) / 0.9, 0, 1);
+        this.world.kaelHut.setDoorAngle(THREE.MathUtils.lerp(-1.46, 0, easeInOutCubic(doorCloseP)));
+
+        this.camDesiredPos.set(1.45, 1.56, hz + 0.35);
+        this.camDesiredLook.set(cab.x, 1.06, cab.z - 0.35);
+        this.applySmoothCamera('act2_hide', dt, camera, 6.5);
       }
-    } else if (t < 25.0) {
-      // AKT 3: First-Person-POV aus dem schmalen Kastenschlitz!
+    } else if (t < 27.5) {
+      // AKT 3: First-Person-POV durch den vertikalen Kastenschlitz — freie Sicht auf Raummitte & Haustür!
       showCabinetSlit = true;
       this.rainGroup.visible = true;
-      this.world.kaelHut.cabinetDoorPivot.rotation.y = -0.1;
+      this.world.kaelHut.setEra('parents');
+      this.world.kaelHut.setCabinetOpen(0.22, -0.22);
       this.poseActor(childKael, 0, -20, 0, 0, 0, dt, t, false);
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
-      const cab = this.world.kaelHut.cabinetPos;
-      camera.position.set(cab.x, cab.y + 1.08, cab.z - 0.68);
-      this.camLookAt.set(0.25, 1.12, hz - 3.3);
-      camera.lookAt(this.camLookAt);
+      if (this.hearthLight) {
+        this.hearthLight.intensity = 3.8 + Math.sin(t * 11.3) * 0.45 + Math.cos(t * 17.7) * 0.25;
+      }
+      if (this.stormDoorLight) {
+        this.stormDoorLight.intensity = 1.15 + this.lightningFlash * 6.5;
+      }
 
-      if (t < 15.4) {
+      const cab = this.world.kaelHut.cabinetPos;
+      const swayX = Math.sin(t * 1.45) * 0.015;
+      const swayY = Math.cos(t * 1.1) * 0.01;
+      this.camDesiredPos.set(cab.x + swayX, cab.y + 0.98 + swayY, cab.z + 0.24);
+      this.camDesiredLook.set(0.0, 1.14, hz - 1.6);
+
+      if (t < 16.0) {
+        // Anspannende Stille vor dem Türtritt
         subtitleSpeaker = 'Kael (Flüstern)';
-        subtitleText = 'Schritte vor der Tür... Warum donnert es so laut?';
-        this.poseActor(mother, -0.4, 0.08, hz - 1.4, Math.PI, 0, dt, t, true);
-        this.poseActor(father, 0.7, 0.08, hz - 1.6, Math.PI, 0, dt, t, true);
+        subtitleText = 'Schritte auf der Veranda... Mutter, Vater — sie stehen direkt vor der Tür!';
+        this.fireCue('act3_whisper', () => {
+          this.audio.speak(subtitleText, 'kael', 'voice_intro_4');
+        });
+        this.world.kaelHut.setDoorAngle(0);
+        this.poseActor(mother, -0.58, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+        this.poseActor(father, 0.62, 0.08, hz - 0.95, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
         this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
         this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
-      } else if (t < 21.0) {
+      } else if (t < 17.4) {
+        // Eindringling tritt die geschlossene Holztür kraftvoll an den Scharnieren auf!
         subtitleSpeaker = 'Fremder Assassine';
         subtitleText = 'Keine Überlebenden. Das Blut dieser Familie endet in dieser Nacht!';
-        this.fireCue('act3_smash', () => {
-          this.lightningFlash = 1.25;
-          this.world.kaelHut.setDoorOpen(true);
-          this.audio.playDoorSmash();
-          this.audio.playThunderCrack();
-        });
         this.fireCue('act3_voice', () => {
           this.audio.playHeavyBootStep();
-          this.audio.speak(subtitleText, 'intruder');
+          this.audio.speak(subtitleText, 'intruder', 'voice_intro_5');
         });
-        if (t > 18.2) {
+
+        const kickP = THREE.MathUtils.clamp((t - 16.0) / 0.85, 0, 1);
+        if (t >= 16.32) {
+          this.fireCue('act3_smash', () => {
+            this.lightningFlash = 1.35;
+            this.shakeIntensity = 0.24;
+            this.audio.playDoorSmash();
+            this.audio.playThunderCrack();
+          });
+          const openP = THREE.MathUtils.clamp((t - 16.32) / 0.56, 0, 1);
+          const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * THREE.MathUtils.smoothstep(openP, 0.62, 1.0);
+          this.world.kaelHut.setDoorAngle(openAngle);
+        } else {
+          this.world.kaelHut.setDoorAngle(0);
+        }
+
+        const rushP = easeInOutCubic(THREE.MathUtils.clamp((t - 16.7) / 0.7, 0, 1));
+        this.poseActor(
+          intruderA,
+          THREE.MathUtils.lerp(-0.15, -0.35, rushP),
+          0.08,
+          THREE.MathUtils.lerp(hz - 4.05, hz - 3.05, rushP),
+          0,
+          rushP > 0 ? 3.2 : 0,
+          dt,
+          t,
+          true,
+          0,
+          t < 16.95 ? 'kick_door' : 'none',
+          kickP,
+          true
+        );
+        this.poseActor(
+          intruderB,
+          THREE.MathUtils.lerp(0.45, 0.62, rushP),
+          0.08,
+          THREE.MathUtils.lerp(hz - 4.85, hz - 3.65, rushP),
+          0,
+          3.4,
+          dt,
+          t,
+          true,
+          0,
+          'none',
+          0,
+          true
+        );
+        this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+        this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+      } else if (t < 22.0) {
+        // Wuchtige, flüssige Ermordung in der Raummitte (Klingenblitze, Sturz & Liegenbleiben am Boden!)
+        subtitleSpeaker = 'Fremder Assassine';
+        subtitleText = 'Keine Überlebenden. Das Blut dieser Familie endet in dieser Nacht!';
+        this.world.kaelHut.setDoorAngle(-1.48);
+
+        const advanceP = easeInOutCubic(THREE.MathUtils.clamp((t - 17.4) / 1.15, 0, 1));
+        const ax = THREE.MathUtils.lerp(-0.35, 0.12, advanceP);
+        const az = THREE.MathUtils.lerp(hz - 3.05, hz - 1.55, advanceP);
+        const bx = THREE.MathUtils.lerp(0.62, -0.24, advanceP);
+        const bz = THREE.MathUtils.lerp(hz - 3.65, hz - 1.48, advanceP);
+
+        const strikeA = THREE.MathUtils.clamp((t - 18.55) / 1.05, 0, 1);
+        const strikeB = THREE.MathUtils.clamp((t - 19.75) / 1.05, 0, 1);
+
+        if (t >= 18.92) {
           this.fireCue('act3_clash1', () => {
-            this.lightningFlash = 1.1;
+            this.lightningFlash = 1.15;
+            this.shakeIntensity = 0.22;
             this.audio.playBladeClash();
+            this.triggerBladeBurst(new THREE.Vector3(0.45, 1.18, hz - 0.9), 0.45);
           });
         }
-        if (t > 19.3) {
+        if (t >= 20.12) {
           this.fireCue('act3_clash2', () => {
-            this.lightningFlash = 0.95;
+            this.lightningFlash = 1.05;
+            this.shakeIntensity = 0.22;
             this.audio.playBladeClash();
+            this.triggerBladeBurst(new THREE.Vector3(-0.48, 1.14, hz - 0.8), -0.52);
           });
         }
 
-        const pIn = THREE.MathUtils.clamp((t - 15.4) / 2.2, 0, 1);
-        const ax = THREE.MathUtils.lerp(-0.5, -0.35, pIn);
-        const az = THREE.MathUtils.lerp(hz - 4.4, hz - 1.8, pIn);
-        const bx = THREE.MathUtils.lerp(0.5, 0.65, pIn);
-        const bz = THREE.MathUtils.lerp(hz - 4.7, hz - 2.0, pIn);
-        const strike = t > 18.0 && t < 19.6 ? ((t - 18.0) * 1.4) % 1 : 0;
-        this.poseActor(intruderA, ax, 0.08, az, 0.15, pIn < 1 ? 3.2 : 0, dt, t, true, strike);
-        this.poseActor(intruderB, bx, 0.08, bz, -0.15, pIn < 1 ? 3.1 : 0, dt, t, true, strike);
+        const fatherFallP = t >= 18.92 ? THREE.MathUtils.clamp((t - 18.92) / 1.15, 0, 1) : 0;
+        const motherFallP = t >= 20.12 ? THREE.MathUtils.clamp((t - 20.12) / 1.15, 0, 1) : 0;
 
-        const parentsAlive = t < 19.4;
-        this.poseActor(mother, -0.55, 0.08, hz - 1.0, Math.PI, 0, dt, t, parentsAlive);
-        this.poseActor(father, 0.7, 0.08, hz - 1.2, Math.PI, 0, dt, t, parentsAlive);
+        this.poseActor(
+          intruderA,
+          ax,
+          0.08,
+          az,
+          0.22,
+          advanceP < 1 ? 3.2 : 0,
+          dt,
+          t,
+          true,
+          0,
+          t >= 18.55 && t < 19.85 ? 'lunge_slash' : 'none',
+          strikeA,
+          true
+        );
+        this.poseActor(
+          intruderB,
+          bx,
+          0.08,
+          bz,
+          -0.2,
+          advanceP < 1 ? 3.2 : 0,
+          dt,
+          t,
+          true,
+          0,
+          t >= 19.75 && t < 21.1 ? 'lunge_slash' : 'none',
+          strikeB,
+          true
+        );
+
+        this.poseActor(
+          father,
+          0.62,
+          0.08,
+          hz - 0.85,
+          Math.PI,
+          0,
+          dt,
+          t,
+          true,
+          0,
+          t >= 18.92 ? 'fall_down' : 'cower_shield',
+          t >= 18.92 ? fatherFallP : 1
+        );
+        this.poseActor(
+          mother,
+          -0.62,
+          0.08,
+          hz - 0.75,
+          Math.PI,
+          0,
+          dt,
+          t,
+          true,
+          0,
+          t >= 20.12 ? 'fall_down' : 'cower_shield',
+          t >= 20.12 ? motherFallP : 1
+        );
       } else {
+        // Bedrohliche Suche direkt vor dem Kastenschlitz + geordneter Abzug durch die offene Tür
         subtitleSpeaker = 'Fremder Assassine';
         subtitleText = 'Niemand sonst hier... Wir verschwinden, bevor die Dorfwache erwacht.';
-        this.poseActor(mother, 0, -20, 0, 0, 0, dt, t, false);
-        this.poseActor(father, 0, -20, 0, 0, 0, dt, t, false);
+        this.world.kaelHut.setDoorAngle(-1.48);
 
-        if (t < 23.0) {
+        // Eltern bleiben dramatisch niedergestreckt am Boden liegen
+        this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
+        this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
+
+        if (t < 25.0) {
           this.fireCue('act3_approach', () => {
             this.audio.playHeavyBootStep();
+            this.audio.speak(subtitleText, 'intruder', 'voice_intro_6');
           });
-          const pScan = THREE.MathUtils.clamp((t - 21.0) / 1.8, 0, 1);
-          const ax = THREE.MathUtils.lerp(-0.35, -1.4, pScan);
-          const az = THREE.MathUtils.lerp(hz - 1.8, hz - 0.1, pScan);
-          this.poseActor(intruderA, ax, 0.08, az, -1.25, pScan < 0.7 ? 1.8 : 0, dt, t, true);
-          this.poseActor(intruderB, 0.8, 0.08, hz - 2.2, -0.4, 0, dt, t, true);
+          const pScan = easeInOutCubic(THREE.MathUtils.clamp((t - 22.0) / 1.55, 0, 1));
+          const ax = THREE.MathUtils.lerp(0.12, -0.22, pScan);
+          const az = THREE.MathUtils.lerp(hz - 1.55, hz + 1.05, pScan);
+          const lookScanP = THREE.MathUtils.clamp((t - 23.2) / 1.8, 0, 1);
+          this.poseActor(
+            intruderA,
+            ax,
+            0.08,
+            az,
+            0.06,
+            pScan < 0.85 ? 1.9 : 0,
+            dt,
+            t,
+            true,
+            0,
+            t >= 23.1 ? 'look_around' : 'none',
+            lookScanP,
+            true
+          );
+          this.poseActor(intruderB, 0.55, 0.08, hz - 1.8, -0.35, 0, dt, t, true, 0, 'look_around', lookScanP, true);
         } else {
           this.fireCue('act3_leave', () => {
             this.audio.playHeavyBootStep();
-            this.audio.speak(subtitleText, 'intruder');
           });
-          const pOut = THREE.MathUtils.clamp((t - 23.0) / 2.0, 0, 1);
-          const az = THREE.MathUtils.lerp(hz - 0.4, hz - 5.2, pOut);
-          const bz = THREE.MathUtils.lerp(hz - 2.2, hz - 6.0, pOut);
-          this.poseActor(intruderA, THREE.MathUtils.lerp(-1.4, -0.2, pOut), 0.08, az, Math.PI, 3.0, dt, t, true);
-          this.poseActor(intruderB, THREE.MathUtils.lerp(0.8, 0.2, pOut), 0.08, bz, Math.PI, 3.2, dt, t, true);
+          const pOut = easeInOutCubic(THREE.MathUtils.clamp((t - 25.0) / 2.4, 0, 1));
+          this.poseActor(
+            intruderA,
+            THREE.MathUtils.lerp(-0.22, -0.28, pOut),
+            0.08,
+            THREE.MathUtils.lerp(hz + 1.05, hz - 5.2, pOut),
+            Math.PI,
+            3.1,
+            dt,
+            t,
+            true,
+            0,
+            'none',
+            0,
+            true
+          );
+          this.poseActor(
+            intruderB,
+            THREE.MathUtils.lerp(0.55, 0.25, pOut),
+            0.08,
+            THREE.MathUtils.lerp(hz - 1.8, hz - 5.9, pOut),
+            Math.PI,
+            3.3,
+            dt,
+            t,
+            true,
+            0,
+            'none',
+            0,
+            true
+          );
         }
       }
-    } else if (t < 29.5) {
-      // AKT 4: Schwarzblende & 10.000-Jahre-Zeitsprung
-      blackoutAlpha = 1;
-      showTimeSkipCard = true;
+
+      this.applySmoothCamera('act3_slit', dt, camera, 10.0);
+    } else if (t < 33.5) {
+      // AKT 4: Schwarzblende, 10.000-Jahre-Zeitsprung & klares Storytelling (ferne Zeit, anderes Dorf)
+      const inBlack = t < 28.4 ? easeInOutCubic((t - 27.5) / 0.9) : 1;
+      blackoutAlpha = inBlack;
+      showTimeSkipCard = t >= 28.1;
       showCabinetSlit = false;
       this.rainGroup.visible = false;
       subtitleSpeaker = 'Erzähler';
-      subtitleText = 'Zehntausend Jahre gingen ins Land... Doch ein Schwur aus Schatten vergisst nie.';
+      subtitleText =
+        'Zehntausend Jahre gingen ins Land. In einer fernen Zeit und einem neuen Dorf am Rande des Düsterwaldes erwacht ein Schwur, der niemals starb.';
 
       this.fireCue('act4_timeskip', () => {
         this.audio.playTimeSkipBoom();
-        this.audio.speak(subtitleText, 'narrator');
+        this.audio.speak(subtitleText, 'narrator', 'voice_intro_7');
         this.disposeIntroActors();
-        this.world.kaelHut.cabinetDoorPivot.rotation.y = 0;
+        this.world.kaelHut.setEra('kael');
         this.world.kaelHut.setDoorOpen(true);
+        this.world.kaelHut.tableHelmProp.position.copy(this.world.kaelHut.tableHelmHomePos);
+        this.world.kaelHut.tableHelmProp.rotation.set(0, this.world.kaelHut.tableHelmHomeRotY, 0);
         this.world.kaelHut.tableHelmProp.visible = true;
 
-        // Erwachsenen Kael bereitstellen — konsequent mit Rücken zur Kamera!
+        // Erwachsenen Kael bereitstellen — streng mit dem Rücken zur Kamera vor dem Helm-Tisch!
         this.player.setHelmVisible(false);
-        this.player.root.position.set(1.15, 0.08, hz - 0.35);
+        this.player.root.position.set(1.56, 0.08, hz - 0.58);
         this.player.root.rotation.set(0, Math.PI, 0);
         this.player.root.visible = true;
       });
     } else {
-      // AKT 5: Erwachen & Helm aufsetzen — Kamera bleibt STRIKT hinter Kaels Rücken!
-      const localT = t - 29.5;
-      blackoutAlpha = Math.max(0, 1 - localT / 1.4);
+      // AKT 5: Erwachen in Kaels Hütte & flüssiges Helm-Aufsetzen (1:1 Übergabe ohne Clipping/Schweben!)
+      const localT = t - 33.5;
+      blackoutAlpha = Math.max(0, 1 - easeOutCubic(localT / 1.3));
       this.setAtmosphereMood('village', dt, 0);
+      this.world.kaelHut.setEra('kael');
+      this.world.kaelHut.setDoorOpen(true);
+
+      if (this.lanternLight) {
+        this.lanternLight.intensity = 2.6 + Math.sin(t * 6.5) * 0.16;
+      }
+
       this.player.root.visible = true;
-      this.player.root.position.set(1.15, 0.08, hz - 0.35);
+      this.player.root.position.set(1.56, 0.08, hz - 0.58);
       this.player.root.rotation.set(0, Math.PI, 0);
 
       this.fireCue('act5_wake', () => {
         this.audio.setMusicZone('village');
+        this.audio.speak('Die alte Schmiedekunst... Mein Helm wartet noch immer auf dem Tisch.', 'kael', 'voice_intro_8');
       });
+
+      const equipP = THREE.MathUtils.clamp((t - 34.4) / 4.2, 0, 1);
 
       this.player.update({
         dt,
@@ -537,15 +1025,51 @@ export class CutsceneDirector {
         isShadowAiming: false,
         hasAmbushBuff: false,
         isSprinting: false,
+        cutscenePose: 'equip_helm',
+        cutscenePoseProgress: equipP,
       });
 
-      if (t >= 33.4) {
+      const homePos = this.world.kaelHut.tableHelmHomePos;
+      const homeRotY = this.world.kaelHut.tableHelmHomeRotY;
+      const tableHelm = this.world.kaelHut.tableHelmProp;
+
+      if (equipP < 0.24) {
+        tableHelm.visible = true;
+        tableHelm.position.copy(homePos);
+        tableHelm.rotation.set(0, homeRotY, 0);
+      } else if (equipP < 0.85) {
+        tableHelm.visible = true;
+        const arcP = easeInOutCubic((equipP - 0.24) / 0.61);
+        const hasTarget = this.player.getHelmWorldPose(this.helmTargetPos, this.helmTargetQuat);
+        if (hasTarget) {
+          this.helmMidPos.set(
+            homePos.x - 0.05,
+            Math.max(homePos.y, this.helmTargetPos.y) + 0.22,
+            (homePos.z + this.helmTargetPos.z) * 0.5 - 0.05
+          );
+          const inv = 1 - arcP;
+          this.helmWorkPos
+            .set(0, 0, 0)
+            .addScaledVector(homePos, inv * inv)
+            .addScaledVector(this.helmMidPos, 2 * inv * arcP)
+            .addScaledVector(this.helmTargetPos, arcP * arcP);
+          tableHelm.position.copy(this.helmWorkPos);
+
+          this.helmEuler.set(0, homeRotY, 0);
+          this.helmStartQuat.setFromEuler(this.helmEuler);
+          this.helmWorkQuat.slerpQuaternions(this.helmStartQuat, this.helmTargetQuat, arcP);
+          tableHelm.quaternion.copy(this.helmWorkQuat);
+        }
+      } else {
         this.fireCue('act5_helm', () => {
-          this.world.kaelHut.tableHelmProp.visible = false;
+          tableHelm.visible = false;
           this.player.setHelmVisible(true);
           this.audio.playHelmetEquip();
-          this.audio.speak('Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.', 'kael');
+          this.audio.speak('Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.', 'kael', 'voice_intro_9');
         });
+      }
+
+      if (equipP >= 0.85) {
         subtitleSpeaker = 'Kael';
         subtitleText = 'Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.';
       } else {
@@ -553,15 +1077,15 @@ export class CutsceneDirector {
         subtitleText = 'Die alte Schmiedekunst... Mein Helm wartet noch immer auf dem Tisch.';
       }
 
-      // STRIKTE RÜCKEN- / ÜBER-SCHULTER-KAMERA: Kaels Gesicht wird zu KEINEM Zeitpunkt gezeigt!
-      const pCam = THREE.MathUtils.clamp(localT / 7.5, 0, 1);
-      camera.position.set(
-        THREE.MathUtils.lerp(1.52, 0.78, pCam),
-        THREE.MathUtils.lerp(1.58, 1.48, pCam),
-        THREE.MathUtils.lerp(hz + 1.55, hz + 0.95, pCam)
+      // STRIKTE RÜCKEN- / ÜBER-SCHULTER-KAMERA: Kaels Gesicht bleibt verborgen!
+      const pCam = easeInOutCubic(THREE.MathUtils.clamp(localT / 7.2, 0, 1));
+      this.camDesiredPos.set(
+        THREE.MathUtils.lerp(2.18, 1.96, pCam),
+        THREE.MathUtils.lerp(1.56, 1.5, pCam),
+        THREE.MathUtils.lerp(hz + 1.05, hz + 0.55, pCam)
       );
-      this.camLookAt.set(1.22, 1.24, hz - 1.35);
-      camera.lookAt(this.camLookAt);
+      this.camDesiredLook.set(1.56, THREE.MathUtils.lerp(1.28, 1.36, pCam), hz - 1.15);
+      this.applySmoothCamera('act5_equip', dt, camera, 6.0);
     }
 
     const done = t >= this.introDuration;
@@ -578,6 +1102,7 @@ export class CutsceneDirector {
         showCabinetSlit,
         showTimeSkipCard,
         timeSkipTitle: '10.000 Jahre später...',
+        timeSkipSubtitle: 'Eine ferne Ära · Ein anderes Dorf am Rand des Düsterwaldes',
         blackoutAlpha,
         lightningFlash: this.lightningFlash,
         progress: THREE.MathUtils.clamp(t / this.introDuration, 0, 1),
@@ -593,10 +1118,15 @@ export class CutsceneDirector {
   private finishIntroCleanup(): void {
     this.introSessionToken += 1;
     this.disposeIntroActors();
+    this.removeIntroLightsAndFx();
     this.rainGroup.visible = false;
     this.lightningFlash = 0;
-    this.world.kaelHut.cabinetDoorPivot.rotation.y = 0;
+    this.shakeIntensity = 0;
+    this.world.kaelHut.setEra('kael');
+    this.world.kaelHut.setCabinetOpen(0, 0);
     this.world.kaelHut.setDoorOpen(true);
+    this.world.kaelHut.tableHelmProp.position.copy(this.world.kaelHut.tableHelmHomePos);
+    this.world.kaelHut.tableHelmProp.rotation.set(0, this.world.kaelHut.tableHelmHomeRotY, 0);
     this.world.kaelHut.tableHelmProp.visible = false;
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
@@ -607,13 +1137,14 @@ export class CutsceneDirector {
   public startFinale(): void {
     this.finaleElapsed = 0;
     this.triggeredCues.clear();
+    this.lastShotId = '';
     this.rainGroup.visible = false;
     this.emberGroup.visible = true;
-    this.emberGroup.position.set(0, 12, 340);
+    this.emberGroup.position.set(0, 12, 370);
 
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
-    this.player.root.position.set(0, this.world.getGroundHeight(0, 412), 412);
+    this.player.root.position.set(0, this.world.getGroundHeight(0, 422), 422);
     this.player.root.rotation.set(0, Math.PI, 0);
 
     this.setAtmosphereMood('city', 0);
@@ -645,40 +1176,44 @@ export class CutsceneDirector {
       isSprinting: false,
     });
 
-    this.emberGroup.position.set(0, 16, 340);
+    this.emberGroup.position.set(0, 14, 370);
     for (const e of this.embers) {
       const cyc = (t * e.speed * 0.14 + e.phase) % 1;
       e.mesh.position.set(e.baseX * 1.4, e.baseY + cyc * 32, e.baseZ * 1.4);
     }
 
     let subtitleSpeaker = 'Erzähler';
-    let subtitleText = 'Vor Kael erheben sich die gewaltigen Mauern und brennenden Türme von Sonnenfeste.';
-    if (t < 4.8) {
+    let subtitleText = 'Am Ende der nebligen Tannen-Allee ragen die gewaltigen Festungsmauern von Sonnenfeste empor.';
+    if (t < 5.2) {
       this.fireCue('fin_1', () => {
-        this.audio.speak(subtitleText, 'narrator');
+        this.audio.speak(subtitleText, 'narrator', 'voice_finale_1');
       });
-      const ang = THREE.MathUtils.lerp(0.65, -0.55, t / 4.8);
-      camera.position.set(kPos.x + Math.sin(ang) * 7.2, kPos.y + 2.4, kPos.z + Math.cos(ang) * 7.2);
-      this.camLookAt.set(0, 11.5, 365);
-      camera.lookAt(this.camLookAt);
+      const p1 = easeInOutCubic(t / 5.2);
+      this.camDesiredPos.set(
+        THREE.MathUtils.lerp(kPos.x - 2.4, kPos.x + 2.0, p1),
+        kPos.y + THREE.MathUtils.lerp(1.85, 2.65, p1),
+        THREE.MathUtils.lerp(kPos.z + 7.0, kPos.z + 3.0, p1)
+      );
+      this.camDesiredLook.set(0, THREE.MathUtils.lerp(8.5, 14.5, p1), 372);
+      this.applySmoothCamera('fin_hero', dt, camera, 5.2);
     } else {
       subtitleSpeaker = 'Erzähler';
-      subtitleText = 'Hinter diesen fünf Ringen thront das Königliche Feuerschloss — und der Beginn deines wahren Schicksals.';
+      subtitleText = 'Hinter dem großen Südtor wartet die Königsstadt — und das nächste Kapitel deines Schicksals.';
       this.fireCue('fin_2', () => {
-        this.audio.speak(subtitleText, 'narrator');
+        this.audio.speak(subtitleText, 'narrator', 'voice_finale_2');
       });
-      const p = THREE.MathUtils.clamp((t - 4.8) / (this.finaleDuration - 4.8), 0, 1);
-      const eased = 1 - Math.pow(1 - p, 2);
-      camera.position.set(
-        THREE.MathUtils.lerp(-3.5, 22.0, eased),
-        THREE.MathUtils.lerp(4.0, 62.0, eased),
-        THREE.MathUtils.lerp(424.0, 265.0, eased)
+      const p = THREE.MathUtils.clamp((t - 5.2) / (this.finaleDuration - 5.2), 0, 1);
+      const eased = easeInOutCubic(p);
+      this.camDesiredPos.set(
+        THREE.MathUtils.lerp(kPos.x + 2.0, 14.0, eased),
+        THREE.MathUtils.lerp(kPos.y + 2.65, 24.5, eased),
+        THREE.MathUtils.lerp(kPos.z + 3.0, 396.0, eased)
       );
-      this.camLookAt.set(0, THREE.MathUtils.lerp(14, 48, eased), THREE.MathUtils.lerp(280, 0, eased));
-      camera.lookAt(this.camLookAt);
+      this.camDesiredLook.set(0, THREE.MathUtils.lerp(14.5, 18.5, eased), THREE.MathUtils.lerp(372, 345, eased));
+      this.applySmoothCamera('fin_gate', dt, camera, 4.5);
     }
 
-    const blackoutAlpha = t > this.finaleDuration - 1.2 ? THREE.MathUtils.clamp((t - (this.finaleDuration - 1.2)) / 1.2, 0, 1) : 0;
+    const blackoutAlpha = t > this.finaleDuration - 1.4 ? THREE.MathUtils.clamp((t - (this.finaleDuration - 1.4)) / 1.4, 0, 1) : 0;
     const done = t >= this.finaleDuration;
 
     return {
@@ -715,6 +1250,7 @@ export class CutsceneDirector {
   public dispose(): void {
     this.introSessionToken += 1;
     this.disposeIntroActors();
+    this.removeIntroLightsAndFx();
     this.scene.remove(this.emberGroup);
     this.scene.remove(this.rainGroup);
   }
