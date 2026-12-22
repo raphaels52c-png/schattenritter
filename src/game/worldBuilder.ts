@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   createAnimeToonMaterial,
@@ -11,6 +12,7 @@ import {
   createSculptedProfileGeometry,
   createTableHelmetProp,
   loadVRMCharacterFromUrl,
+  resolveAssetUrl,
   type MedievalOutfitStyle,
 } from './characterSystem';
 import type {
@@ -1604,7 +1606,8 @@ export function buildWorld(): WorldData {
       windows: InstanceTransform[];   // Warm glühende Fenster
       shutters: InstanceTransform[];  // Fensterläden + Wirtshausschilder (<90m)
       awnings: InstanceTransform[];   // Stoffmarkisen + Blumenkästen (<90m)
-      props: InstanceTransform[];     // Fässer, Kisten & Karren (<90m)
+      props: InstanceTransform[];     // Kisten & Marktstände (<90m)
+      barrels: InstanceTransform[];   // 3D-Holzfässer (wooden_barrel.glb, <90m)
     }
 
     const sectorCenters: [number, number][] = [
@@ -1626,6 +1629,7 @@ export function buildWorld(): WorldData {
       shutters: [],
       awnings: [],
       props: [],
+      barrels: [],
     }));
 
     const pickBucket = (x: number, z: number): ChunkBucket => {
@@ -1798,15 +1802,27 @@ export function buildWorld(): WorldData {
           });
         }
         // Brennholzstapel / Holzfass vor der Hütte
-        b.props.push({
-          x: fx + cosR * (w * 0.32) + sinR * 0.55,
-          y: groundY + 0.42,
-          z: fz - sinR * (w * 0.32) + cosR * 0.55,
-          sx: 1.15,
-          sy: 0.84,
-          sz: 0.72,
-          ry,
-        });
+        if (seed % 2 === 0) {
+          b.barrels.push({
+            x: fx + cosR * (w * 0.32) + sinR * 0.55,
+            y: groundY,
+            z: fz - sinR * (w * 0.32) + cosR * 0.55,
+            sx: 0.86,
+            sy: 0.92,
+            sz: 0.86,
+            ry: ry + 0.4,
+          });
+        } else {
+          b.props.push({
+            x: fx + cosR * (w * 0.32) + sinR * 0.55,
+            y: groundY + 0.42,
+            z: fz - sinR * (w * 0.32) + cosR * 0.55,
+            sx: 1.15,
+            sy: 0.84,
+            sz: 0.72,
+            ry,
+          });
+        }
       }
 
       // Warm glühendes Fenster + Schornstein (Stadt: Obergeschoss)
@@ -1886,7 +1902,17 @@ export function buildWorld(): WorldData {
           });
         }
         // Fass / Kiste vor dem Haus (sauberer Abstand!)
-        if (seed % 2 === 1) {
+        if (seed % 4 === 1) {
+          b.barrels.push({
+            x: x + sinR * (d * 0.5 + 1.05) + cosR * (w * 0.32),
+            y: groundY,
+            z: z + cosR * (d * 0.5 + 1.05) - sinR * (w * 0.32),
+            sx: 0.86,
+            sy: 0.95,
+            sz: 0.86,
+            ry: ry + 0.3,
+          });
+        } else if (seed % 4 === 3) {
           b.props.push({
             x: x + sinR * (d * 0.5 + 1.05) + cosR * (w * 0.32),
             y: groundY + 0.52,
@@ -1970,6 +1996,15 @@ export function buildWorld(): WorldData {
       buckets[4].awnings.push({ x: mx, y: ISLAND_Y + 2.65, z: mz, sx: 4.6, sy: 0.16, sz: 2.8, ry: mry, rx: 0.22, color: awningPalette[colIdx] });
       colliders.push(createBoxCollider(mx, ISLAND_Y + 1.2, mz, 4.3, 2.8, 2.2));
     }
+    const marketBarrelSpecs: [number, number, number, number][] = [
+      [-15.8, 206.8, 0.3, 0.92],
+      [15.8, 206.8, 1.1, 0.9],
+      [19.2, 224.2, 0.7, 0.95],
+      [-14.6, 231.8, 2.1, 0.88],
+    ];
+    for (const [bx, bz, bry, bs] of marketBarrelSpecs) {
+      buckets[4].barrels.push({ x: bx, y: ISLAND_Y, z: bz, sx: bs * 0.9, sy: bs, sz: bs * 0.9, ry: bry });
+    }
 
     // =========================================================================
     // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + KAELS HÜTTE + POSTER + PROLOG-HINDERNISSE
@@ -1990,6 +2025,10 @@ export function buildWorld(): WorldData {
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
       addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
     });
+
+    let kaelHutBarrelPlaceholder: THREE.Mesh | null = null;
+    let kaelHutInteriorRef: THREE.Group | null = null;
+    let kaelHutBarrelPos: THREE.Vector3 | null = null;
 
     // 6B. BEGEHBARE HÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378 — Eltern-Ära & Kaels Ära)
     {
@@ -2230,6 +2269,9 @@ export function buildWorld(): WorldData {
       const kBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.88, 9), darkTimberMat);
       kBarrel.position.set(-2.95, 0.52, hutZ - 0.65);
       kaelInteriorGroup.add(rackStand, kChest, kBarrel);
+      kaelHutBarrelPlaceholder = kBarrel;
+      kaelHutInteriorRef = kaelInteriorGroup;
+      kaelHutBarrelPos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.65);
       colliders.push(createBoxCollider(-3.05, 0.8, hutZ + 1.4, 1.2, 1.8, 3.6));
 
       const kMat = new THREE.Mesh(
@@ -2787,6 +2829,14 @@ export function buildWorld(): WorldData {
     worldGroup.add(buildInstancedMesh(gableRoofGeo, thatchRoofMat, globalRoofThatch, true, true));
 
     // Pro Sektor: detailGroup (<180m) & propGroup (<90m) erstellen!
+    const barrelPlaceholderGeo = new THREE.CylinderGeometry(0.42, 0.44, 1.0, 8);
+    barrelPlaceholderGeo.translate(0, 0.5, 0);
+    const barrelSectorBindings: Array<{
+      propGroup: THREE.Group;
+      placeholder: THREE.InstancedMesh;
+      transforms: InstanceTransform[];
+    }> = [];
+
     for (const b of buckets) {
       const detailGroup = new THREE.Group();
       const propGroup = new THREE.Group();
@@ -2799,10 +2849,76 @@ export function buildWorld(): WorldData {
       if (b.shutters.length > 0) propGroup.add(buildInstancedMesh(boxGeo, darkTimberMat, b.shutters, false, false));
       if (b.awnings.length > 0) propGroup.add(buildInstancedMesh(boxGeo, awningStripeMat, b.awnings, false, false));
       if (b.props.length > 0) propGroup.add(buildInstancedMesh(boxGeo, woodMat, b.props, false, true));
+      if (b.barrels.length > 0) {
+        const placeholder = buildInstancedMesh(barrelPlaceholderGeo, darkTimberMat, b.barrels, false, true);
+        propGroup.add(placeholder);
+        barrelSectorBindings.push({ propGroup, placeholder, transforms: b.barrels });
+      }
 
       worldGroup.add(detailGroup);
       worldGroup.add(propGroup);
       lodChunks.push({ cx: b.cx, cz: b.cz, detailGroup, propGroup });
+    }
+
+    if (barrelSectorBindings.length > 0 || kaelHutBarrelPlaceholder !== null) {
+      const barrelUrl = resolveAssetUrl('assets/models/wooden_barrel.glb');
+      const barrelLoader = new GLTFLoader();
+
+      const extractFirstMesh = (root: THREE.Object3D): THREE.Mesh | null => {
+        const stack: THREE.Object3D[] = [root];
+        while (stack.length > 0) {
+          const cur = stack.pop();
+          if (!cur) continue;
+          if ((cur as THREE.Mesh).isMesh) {
+            return cur as THREE.Mesh;
+          }
+          for (let i = cur.children.length - 1; i >= 0; i--) {
+            stack.push(cur.children[i]);
+          }
+        }
+        return null;
+      };
+
+      barrelLoader.load(
+        barrelUrl,
+        (gltf: GLTF) => {
+          const srcMesh = extractFirstMesh(gltf.scene);
+          if (!srcMesh || !srcMesh.geometry) return;
+
+          const barrelGeo = srcMesh.geometry.clone();
+          const rawMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
+          const barrelMat = rawMat ? rawMat.clone() : darkTimberMat;
+          if (barrelMat instanceof THREE.MeshStandardMaterial) {
+            barrelMat.envMapIntensity = 1.0;
+          }
+
+          if (kaelHutInteriorRef && kaelHutBarrelPlaceholder && kaelHutBarrelPos) {
+            const hiBarrel = new THREE.Mesh(barrelGeo, barrelMat);
+            hiBarrel.position.copy(kaelHutBarrelPos);
+            hiBarrel.scale.set(0.82, 0.88, 0.82);
+            hiBarrel.rotation.y = 0.4;
+            hiBarrel.castShadow = false;
+            hiBarrel.receiveShadow = true;
+            hiBarrel.userData.noMerge = true;
+            kaelHutInteriorRef.remove(kaelHutBarrelPlaceholder);
+            kaelHutBarrelPlaceholder.geometry.dispose();
+            kaelHutInteriorRef.add(hiBarrel);
+          }
+
+          for (const binding of barrelSectorBindings) {
+            const inst = buildInstancedMesh(barrelGeo, barrelMat, binding.transforms, false, true);
+            inst.userData.noMerge = true;
+            binding.propGroup.remove(binding.placeholder);
+            binding.propGroup.add(inst);
+          }
+
+          barrelPlaceholderGeo.dispose();
+        },
+        undefined,
+        (err: unknown) => {
+          console.warn('[worldBuilder] wooden_barrel.glb failed to load; keeping placeholder barrels.', err);
+        }
+      );
     }
   }
 
