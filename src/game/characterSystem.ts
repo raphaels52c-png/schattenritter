@@ -2999,7 +2999,74 @@ function attachSquireGearToVRM(rig: VRMCharacterRig): SquireCloakController {
 
 // ---------------------------------------------------------------------------
 // Schlichtes, leicht schartiges Eisenschwert (ohne permanente Leucht-Aura)
+// Lädt das generierte GLB `assets/models/medieval_sword.glb` asynchron nach
+// und ersetzt die prozedurale Platzhalter-Geometrie nahtlos im Waffen-Slot.
 // ---------------------------------------------------------------------------
+
+interface MedievalSwordAsset {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+}
+
+let cachedMedievalSwordPromise: Promise<MedievalSwordAsset | null> | null = null;
+
+function extractFirstMeshFromObject(root: THREE.Object3D): THREE.Mesh | null {
+  const stack: THREE.Object3D[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if ((node as THREE.Mesh).isMesh) {
+      return node as THREE.Mesh;
+    }
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push(node.children[i]);
+    }
+  }
+  return null;
+}
+
+function loadMedievalSwordAsset(): Promise<MedievalSwordAsset | null> {
+  if (cachedMedievalSwordPromise) return cachedMedievalSwordPromise;
+  const url = resolveAssetUrl('assets/models/medieval_sword.glb');
+  const loader = new GLTFLoader();
+  cachedMedievalSwordPromise = new Promise<MedievalSwordAsset | null>((resolve) => {
+    loader.load(
+      url,
+      (gltf) => {
+        const mesh = extractFirstMeshFromObject(gltf.scene);
+        if (!mesh || !mesh.geometry) {
+          console.warn('medieval_sword.glb enthält kein gültiges Mesh:', url);
+          cachedMedievalSwordPromise = null;
+          resolve(null);
+          return;
+        }
+        const geo = mesh.geometry.clone();
+        // Ausrichtung in den lokalen Schwert-Space (Griffmitte bei (0,0,0), Klinge nach +Y):
+        // GLB hat Spitze bei Y=0.0, Parierstange Y=0.70..0.75, Griffmitte Y≈0.845, Knauf Y=1.0
+        geo.translate(0, -0.845, 0);
+        geo.rotateZ(Math.PI);
+        geo.scale(1.3, 1.3, 1.3);
+        geo.computeBoundingBox();
+        geo.computeBoundingSphere();
+
+        const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const mat = rawMat
+          ? rawMat.clone()
+          : new THREE.MeshStandardMaterial({ color: 0x626774, roughness: 0.5, metalness: 0.75 });
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.envMapIntensity = 1.0;
+        }
+        resolve({ geo, mat });
+      },
+      undefined,
+      (err) => {
+        console.warn('medieval_sword.glb konnte nicht geladen werden, nutze Platzhalter:', err);
+        cachedMedievalSwordPromise = null;
+        resolve(null);
+      }
+    );
+  });
+  return cachedMedievalSwordPromise;
+}
 
 export function createPlainIronSword(): {
   group: THREE.Group;
@@ -3007,6 +3074,9 @@ export function createPlainIronSword(): {
   tipMarker: THREE.Object3D;
 } {
   const group = new THREE.Group();
+  const placeholderGroup = new THREE.Group();
+  group.add(placeholderGroup);
+
   const outlineMat = createOutlineMaterial(0x1b161f);
   const gripMat = createAnimeToonMaterial({ color: 0x4b3322, roughness: 0.84, rimStrength: 0.22 });
   const ironMat = createAnimeToonMaterial({ color: 0x626774, roughness: 0.36, rimColor: 0xfff3d6, rimStrength: 0.44 });
@@ -3044,7 +3114,7 @@ export function createPlainIronSword(): {
     ],
     10
   );
-  group.add(new THREE.Mesh(gripGeo, gripMat));
+  placeholderGroup.add(new THREE.Mesh(gripGeo, gripMat));
 
   const guardGeo = createSmoothedLoftGeometry(
     [
@@ -3056,7 +3126,7 @@ export function createPlainIronSword(): {
   );
   const guard = new THREE.Mesh(guardGeo, ironMat);
   guard.castShadow = false;
-  group.add(guard);
+  placeholderGroup.add(guard);
 
   const bladeGeo = createSmoothedLoftGeometry(
     [
@@ -3072,7 +3142,7 @@ export function createPlainIronSword(): {
   const bladeOut = new THREE.Mesh(bladeGeo, outlineMat);
   bladeOut.scale.setScalar(1.045);
   blade.add(bladeOut);
-  group.add(blade);
+  placeholderGroup.add(blade);
 
   const baseMarker = new THREE.Object3D();
   baseMarker.position.set(0, 0.18, 0);
@@ -3081,6 +3151,26 @@ export function createPlainIronSword(): {
   const tipMarker = new THREE.Object3D();
   tipMarker.position.set(0, 1.16, 0);
   group.add(tipMarker);
+
+  void loadMedievalSwordAsset().then((asset) => {
+    if (!asset || !placeholderGroup.parent) return;
+    const hiSword = new THREE.Mesh(asset.geo.clone(), asset.mat.clone());
+    hiSword.castShadow = false;
+    hiSword.receiveShadow = true;
+    hiSword.userData.noMerge = true;
+
+    placeholderGroup.removeFromParent();
+    gripGeo.dispose();
+    guardGeo.dispose();
+    bladeGeo.dispose();
+    gripMat.dispose();
+    ironMat.dispose();
+    bladeMat.dispose();
+    outlineMat.dispose();
+    bladeTex.dispose();
+
+    group.add(hiSword);
+  });
 
   return { group, baseMarker, tipMarker };
 }
