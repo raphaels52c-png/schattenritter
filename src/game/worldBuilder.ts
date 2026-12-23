@@ -3308,13 +3308,17 @@ export function buildWorld(): WorldData {
       phase: i * 1.13,
     });
   }
-  const boatHullInst = buildInstancedMesh(
-    new THREE.BoxGeometry(1.8, 0.7, 4.4),
-    woodMat,
-    boats.map((b) => ({ x: b.x, y: (b.waterY ?? WATER_Y) + 0.15, z: b.z, sx: 1, sy: 1, sz: 1, ry: b.ry })),
-    false,
-    false
-  );
+  const boatPlaceholderGeo = new THREE.BoxGeometry(1.8, 0.7, 4.4);
+  const boatTransforms: InstanceTransform[] = boats.map((b) => ({
+    x: b.x,
+    y: (b.waterY ?? WATER_Y) + 0.15,
+    z: b.z,
+    sx: 1,
+    sy: 1,
+    sz: 1,
+    ry: b.ry,
+  }));
+  let boatHullInst = buildInstancedMesh(boatPlaceholderGeo, woodMat, boatTransforms, false, false);
   const sailBoats = boats.filter((b) => b.hasSail);
   const boatMastInst = buildInstancedMesh(
     new THREE.CylinderGeometry(0.08, 0.1, 4.4, 5),
@@ -3331,6 +3335,32 @@ export function buildWorld(): WorldData {
     false
   );
   worldGroup.add(boatHullInst, boatMastInst, boatSailInst);
+
+  if (boats.length > 0) {
+    loadPropGlb('assets/models/wooden_boat.glb', woodMat, (boatGeo, boatMat) => {
+      // PCA-Ausrichtung: Bug-zu-Heck auf lokale Z-Achse drehen (wie beim Platzhalter & Wellen-Roll)
+      boatGeo.rotateY(0.7169);
+      boatGeo.computeBoundingBox();
+      if (boatGeo.boundingBox) {
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        boatGeo.boundingBox.getSize(size);
+        boatGeo.boundingBox.getCenter(center);
+        boatGeo.translate(-center.x, -boatGeo.boundingBox.min.y, -center.z);
+        boatGeo.scale(1.85 / Math.max(0.01, size.x), 0.9 / Math.max(0.01, size.y), 4.45 / Math.max(0.01, size.z));
+      } else {
+        boatGeo.scale(3.378, 2.101, 3.413);
+      }
+      boatGeo.translate(0, -0.35, 0);
+
+      const hiBoatInst = buildInstancedMesh(boatGeo, boatMat, boatTransforms, false, false);
+      hiBoatInst.userData.noMerge = true;
+      worldGroup.remove(boatHullInst);
+      boatPlaceholderGeo.dispose();
+      worldGroup.add(hiBoatInst);
+      boatHullInst = hiBoatInst;
+    });
+  }
 
   // Volumetrische Sonnenlicht-Strahlen (God-Rays: Thronsaal, Skyline, Waldsee & Tannen-Allee, 1 Draw-Call!)
   const godRayMat = createGodRayMaterial();
