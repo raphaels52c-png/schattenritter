@@ -499,6 +499,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip post-texture Blender optimization and save the raw textured GLB.",
     )
     parser.add_argument(
+        "--no-compress-textures",
+        action="store_true",
+        help="Skip embedded GLB texture compression after Blender polish.",
+    )
+    parser.add_argument(
         "--min-island-ratio",
         type=float,
         default=0.02,
@@ -741,6 +746,21 @@ def main() -> int:
                 no_ground=args.no_ground,
                 render_preview=args.render_preview,
             )
+
+        if not args.no_optimize and not args.no_compress_textures:
+            try:
+                sys.path.insert(0, str(Path(__file__).resolve().parent))
+                import compress_glb_textures
+
+                comp_rep = compress_glb_textures.compress_glb_file(output_path, output_path)
+                print(
+                    f"[compress] {output_path.name}: "
+                    f"{comp_rep['before_mb']:.2f} MB -> {comp_rep['after_mb']:.2f} MB "
+                    f"(-{comp_rep['saved_pct']:.1f}%)",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[compress] WARNING: texture compression skipped ({exc})", flush=True)
 
         info = inspect_glb(output_path)
         total_elapsed = time.monotonic() - t_start
