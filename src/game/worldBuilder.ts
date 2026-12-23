@@ -2042,10 +2042,10 @@ export function buildWorld(): WorldData {
         x: mx,
         y: ISLAND_Y,
         z: mz,
-        sx: 3.03,
-        sy: 3.05,
-        sz: 4.79,
-        ry: mry + Math.PI / 2,
+        sx: 5.43,
+        sy: 3.8,
+        sz: 3.81,
+        ry: mry,
       });
       colliders.push(createBoxCollider(mx, ISLAND_Y + 1.2, mz, 4.3, 2.8, 2.2));
     }
