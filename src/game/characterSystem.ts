@@ -396,6 +396,21 @@ export class VRMHumanoidAnimator {
   private readonly rightUpperArm: THREE.Object3D | null;
   private readonly rightLowerArm: THREE.Object3D | null;
   private readonly rightHand: THREE.Object3D | null;
+  private readonly rightThumbMetacarpal: THREE.Object3D | null;
+  private readonly rightThumbProximal: THREE.Object3D | null;
+  private readonly rightThumbDistal: THREE.Object3D | null;
+  private readonly rightIndexProximal: THREE.Object3D | null;
+  private readonly rightIndexIntermediate: THREE.Object3D | null;
+  private readonly rightIndexDistal: THREE.Object3D | null;
+  private readonly rightMiddleProximal: THREE.Object3D | null;
+  private readonly rightMiddleIntermediate: THREE.Object3D | null;
+  private readonly rightMiddleDistal: THREE.Object3D | null;
+  private readonly rightRingProximal: THREE.Object3D | null;
+  private readonly rightRingIntermediate: THREE.Object3D | null;
+  private readonly rightRingDistal: THREE.Object3D | null;
+  private readonly rightLittleProximal: THREE.Object3D | null;
+  private readonly rightLittleIntermediate: THREE.Object3D | null;
+  private readonly rightLittleDistal: THREE.Object3D | null;
   private readonly leftUpperLeg: THREE.Object3D | null;
   private readonly leftLowerLeg: THREE.Object3D | null;
   private readonly leftFoot: THREE.Object3D | null;
@@ -426,6 +441,21 @@ export class VRMHumanoidAnimator {
     this.rightUpperArm = getBone(VRMHumanBoneName.RightUpperArm);
     this.rightLowerArm = getBone(VRMHumanBoneName.RightLowerArm);
     this.rightHand = getBone(VRMHumanBoneName.RightHand);
+    this.rightThumbMetacarpal = getBone(VRMHumanBoneName.RightThumbMetacarpal);
+    this.rightThumbProximal = getBone(VRMHumanBoneName.RightThumbProximal);
+    this.rightThumbDistal = getBone(VRMHumanBoneName.RightThumbDistal);
+    this.rightIndexProximal = getBone(VRMHumanBoneName.RightIndexProximal);
+    this.rightIndexIntermediate = getBone(VRMHumanBoneName.RightIndexIntermediate);
+    this.rightIndexDistal = getBone(VRMHumanBoneName.RightIndexDistal);
+    this.rightMiddleProximal = getBone(VRMHumanBoneName.RightMiddleProximal);
+    this.rightMiddleIntermediate = getBone(VRMHumanBoneName.RightMiddleIntermediate);
+    this.rightMiddleDistal = getBone(VRMHumanBoneName.RightMiddleDistal);
+    this.rightRingProximal = getBone(VRMHumanBoneName.RightRingProximal);
+    this.rightRingIntermediate = getBone(VRMHumanBoneName.RightRingIntermediate);
+    this.rightRingDistal = getBone(VRMHumanBoneName.RightRingDistal);
+    this.rightLittleProximal = getBone(VRMHumanBoneName.RightLittleProximal);
+    this.rightLittleIntermediate = getBone(VRMHumanBoneName.RightLittleIntermediate);
+    this.rightLittleDistal = getBone(VRMHumanBoneName.RightLittleDistal);
     this.leftUpperLeg = getBone(VRMHumanBoneName.LeftUpperLeg);
     this.leftLowerLeg = getBone(VRMHumanBoneName.LeftLowerLeg);
     this.leftFoot = getBone(VRMHumanBoneName.LeftFoot);
@@ -1307,6 +1337,29 @@ export class VRMHumanoidAnimator {
     this.lerpRot(this.rightUpperArm, -f * rightArmFwd, rightArmYaw, f * rightArmDown, alpha);
     this.lerpRot(this.rightLowerArm, -f * rightElbowPitch, -f * rightElbowBend, 0, alpha);
     this.lerpRot(this.rightHand, 0, 0, f * rightWristRoll, alpha);
+
+    // Rechte Hand bei gezogenem Schwert sauber zur Faust um den Griff krümmen
+    const grip = hasSwordInHand ? 1 : 0;
+    const fingerAlpha = Math.min(1, dt * 18);
+    this.lerpRot(this.rightIndexProximal, 0, 0, f * 1.06 * grip, fingerAlpha);
+    this.lerpRot(this.rightIndexIntermediate, 0, 0, f * 1.24 * grip, fingerAlpha);
+    this.lerpRot(this.rightIndexDistal, 0, 0, f * 0.78 * grip, fingerAlpha);
+
+    this.lerpRot(this.rightMiddleProximal, 0, 0, f * 1.12 * grip, fingerAlpha);
+    this.lerpRot(this.rightMiddleIntermediate, 0, 0, f * 1.3 * grip, fingerAlpha);
+    this.lerpRot(this.rightMiddleDistal, 0, 0, f * 0.82 * grip, fingerAlpha);
+
+    this.lerpRot(this.rightRingProximal, 0, 0, f * 1.16 * grip, fingerAlpha);
+    this.lerpRot(this.rightRingIntermediate, 0, 0, f * 1.34 * grip, fingerAlpha);
+    this.lerpRot(this.rightRingDistal, 0, 0, f * 0.85 * grip, fingerAlpha);
+
+    this.lerpRot(this.rightLittleProximal, 0, 0, f * 1.2 * grip, fingerAlpha);
+    this.lerpRot(this.rightLittleIntermediate, 0, 0, f * 1.36 * grip, fingerAlpha);
+    this.lerpRot(this.rightLittleDistal, 0, 0, f * 0.88 * grip, fingerAlpha);
+
+    this.lerpRot(this.rightThumbMetacarpal, -f * 0.15 * grip, -0.78 * grip, f * 0.18 * grip, fingerAlpha);
+    this.lerpRot(this.rightThumbProximal, 0, -0.35 * grip, f * 0.35 * grip, fingerAlpha);
+    this.lerpRot(this.rightThumbDistal, 0, -0.25 * grip, f * 0.45 * grip, fingerAlpha);
 
     this.updateBlink(dt);
 
@@ -3562,7 +3615,7 @@ export class PlayerCharacterController {
     if (!this.vrmRig || !this.swordGroup) return;
     this.vrmRig.attachToRightHand(this.swordGroup);
     const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
-    this.swordGroup.position.set(isVRM0 ? 0.045 : -0.045, -0.01, 0.01);
+    this.swordGroup.position.set(isVRM0 ? 0.064 : -0.064, -0.028, isVRM0 ? 0.002 : -0.002);
     this.swordGroup.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, isVRM0 ? -Math.PI * 0.1 : Math.PI * 0.1);
     this.swordInHand = true;
   }
