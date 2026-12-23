@@ -7,9 +7,12 @@ import argparse
 import copy
 import io
 import json
+import os
 import random
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -211,6 +214,124 @@ def free_comfy_vram(comfy_url: str = DEFAULT_COMFY_URL) -> bool:
         return False
 
 
+def is_comfy_online(comfy_url: str = DEFAULT_COMFY_URL, timeout: float = 2.0) -> bool:
+    base_url = comfy_url.rstrip("/")
+    try:
+        req = urllib.request.Request(f"{base_url}/system_stats", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return int(resp.status) == 200
+    except Exception:
+        return False
+
+
+def find_comfy_bat(override: str | None = None) -> Path | None:
+    if override:
+        p = Path(override)
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"Configured ComfyUI batch file not found: {p}")
+
+    env_bat = os.environ.get("COMFYUI_BAT")
+    if env_bat and Path(env_bat).is_file():
+        return Path(env_bat)
+
+    env_dir = os.environ.get("COMFYUI_DIR")
+    if env_dir:
+        cand = Path(env_dir) / "run_nvidia_gpu.bat"
+        if cand.is_file():
+            return cand
+
+    known = (
+        Path.home()
+        / "Downloads"
+        / "ComfyUI_windows_portable_nvidia"
+        / "ComfyUI_windows_portable"
+        / "run_nvidia_gpu.bat"
+    )
+    if known.is_file():
+        return known
+
+    downloads = Path.home() / "Downloads"
+    if downloads.is_dir():
+        for pattern in ("*ComfyUI*/*/run_nvidia_gpu.bat", "*ComfyUI*/run_nvidia_gpu.bat"):
+            matches = sorted(p for p in downloads.glob(pattern) if p.is_file())
+            if matches:
+                return matches[0]
+    return None
+
+
+def ensure_comfy_running(
+    comfy_url: str = DEFAULT_COMFY_URL,
+    bat_override: str | None = None,
+    startup_timeout: int = 240,
+) -> tuple[subprocess.Popen | None, object | None, Path | None]:
+    if is_comfy_online(comfy_url):
+        return None, None, None
+
+    bat_path = find_comfy_bat(bat_override)
+    if bat_path is None:
+        raise RuntimeError(
+            "ComfyUI is offline and run_nvidia_gpu.bat could not be found. "
+            "Start ComfyUI manually or pass --comfy-bat <path>."
+        )
+
+    comfy_dir = bat_path.parent
+    py_exe = comfy_dir / "python_embeded" / "python.exe"
+    main_py = comfy_dir / "ComfyUI" / "main.py"
+    if py_exe.is_file() and main_py.is_file():
+        cmd = [str(py_exe), "-s", r"ComfyUI\main.py", "--windows-standalone-build"]
+    else:
+        cmd = ["cmd", "/c", str(bat_path)]
+
+    log_path = Path(tempfile.gettempdir()) / "comfyui_auto_start.log"
+    log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    print(f"[comfy] Offline — auto-starting from {bat_path} ...", flush=True)
+    print(f"[comfy] Startup log: {log_path}", flush=True)
+
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(comfy_dir),
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        creationflags=creationflags,
+    )
+
+    t0 = time.monotonic()
+    deadline = t0 + max(10, int(startup_timeout))
+    last_print = -10.0
+    while time.monotonic() < deadline:
+        rc = proc.poll()
+        if rc is not None:
+            log_fh.close()
+            tail = ""
+            try:
+                tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+            except Exception:
+                pass
+            raise RuntimeError(f"ComfyUI exited early (code {rc}). Log tail:\n{tail}")
+        if is_comfy_online(comfy_url):
+            print(f"[comfy] Ready after {time.monotonic() - t0:.1f}s!", flush=True)
+            return proc, log_fh, log_path
+        elapsed = time.monotonic() - t0
+        if elapsed - last_print >= 10.0:
+            print(f"[comfy] Waiting for API ({elapsed:.0f}s / {startup_timeout}s) ...", flush=True)
+            last_print = elapsed
+        time.sleep(2.0)
+
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+    log_fh.close()
+    raise TimeoutError(
+        f"ComfyUI did not become reachable at {comfy_url} within {startup_timeout}s. "
+        f"Check log: {log_path}"
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Generate a 2D concept PNG with local ComfyUI using workflow_api.json."
@@ -267,6 +388,27 @@ def build_parser() -> argparse.ArgumentParser:
         default=300,
         help="Maximum seconds to wait for ComfyUI generation (default: 300).",
     )
+    parser.add_argument(
+        "--no-auto-start",
+        action="store_true",
+        help="Do not auto-start ComfyUI via run_nvidia_gpu.bat if offline.",
+    )
+    parser.add_argument(
+        "--comfy-bat",
+        default=None,
+        help="Optional explicit path to ComfyUI run_nvidia_gpu.bat.",
+    )
+    parser.add_argument(
+        "--startup-timeout",
+        type=int,
+        default=240,
+        help="Maximum seconds to wait for auto-started ComfyUI API (default: 240).",
+    )
+    parser.add_argument(
+        "--stop-comfy",
+        action="store_true",
+        help="Stop auto-started ComfyUI process after saving the PNG.",
+    )
     return parser
 
 
@@ -302,26 +444,47 @@ def main() -> int:
     else:
         output_path = DEFAULT_OUTPUT_DIR / f"{slugify(prompt)}_{seed}.png"
 
-    print(f"[comfy] Submitting job to {args.comfy_url} ...")
-    print(f"[comfy] Seed: {seed}")
-    t0 = time.monotonic()
-    prompt_id, png_bytes = run_comfy_prompt(args.comfy_url, prepared, timeout=args.timeout)
-    elapsed = time.monotonic() - t0
+    comfy_proc: subprocess.Popen | None = None
+    comfy_log_fh = None
+    try:
+        if not args.no_auto_start:
+            comfy_proc, comfy_log_fh, _comfy_log_path = ensure_comfy_running(
+                comfy_url=args.comfy_url,
+                bat_override=args.comfy_bat,
+                startup_timeout=args.startup_timeout,
+            )
 
-    if args.white_pad > 0.0:
-        png_bytes = pad_png_white(png_bytes, args.white_pad)
-        print(f"[comfy] Applied pure-white border padding: {args.white_pad:.0%} per side")
+        print(f"[comfy] Submitting job to {args.comfy_url} ...", flush=True)
+        print(f"[comfy] Seed: {seed}", flush=True)
+        t0 = time.monotonic()
+        prompt_id, png_bytes = run_comfy_prompt(args.comfy_url, prepared, timeout=args.timeout)
+        elapsed = time.monotonic() - t0
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(png_bytes)
+        if args.white_pad > 0.0:
+            png_bytes = pad_png_white(png_bytes, args.white_pad)
+            print(f"[comfy] Applied pure-white border padding: {args.white_pad:.0%} per side", flush=True)
 
-    print(f"[comfy] Prompt ID: {prompt_id}")
-    print(f"[comfy] Saved PNG: {output_path.resolve()}")
-    print(f"[comfy] Size: {len(png_bytes):,} bytes ({len(png_bytes) / 1024:.1f} KB) in {elapsed:.1f}s")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(png_bytes)
 
-    if args.free_vram:
-        freed = free_comfy_vram(args.comfy_url)
-        print(f"[comfy] VRAM freed: {freed}")
+        print(f"[comfy] Prompt ID: {prompt_id}", flush=True)
+        print(f"[comfy] Saved PNG: {output_path.resolve()}", flush=True)
+        print(f"[comfy] Size: {len(png_bytes):,} bytes ({len(png_bytes) / 1024:.1f} KB) in {elapsed:.1f}s", flush=True)
+
+        if args.free_vram:
+            freed = free_comfy_vram(args.comfy_url)
+            print(f"[comfy] VRAM freed: {freed}", flush=True)
+    finally:
+        if comfy_proc is not None and args.stop_comfy:
+            print("[comfy] Stopping auto-started ComfyUI ...", flush=True)
+            comfy_proc.terminate()
+            try:
+                comfy_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                comfy_proc.kill()
+                comfy_proc.wait(timeout=5)
+        if comfy_log_fh is not None:
+            comfy_log_fh.close()
 
     return 0
 

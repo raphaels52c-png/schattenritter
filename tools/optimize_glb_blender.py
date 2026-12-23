@@ -96,6 +96,23 @@ def parse_args() -> argparse.Namespace:
         help="Target metallic value for aged forged metal bands (default: 0.75).",
     )
     parser.add_argument(
+        "--all-metal",
+        action="store_true",
+        help="Treat the entire surface as forged metal using --metal-roughness and --metal-metallic.",
+    )
+    parser.add_argument(
+        "--basecolor-desaturate",
+        type=float,
+        default=0.0,
+        help="Blend BaseColor toward cool neutral iron luminance (0.0..1.0; default: 0.0).",
+    )
+    parser.add_argument(
+        "--basecolor-darken",
+        type=float,
+        default=1.0,
+        help="Multiply BaseColor RGB after desaturation (default: 1.0).",
+    )
+    parser.add_argument(
         "--preview-only",
         action="store_true",
         help="Render PBR preview of input GLB without modifying or exporting it.",
@@ -436,6 +453,9 @@ def enhance_pbr_materials(
     wood_roughness: float = 0.85,
     metal_roughness: float = 0.50,
     metal_metallic: float = 0.75,
+    all_metal: bool = False,
+    basecolor_desaturate: float = 0.0,
+    basecolor_darken: float = 1.0,
 ) -> dict:
     """Separate matte wood from forged iron/rivets and bake a tangent-space normal map."""
     seen: set[str] = set()
@@ -489,23 +509,26 @@ def enhance_pbr_materials(
                         if (p90 - p30) > 0.04:
                             b_norm = np.clip((raw_b - p30) / max(p90 - p30, 0.08), 0.0, 1.0)
 
-        # Clean metal mask: neutral gray/black/silver iron & rivets vs warm saturated wood
-        sat_neutral = _smoothstep(0.26, 0.12, sat)
-        chroma_neutral = _smoothstep(0.095, 0.035, chroma)
-        cool_or_neutral = _smoothstep(0.075, 0.015, r - b)
-        color_metal = sat_neutral * chroma_neutral * cool_or_neutral
-
-        if b_norm is not None:
-            raw_metal = np.clip(
-                0.70 * color_metal
-                + 0.30 * (color_metal * 0.5 + b_norm * sat_neutral * cool_or_neutral * 0.5),
-                0.0,
-                1.0,
-            )
+        if all_metal:
+            metal_mask = np.ones((h, w), dtype=np.float32)
         else:
-            raw_metal = color_metal
+            # Clean metal mask: neutral gray/black/silver iron & rivets vs warm saturated wood
+            sat_neutral = _smoothstep(0.26, 0.12, sat)
+            chroma_neutral = _smoothstep(0.095, 0.035, chroma)
+            cool_or_neutral = _smoothstep(0.075, 0.015, r - b)
+            color_metal = sat_neutral * chroma_neutral * cool_or_neutral
 
-        metal_mask = _blur2d(raw_metal, passes=1)
+            if b_norm is not None:
+                raw_metal = np.clip(
+                    0.70 * color_metal
+                    + 0.30 * (color_metal * 0.5 + b_norm * sat_neutral * cool_or_neutral * 0.5),
+                    0.0,
+                    1.0,
+                )
+            else:
+                raw_metal = color_metal
+
+            metal_mask = _blur2d(raw_metal, passes=1)
         rivet_mask = metal_mask * _smoothstep(0.24, 0.55, lum)
 
         # Matte medieval wood (no plastic sheen!) vs aged forged wrought iron + subtle rivets
@@ -525,15 +548,45 @@ def enhance_pbr_materials(
         roughness_map = np.clip((1.0 - metal_mask) * roughness_wood + metal_mask * roughness_iron, 0.05, 1.0)
         ao_map = np.clip(0.55 + 0.45 * _smoothstep(0.03, 0.28, lum), 0.0, 1.0)
 
-        # Idempotent gunmetal BaseColor lift on crushed dark iron bands so metallic F0 reflects clearly
-        lift = metal_mask * np.maximum(0.0, 0.28 - lum) * 0.95
-        if float(lift.max()) > 1e-4:
-            lifted_rgba = rgba.copy()
-            lifted_rgba[:, :, 0] = np.clip(r + lift * 0.94, 0.0, 1.0)
-            lifted_rgba[:, :, 1] = np.clip(g + lift * 0.98, 0.0, 1.0)
-            lifted_rgba[:, :, 2] = np.clip(b + lift * 1.06, 0.0, 1.0)
-            base_img.pixels.foreach_set(lifted_rgba.astype(np.float32).ravel())
+        desat = float(np.clip(basecolor_desaturate, 0.0, 1.0))
+        darken = max(0.0, float(basecolor_darken))
+        if desat > 0.0 or abs(darken - 1.0) > 1e-4:
+            # Shift toward cool dark wrought-iron gray and apply darkening with gentle floor
+            adj_rgba = rgba.copy()
+            if desat > 0.0:
+                nr = lum * 0.94
+                ng = lum * 0.98
+                nb = lum * 1.05
+                rr = (1.0 - desat) * r + desat * nr
+                gg = (1.0 - desat) * g + desat * ng
+                bb = (1.0 - desat) * b + desat * nb
+            else:
+                rr, gg, bb = r, g, b
+            if abs(darken - 1.0) > 1e-4:
+                rr = np.maximum(rr * darken, 0.065)
+                gg = np.maximum(gg * darken, 0.065)
+                bb = np.maximum(bb * darken, 0.065)
+            adj_rgba[:, :, 0] = np.clip(rr, 0.0, 1.0)
+            adj_rgba[:, :, 1] = np.clip(gg, 0.0, 1.0)
+            adj_rgba[:, :, 2] = np.clip(bb, 0.0, 1.0)
+            rgba = adj_rgba
+            r, g, b = rgba[:, :, 0], rgba[:, :, 1], rgba[:, :, 2]
+            lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            base_img.pixels.foreach_set(rgba.astype(np.float32).ravel())
             base_img.pack()
+            ao_map = np.clip(0.55 + 0.45 * _smoothstep(0.03, 0.28, lum), 0.0, 1.0)
+
+        # Idempotent gunmetal BaseColor lift on crushed dark iron bands so metallic F0 reflects clearly
+        # Skip when explicitly darkening so the lift does not undo --basecolor-darken.
+        if darken >= 1.0 - 1e-4:
+            lift = metal_mask * np.maximum(0.0, 0.28 - lum) * 0.95
+            if float(lift.max()) > 1e-4:
+                lifted_rgba = rgba.copy()
+                lifted_rgba[:, :, 0] = np.clip(r + lift * 0.94, 0.0, 1.0)
+                lifted_rgba[:, :, 1] = np.clip(g + lift * 0.98, 0.0, 1.0)
+                lifted_rgba[:, :, 2] = np.clip(b + lift * 1.06, 0.0, 1.0)
+                base_img.pixels.foreach_set(lifted_rgba.astype(np.float32).ravel())
+                base_img.pack()
 
         orm_rgba = np.ones((h, w, 4), dtype=np.float32)
         orm_rgba[:, :, 0] = ao_map
@@ -577,11 +630,17 @@ def enhance_pbr_materials(
         # Generate calm Tangent-Space Normal Map (gentle plank seams + smooth iron band bevel + rivets)
         has_normal_map = False
         if normal_strength > 0.0:
-            wood_planks = np.clip((lum - _blur2d(lum, passes=10)) * 1.15, -0.30, 0.30)
-            wood_grain = np.clip((lum - _blur2d(lum, passes=3)) * 0.45, -0.10, 0.10)
-            band_height = _blur2d(metal_mask, passes=2) * 0.75
-            rivet_height = _blur2d(rivet_mask, passes=2) * 0.55
-            height = (1.0 - metal_mask * 0.85) * (wood_planks + wood_grain) + band_height + rivet_height
+            if all_metal:
+                iron_broad = np.clip((lum - _blur2d(lum, passes=8)) * 0.90, -0.22, 0.22)
+                iron_fine = np.clip((lum - _blur2d(lum, passes=2)) * 0.35, -0.08, 0.08)
+                rivet_height = _blur2d(rivet_mask, passes=2) * 0.40
+                height = iron_broad + iron_fine + rivet_height
+            else:
+                wood_planks = np.clip((lum - _blur2d(lum, passes=10)) * 1.15, -0.30, 0.30)
+                wood_grain = np.clip((lum - _blur2d(lum, passes=3)) * 0.45, -0.10, 0.10)
+                band_height = _blur2d(metal_mask, passes=2) * 0.75
+                rivet_height = _blur2d(rivet_mask, passes=2) * 0.55
+                height = (1.0 - metal_mask * 0.85) * (wood_planks + wood_grain) + band_height + rivet_height
 
             dx, dy = _sobel_gradients(height)
             nx = -dx * float(normal_strength)
@@ -838,6 +897,9 @@ def main() -> int:
             wood_roughness=args.wood_roughness,
             metal_roughness=args.metal_roughness,
             metal_metallic=args.metal_metallic,
+            all_metal=args.all_metal,
+            basecolor_desaturate=args.basecolor_desaturate,
+            basecolor_darken=args.basecolor_darken,
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

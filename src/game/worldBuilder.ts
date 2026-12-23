@@ -139,6 +139,48 @@ function buildInstancedMesh(
   return inst;
 }
 
+function extractFirstMesh(root: THREE.Object3D): THREE.Mesh | null {
+  const stack: THREE.Object3D[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur) continue;
+    if ((cur as THREE.Mesh).isMesh) {
+      return cur as THREE.Mesh;
+    }
+    for (let i = cur.children.length - 1; i >= 0; i--) {
+      stack.push(cur.children[i]);
+    }
+  }
+  return null;
+}
+
+function loadPropGlb(
+  relativePath: string,
+  fallbackMat: THREE.Material,
+  onReady: (geo: THREE.BufferGeometry, mat: THREE.Material) => void
+): void {
+  const url = resolveAssetUrl(relativePath);
+  const loader = new GLTFLoader();
+  loader.load(
+    url,
+    (gltf: GLTF) => {
+      const srcMesh = extractFirstMesh(gltf.scene);
+      if (!srcMesh || !srcMesh.geometry) return;
+      const geo = srcMesh.geometry.clone();
+      const rawMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
+      const mat = rawMat ? rawMat.clone() : fallbackMat;
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.envMapIntensity = 1.0;
+      }
+      onReady(geo, mat);
+    },
+    undefined,
+    (err: unknown) => {
+      console.warn(`[worldBuilder] ${relativePath} failed to load; keeping placeholder.`, err);
+    }
+  );
+}
+
 /**
  * Echte mittelalterliche Satteldach-Geometrie (Dreiecksprisma mit leichtem Dachüberstand,
  * Basis y = 0..1, Breite x = -0.5..+0.5, Tiefe z = -0.5..+0.5, First entlang X-Achse).
@@ -1606,8 +1648,9 @@ export function buildWorld(): WorldData {
       windows: InstanceTransform[];   // Warm glühende Fenster
       shutters: InstanceTransform[];  // Fensterläden + Wirtshausschilder (<90m)
       awnings: InstanceTransform[];   // Stoffmarkisen + Blumenkästen (<90m)
-      props: InstanceTransform[];     // Kisten & Marktstände (<90m)
+      props: InstanceTransform[];     // Marktstände & Zäune (<90m)
       barrels: InstanceTransform[];   // 3D-Holzfässer (wooden_barrel.glb, <90m)
+      crates: InstanceTransform[];    // 3D-Holzkisten (wooden_crate.glb, <90m)
     }
 
     const sectorCenters: [number, number][] = [
@@ -1630,6 +1673,7 @@ export function buildWorld(): WorldData {
       awnings: [],
       props: [],
       barrels: [],
+      crates: [],
     }));
 
     const pickBucket = (x: number, z: number): ChunkBucket => {
@@ -1813,13 +1857,13 @@ export function buildWorld(): WorldData {
             ry: ry + 0.4,
           });
         } else {
-          b.props.push({
+          b.crates.push({
             x: fx + cosR * (w * 0.32) + sinR * 0.55,
-            y: groundY + 0.42,
+            y: groundY,
             z: fz - sinR * (w * 0.32) + cosR * 0.55,
-            sx: 1.15,
-            sy: 0.84,
-            sz: 0.72,
+            sx: 0.96,
+            sy: 0.88,
+            sz: 0.92,
             ry,
           });
         }
@@ -1913,12 +1957,12 @@ export function buildWorld(): WorldData {
             ry: ry + 0.3,
           });
         } else if (seed % 4 === 3) {
-          b.props.push({
+          b.crates.push({
             x: x + sinR * (d * 0.5 + 1.05) + cosR * (w * 0.32),
-            y: groundY + 0.52,
+            y: groundY,
             z: z + cosR * (d * 0.5 + 1.05) - sinR * (w * 0.32),
-            sx: 0.92,
-            sy: 1.04,
+            sx: 0.96,
+            sy: 0.98,
             sz: 0.92,
             ry: ry + 0.3,
           });
@@ -2005,6 +2049,14 @@ export function buildWorld(): WorldData {
     for (const [bx, bz, bry, bs] of marketBarrelSpecs) {
       buckets[4].barrels.push({ x: bx, y: ISLAND_Y, z: bz, sx: bs * 0.9, sy: bs, sz: bs * 0.9, ry: bry });
     }
+    const marketCrateSpecs: [number, number, number, number][] = [
+      [-14.5, 214.2, 0.4, 0.92],
+      [14.5, 214.2, -0.5, 0.94],
+      [-10.2, 234.8, 0.2, 0.88],
+    ];
+    for (const [cx, cz, cry, cs] of marketCrateSpecs) {
+      buckets[4].crates.push({ x: cx, y: ISLAND_Y, z: cz, sx: cs, sy: cs, sz: cs * 0.96, ry: cry });
+    }
 
     // =========================================================================
     // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + KAELS HÜTTE + POSTER + PROLOG-HINDERNISSE
@@ -2027,8 +2079,10 @@ export function buildWorld(): WorldData {
     });
 
     let kaelHutBarrelPlaceholder: THREE.Mesh | null = null;
+    let kaelHutChestPlaceholder: THREE.Mesh | null = null;
     let kaelHutInteriorRef: THREE.Group | null = null;
     let kaelHutBarrelPos: THREE.Vector3 | null = null;
+    let kaelHutChestPos: THREE.Vector3 | null = null;
 
     // 6B. BEGEHBARE HÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378 — Eltern-Ära & Kaels Ära)
     {
@@ -2270,8 +2324,10 @@ export function buildWorld(): WorldData {
       kBarrel.position.set(-2.95, 0.52, hutZ - 0.65);
       kaelInteriorGroup.add(rackStand, kChest, kBarrel);
       kaelHutBarrelPlaceholder = kBarrel;
+      kaelHutChestPlaceholder = kChest;
       kaelHutInteriorRef = kaelInteriorGroup;
       kaelHutBarrelPos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.65);
+      kaelHutChestPos = new THREE.Vector3(-2.95, 0.08, hutZ + 2.45);
       colliders.push(createBoxCollider(-3.05, 0.8, hutZ + 1.4, 1.2, 1.8, 3.6));
 
       const kMat = new THREE.Mesh(
@@ -2831,7 +2887,14 @@ export function buildWorld(): WorldData {
     // Pro Sektor: detailGroup (<180m) & propGroup (<90m) erstellen!
     const barrelPlaceholderGeo = new THREE.CylinderGeometry(0.42, 0.44, 1.0, 8);
     barrelPlaceholderGeo.translate(0, 0.5, 0);
+    const cratePlaceholderGeo = new THREE.BoxGeometry(1, 1, 1);
+    cratePlaceholderGeo.translate(0, 0.5, 0);
     const barrelSectorBindings: Array<{
+      propGroup: THREE.Group;
+      placeholder: THREE.InstancedMesh;
+      transforms: InstanceTransform[];
+    }> = [];
+    const crateSectorBindings: Array<{
       propGroup: THREE.Group;
       placeholder: THREE.InstancedMesh;
       transforms: InstanceTransform[];
@@ -2854,6 +2917,11 @@ export function buildWorld(): WorldData {
         propGroup.add(placeholder);
         barrelSectorBindings.push({ propGroup, placeholder, transforms: b.barrels });
       }
+      if (b.crates.length > 0) {
+        const placeholder = buildInstancedMesh(cratePlaceholderGeo, woodMat, b.crates, false, true);
+        propGroup.add(placeholder);
+        crateSectorBindings.push({ propGroup, placeholder, transforms: b.crates });
+      }
 
       worldGroup.add(detailGroup);
       worldGroup.add(propGroup);
@@ -2861,64 +2929,58 @@ export function buildWorld(): WorldData {
     }
 
     if (barrelSectorBindings.length > 0 || kaelHutBarrelPlaceholder !== null) {
-      const barrelUrl = resolveAssetUrl('assets/models/wooden_barrel.glb');
-      const barrelLoader = new GLTFLoader();
-
-      const extractFirstMesh = (root: THREE.Object3D): THREE.Mesh | null => {
-        const stack: THREE.Object3D[] = [root];
-        while (stack.length > 0) {
-          const cur = stack.pop();
-          if (!cur) continue;
-          if ((cur as THREE.Mesh).isMesh) {
-            return cur as THREE.Mesh;
-          }
-          for (let i = cur.children.length - 1; i >= 0; i--) {
-            stack.push(cur.children[i]);
-          }
+      loadPropGlb('assets/models/wooden_barrel.glb', darkTimberMat, (barrelGeo, barrelMat) => {
+        if (kaelHutInteriorRef && kaelHutBarrelPlaceholder && kaelHutBarrelPos) {
+          const hiBarrel = new THREE.Mesh(barrelGeo, barrelMat);
+          hiBarrel.position.copy(kaelHutBarrelPos);
+          hiBarrel.scale.set(0.82, 0.88, 0.82);
+          hiBarrel.rotation.y = 0.4;
+          hiBarrel.castShadow = false;
+          hiBarrel.receiveShadow = true;
+          hiBarrel.userData.noMerge = true;
+          kaelHutInteriorRef.remove(kaelHutBarrelPlaceholder);
+          kaelHutBarrelPlaceholder.geometry.dispose();
+          kaelHutInteriorRef.add(hiBarrel);
         }
-        return null;
-      };
 
-      barrelLoader.load(
-        barrelUrl,
-        (gltf: GLTF) => {
-          const srcMesh = extractFirstMesh(gltf.scene);
-          if (!srcMesh || !srcMesh.geometry) return;
-
-          const barrelGeo = srcMesh.geometry.clone();
-          const rawMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
-          const barrelMat = rawMat ? rawMat.clone() : darkTimberMat;
-          if (barrelMat instanceof THREE.MeshStandardMaterial) {
-            barrelMat.envMapIntensity = 1.0;
-          }
-
-          if (kaelHutInteriorRef && kaelHutBarrelPlaceholder && kaelHutBarrelPos) {
-            const hiBarrel = new THREE.Mesh(barrelGeo, barrelMat);
-            hiBarrel.position.copy(kaelHutBarrelPos);
-            hiBarrel.scale.set(0.82, 0.88, 0.82);
-            hiBarrel.rotation.y = 0.4;
-            hiBarrel.castShadow = false;
-            hiBarrel.receiveShadow = true;
-            hiBarrel.userData.noMerge = true;
-            kaelHutInteriorRef.remove(kaelHutBarrelPlaceholder);
-            kaelHutBarrelPlaceholder.geometry.dispose();
-            kaelHutInteriorRef.add(hiBarrel);
-          }
-
-          for (const binding of barrelSectorBindings) {
-            const inst = buildInstancedMesh(barrelGeo, barrelMat, binding.transforms, false, true);
-            inst.userData.noMerge = true;
-            binding.propGroup.remove(binding.placeholder);
-            binding.propGroup.add(inst);
-          }
-
-          barrelPlaceholderGeo.dispose();
-        },
-        undefined,
-        (err: unknown) => {
-          console.warn('[worldBuilder] wooden_barrel.glb failed to load; keeping placeholder barrels.', err);
+        for (const binding of barrelSectorBindings) {
+          const inst = buildInstancedMesh(barrelGeo, barrelMat, binding.transforms, false, true);
+          inst.userData.noMerge = true;
+          binding.propGroup.remove(binding.placeholder);
+          binding.propGroup.add(inst);
         }
-      );
+
+        barrelPlaceholderGeo.dispose();
+      });
+    }
+
+    if (crateSectorBindings.length > 0) {
+      loadPropGlb('assets/models/wooden_crate.glb', woodMat, (crateGeo, crateMat) => {
+        for (const binding of crateSectorBindings) {
+          const inst = buildInstancedMesh(crateGeo, crateMat, binding.transforms, false, true);
+          inst.userData.noMerge = true;
+          binding.propGroup.remove(binding.placeholder);
+          binding.propGroup.add(inst);
+        }
+        cratePlaceholderGeo.dispose();
+      });
+    }
+
+    if (kaelHutChestPlaceholder !== null) {
+      loadPropGlb('assets/models/wooden_chest.glb', woodMat, (chestGeo, chestMat) => {
+        if (kaelHutInteriorRef && kaelHutChestPlaceholder && kaelHutChestPos) {
+          const hiChest = new THREE.Mesh(chestGeo, chestMat);
+          hiChest.position.copy(kaelHutChestPos);
+          hiChest.scale.set(1.18, 0.92, 1.25);
+          hiChest.rotation.y = Math.PI;
+          hiChest.castShadow = false;
+          hiChest.receiveShadow = true;
+          hiChest.userData.noMerge = true;
+          kaelHutInteriorRef.remove(kaelHutChestPlaceholder);
+          kaelHutChestPlaceholder.geometry.dispose();
+          kaelHutInteriorRef.add(hiChest);
+        }
+      });
     }
   }
 
@@ -3054,16 +3116,38 @@ export function buildWorld(): WorldData {
   }
 
   // Alle Feuerschalen (Schale + Außenflamme + Innenflamme) in nur 3 InstancedMeshes!
-  const brazierBowls: InstanceTransform[] = braziers.map((b) => ({
+  const brazierPlaceholderGeo = new THREE.CylinderGeometry(1.0, 0.55, 1.0, 8);
+  brazierPlaceholderGeo.translate(0, 0.5, 0);
+  const brazierPlaceholderTransforms: InstanceTransform[] = braziers.map((b) => ({
     x: b.x,
-    y: b.y + 0.35 * b.scale,
+    y: b.y,
     z: b.z,
     sx: 0.9 * b.scale,
     sy: 0.7 * b.scale,
     sz: 0.9 * b.scale,
     ry: 0,
   }));
-  worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(1.0, 0.55, 1.0, 8), ironMat, brazierBowls, false, false));
+  const brazierPlaceholderInst = buildInstancedMesh(brazierPlaceholderGeo, ironMat, brazierPlaceholderTransforms, false, false);
+  worldGroup.add(brazierPlaceholderInst);
+
+  if (braziers.length > 0) {
+    const brazierGlbTransforms: InstanceTransform[] = braziers.map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      sx: 1.95 * b.scale,
+      sy: 1.18 * b.scale,
+      sz: 1.95 * b.scale,
+      ry: b.phase,
+    }));
+    loadPropGlb('assets/models/iron_brazier.glb', ironMat, (brazierGeo, brazierMat) => {
+      const brazierInst = buildInstancedMesh(brazierGeo, brazierMat, brazierGlbTransforms, false, false);
+      brazierInst.userData.noMerge = true;
+      worldGroup.remove(brazierPlaceholderInst);
+      worldGroup.add(brazierInst);
+      brazierPlaceholderGeo.dispose();
+    });
+  }
 
   const flameOuterInst = buildInstancedMesh(
     new THREE.ConeGeometry(0.72, 2.1, 6),
