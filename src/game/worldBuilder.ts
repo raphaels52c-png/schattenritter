@@ -1648,9 +1648,10 @@ export function buildWorld(): WorldData {
       windows: InstanceTransform[];   // Warm glühende Fenster
       shutters: InstanceTransform[];  // Fensterläden + Wirtshausschilder (<90m)
       awnings: InstanceTransform[];   // Stoffmarkisen + Blumenkästen (<90m)
-      props: InstanceTransform[];     // Marktstände & Zäune (<90m)
+      props: InstanceTransform[];     // Zäune (<90m)
       barrels: InstanceTransform[];   // 3D-Holzfässer (wooden_barrel.glb, <90m)
       crates: InstanceTransform[];    // 3D-Holzkisten (wooden_crate.glb, <90m)
+      marketStalls: InstanceTransform[]; // 3D-Marktstände (market_stall.glb, <90m)
     }
 
     const sectorCenters: [number, number][] = [
@@ -1674,6 +1675,7 @@ export function buildWorld(): WorldData {
       props: [],
       barrels: [],
       crates: [],
+      marketStalls: [],
     }));
 
     const pickBucket = (x: number, z: number): ChunkBucket => {
@@ -2035,9 +2037,16 @@ export function buildWorld(): WorldData {
       [-6.8, 236.5, Math.PI, 4],
       [6.8, 236.5, Math.PI, 5],
     ];
-    for (const [mx, mz, mry, colIdx] of marketStallSpecs) {
-      buckets[4].props.push({ x: mx, y: ISLAND_Y + 0.55, z: mz, sx: 4.2, sy: 1.1, sz: 1.9, ry: mry });
-      buckets[4].awnings.push({ x: mx, y: ISLAND_Y + 2.65, z: mz, sx: 4.6, sy: 0.16, sz: 2.8, ry: mry, rx: 0.22, color: awningPalette[colIdx] });
+    for (const [mx, mz, mry] of marketStallSpecs) {
+      buckets[4].marketStalls.push({
+        x: mx,
+        y: ISLAND_Y,
+        z: mz,
+        sx: 3.03,
+        sy: 3.05,
+        sz: 4.79,
+        ry: mry + Math.PI / 2,
+      });
       colliders.push(createBoxCollider(mx, ISLAND_Y + 1.2, mz, 4.3, 2.8, 2.2));
     }
     const marketBarrelSpecs: [number, number, number, number][] = [
@@ -2083,6 +2092,13 @@ export function buildWorld(): WorldData {
     let kaelHutInteriorRef: THREE.Group | null = null;
     let kaelHutBarrelPos: THREE.Vector3 | null = null;
     let kaelHutChestPos: THREE.Vector3 | null = null;
+    let parentsInteriorRef: THREE.Group | null = null;
+    let parentsTablePlaceholderGroup: THREE.Group | null = null;
+    let parentsTablePos: THREE.Vector3 | null = null;
+    let kaelTablePlaceholderGroup: THREE.Group | null = null;
+    let kaelTablePos: THREE.Vector3 | null = null;
+    let kaelLanternPlaceholderGroup: THREE.Group | null = null;
+    let kaelLanternPos: THREE.Vector3 | null = null;
 
     // 6B. BEGEHBARE HÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378 — Eltern-Ära & Kaels Ära)
     {
@@ -2240,16 +2256,21 @@ export function buildWorld(): WorldData {
       parentsInteriorGroup.add(centerRug);
 
       // Elterntisch + Kerze an der Westwand (komplett aus der Tür- & Kastensichtlinie)
+      const pTableGroup = new THREE.Group();
       const pTable = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 1.75), woodMat);
       pTable.position.set(-2.95, 0.86, hutZ - 0.45);
-      parentsInteriorGroup.add(pTable);
+      pTableGroup.add(pTable);
       for (const lx of [-0.4, 0.4]) {
         for (const lz of [-0.72, 0.72]) {
           const pLeg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.09), darkTimberMat);
           pLeg.position.set(-2.95 + lx, 0.46, hutZ - 0.45 + lz);
-          parentsInteriorGroup.add(pLeg);
+          pTableGroup.add(pLeg);
         }
       }
+      parentsInteriorGroup.add(pTableGroup);
+      parentsInteriorRef = parentsInteriorGroup;
+      parentsTablePlaceholderGroup = pTableGroup;
+      parentsTablePos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.45);
       const pCandle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 7), plasterCreamMat);
       pCandle.position.set(-2.85, 1.0, hutZ - 0.4);
       const pFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), flameInnerMat);
@@ -2272,16 +2293,20 @@ export function buildWorld(): WorldData {
 
       // Rüstungs- & Helm-Tisch im Nordosten (x=+1.72, z=hutZ-1.55, Tischplatte Top y = 0.92)
       const helmetTablePos = new THREE.Vector3(1.72, 0.08, hutZ - 1.55);
+      const kTableGroup = new THREE.Group();
       const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.12, 0.96), woodMat);
       tableTop.position.set(helmetTablePos.x, helmetTablePos.y + 0.78, helmetTablePos.z);
-      kaelInteriorGroup.add(tableTop);
+      kTableGroup.add(tableTop);
       for (const lx of [-0.68, 0.68]) {
         for (const lz of [-0.38, 0.38]) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.76, 0.1), darkTimberMat);
           leg.position.set(helmetTablePos.x + lx, helmetTablePos.y + 0.38, helmetTablePos.z + lz);
-          kaelInteriorGroup.add(leg);
+          kTableGroup.add(leg);
         }
       }
+      kaelInteriorGroup.add(kTableGroup);
+      kaelTablePlaceholderGroup = kTableGroup;
+      kaelTablePos = helmetTablePos.clone();
       colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.7, 0.9, 1.02));
 
       // Helm exakt bündig auf dem Tisch (Skala 1.12 * 0.109 = 0.122m über Hals-Kettenabschluss)
@@ -2296,13 +2321,17 @@ export function buildWorld(): WorldData {
 
       // Warme Eisen-Laterne neben dem Helm auf dem Tisch
       const lanternPos = new THREE.Vector3(2.24, 1.32, hutZ - 1.7);
+      const kLanternGroup = new THREE.Group();
       const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), ironMat);
       lanternBase.position.set(2.24, 1.03, hutZ - 1.72);
       const lanternGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), flameInnerMat);
-      lanternGlow.position.set(2.24, 1.15, hutZ - 1.72);
+      lanternGlow.position.set(2.24, 1.07, hutZ - 1.72);
       const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.1, 6), ironMat);
       lanternCap.position.set(2.24, 1.24, hutZ - 1.72);
-      kaelInteriorGroup.add(lanternBase, lanternGlow, lanternCap);
+      kLanternGroup.add(lanternBase, lanternCap);
+      kaelInteriorGroup.add(kLanternGroup, lanternGlow);
+      kaelLanternPlaceholderGroup = kLanternGroup;
+      kaelLanternPos = new THREE.Vector3(2.24, 0.92, hutZ - 1.72);
 
       // Schlichte Pritsche an der Südost-Wand
       const kCot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.32, 2.15), darkTimberMat);
@@ -2889,12 +2918,19 @@ export function buildWorld(): WorldData {
     barrelPlaceholderGeo.translate(0, 0.5, 0);
     const cratePlaceholderGeo = new THREE.BoxGeometry(1, 1, 1);
     cratePlaceholderGeo.translate(0, 0.5, 0);
+    const stallPlaceholderGeo = new THREE.BoxGeometry(0.85, 0.4, 0.85);
+    stallPlaceholderGeo.translate(0, 0.2, 0);
     const barrelSectorBindings: Array<{
       propGroup: THREE.Group;
       placeholder: THREE.InstancedMesh;
       transforms: InstanceTransform[];
     }> = [];
     const crateSectorBindings: Array<{
+      propGroup: THREE.Group;
+      placeholder: THREE.InstancedMesh;
+      transforms: InstanceTransform[];
+    }> = [];
+    const stallSectorBindings: Array<{
       propGroup: THREE.Group;
       placeholder: THREE.InstancedMesh;
       transforms: InstanceTransform[];
@@ -2921,6 +2957,11 @@ export function buildWorld(): WorldData {
         const placeholder = buildInstancedMesh(cratePlaceholderGeo, woodMat, b.crates, false, true);
         propGroup.add(placeholder);
         crateSectorBindings.push({ propGroup, placeholder, transforms: b.crates });
+      }
+      if (b.marketStalls.length > 0) {
+        const placeholder = buildInstancedMesh(stallPlaceholderGeo, woodMat, b.marketStalls, false, true);
+        propGroup.add(placeholder);
+        stallSectorBindings.push({ propGroup, placeholder, transforms: b.marketStalls });
       }
 
       worldGroup.add(detailGroup);
@@ -2980,6 +3021,73 @@ export function buildWorld(): WorldData {
           kaelHutChestPlaceholder.geometry.dispose();
           kaelHutInteriorRef.add(hiChest);
         }
+      });
+    }
+
+    const disposeGroupGeometries = (grp: THREE.Group): void => {
+      grp.traverse((child) => {
+        const m = child as THREE.Mesh;
+        if (m.isMesh && m.geometry) {
+          m.geometry.dispose();
+        }
+      });
+    };
+
+    if (parentsTablePlaceholderGroup !== null || kaelTablePlaceholderGroup !== null) {
+      loadPropGlb('assets/models/medieval_table.glb', woodMat, (tableGeo, tableMat) => {
+        if (kaelHutInteriorRef && kaelTablePlaceholderGroup && kaelTablePos) {
+          const hiKaelTable = new THREE.Mesh(tableGeo, tableMat);
+          hiKaelTable.position.copy(kaelTablePos);
+          hiKaelTable.scale.set(1.65, 2.856, 2.51);
+          hiKaelTable.castShadow = false;
+          hiKaelTable.receiveShadow = true;
+          hiKaelTable.userData.noMerge = true;
+          kaelHutInteriorRef.remove(kaelTablePlaceholderGroup);
+          disposeGroupGeometries(kaelTablePlaceholderGroup);
+          kaelHutInteriorRef.add(hiKaelTable);
+        }
+
+        if (parentsInteriorRef && parentsTablePlaceholderGroup && parentsTablePos) {
+          const hiParentsTable = new THREE.Mesh(tableGeo, tableMat);
+          hiParentsTable.position.copy(parentsTablePos);
+          hiParentsTable.scale.set(1.75, 2.822, 2.745);
+          hiParentsTable.rotation.y = Math.PI / 2;
+          hiParentsTable.castShadow = false;
+          hiParentsTable.receiveShadow = true;
+          hiParentsTable.userData.noMerge = true;
+          parentsInteriorRef.remove(parentsTablePlaceholderGroup);
+          disposeGroupGeometries(parentsTablePlaceholderGroup);
+          parentsInteriorRef.add(hiParentsTable);
+        }
+      });
+    }
+
+    if (kaelLanternPlaceholderGroup !== null) {
+      loadPropGlb('assets/models/iron_lantern.glb', ironMat, (lanternGeo, lanternMat) => {
+        if (kaelHutInteriorRef && kaelLanternPlaceholderGroup && kaelLanternPos) {
+          const hiLantern = new THREE.Mesh(lanternGeo, lanternMat);
+          hiLantern.position.copy(kaelLanternPos);
+          hiLantern.scale.setScalar(0.36);
+          hiLantern.rotation.y = 0.35;
+          hiLantern.castShadow = false;
+          hiLantern.receiveShadow = true;
+          hiLantern.userData.noMerge = true;
+          kaelHutInteriorRef.remove(kaelLanternPlaceholderGroup);
+          disposeGroupGeometries(kaelLanternPlaceholderGroup);
+          kaelHutInteriorRef.add(hiLantern);
+        }
+      });
+    }
+
+    if (stallSectorBindings.length > 0) {
+      loadPropGlb('assets/models/market_stall.glb', woodMat, (stallGeo, stallMat) => {
+        for (const binding of stallSectorBindings) {
+          const inst = buildInstancedMesh(stallGeo, stallMat, binding.transforms, false, true);
+          inst.userData.noMerge = true;
+          binding.propGroup.remove(binding.placeholder);
+          binding.propGroup.add(inst);
+        }
+        stallPlaceholderGeo.dispose();
       });
     }
   }
