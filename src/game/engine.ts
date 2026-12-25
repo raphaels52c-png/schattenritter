@@ -891,6 +891,8 @@ export class SchattenritterEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.resetInputs);
+    window.addEventListener('focus', this.resetInputs);
+    window.addEventListener('pagehide', this.resetInputs);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('wheel', this.handleWheel, { passive: false });
@@ -904,6 +906,8 @@ export class SchattenritterEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.resetInputs);
+    window.removeEventListener('focus', this.resetInputs);
+    window.removeEventListener('pagehide', this.resetInputs);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('wheel', this.handleWheel);
@@ -917,6 +921,8 @@ export class SchattenritterEngine {
     this.doubleTapSprintActive = false;
     this.isSprintingNow = false;
     this.lastKeyWDownTime = 0;
+    this.playerVel.x = 0;
+    this.playerVel.z = 0;
   };
 
   private handleVisibilityChange = (): void => {
@@ -948,10 +954,13 @@ export class SchattenritterEngine {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (this.gamePhase !== 'playing') return;
+    if (!document.hasFocus() || document.hidden) {
+      this.resetInputs();
+      return;
+    }
     const code = e.code;
-    if (!e.altKey) {
-      this.keys.delete('AltLeft');
-      this.keys.delete('AltRight');
+    if (code === 'AltLeft' || code === 'AltRight' || code === 'MetaLeft' || code === 'MetaRight') {
+      return;
     }
 
     if (this.posterModalOpen) {
@@ -2573,9 +2582,16 @@ export class SchattenritterEngine {
     }
 
     // Realistisches Physik-Movement + Schwebemodus [V] (Schnellflug, Leertaste Hoch, C/Strg Runter)
+    if (!document.hasFocus() || document.hidden) {
+      if (this.keys.size > 0 || this.doubleTapSprintActive || this.isSprintingNow || this.playerVel.x !== 0 || this.playerVel.z !== 0) {
+        this.resetInputs();
+      }
+    }
     let moveX = 0;
     let moveZ = 0;
     const allowInput =
+      document.hasFocus() &&
+      !document.hidden &&
       !this.activeDialogue &&
       !this.questLogOpen &&
       !this.fastTravelOpen &&
@@ -2590,7 +2606,6 @@ export class SchattenritterEngine {
     }
 
     const hasMoveInput = moveX !== 0 || moveZ !== 0;
-    const holdWalk = this.keys.has('AltLeft') || this.keys.has('AltRight');
     const canSteer = this.isHoverMode || (!isAttacking && (this.activeSkill === null || this.activeSkill === 'R'));
 
     if (this.isHoverMode) {
@@ -2686,14 +2701,14 @@ export class SchattenritterEngine {
       return;
     }
 
-    if (!hasMoveInput || !this.keys.has('KeyW') || holdWalk || this.activeSkill !== null) {
+    if (!hasMoveInput || !this.keys.has('KeyW') || this.activeSkill !== null) {
       this.doubleTapSprintActive = false;
     }
 
     const isSprinting =
-      hasMoveInput && this.keys.has('KeyW') && !holdWalk && this.activeSkill === null && this.doubleTapSprintActive;
+      hasMoveInput && this.keys.has('KeyW') && this.activeSkill === null && this.doubleTapSprintActive;
     this.isSprintingNow = isSprinting && this.isGrounded;
-    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 11.4 : 6.4;
+    const maxSpeed = this.activeSkill === 'R' ? 4.3 : isSprinting ? 11.4 : 6.4;
 
     if (hasMoveInput && canSteer) {
       const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
