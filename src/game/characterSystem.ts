@@ -4038,7 +4038,7 @@ export class PlayerCharacterController {
       if ((isAttacking || isSkill) && this.clipActions.attack) {
         desired = this.clipActions.attack;
       } else if (moveSpeedNormalized > 0.12) {
-        if (isSprinting || moveSpeedNormalized > 0.68) {
+        if (isSprinting) {
           desired = this.clipActions.run ?? this.clipActions.walk ?? desired;
         } else {
           desired = this.clipActions.walk ?? this.clipActions.run ?? desired;
@@ -4046,7 +4046,7 @@ export class PlayerCharacterController {
       }
 
       if (desired && desired !== this.currentClipAction) {
-        const fadeDur = 0.18;
+        const fadeDur = 0.16;
         if (this.currentClipAction) this.currentClipAction.fadeOut(fadeDur);
         desired.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(fadeDur).play();
         this.currentClipAction = desired;

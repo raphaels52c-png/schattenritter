@@ -298,7 +298,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="mx-auto flex flex-wrap items-center justify-center gap-3 text-[11px] text-amber-100/80">
           <div className="obsidian-frame relative px-4 py-1.5">
             <span className="font-bold text-amber-300">WASD</span> Bewegen ·{' '}
-            <span className="font-bold text-amber-300">Strg</span> Sprint ·{' '}
+            <span className="font-bold text-amber-300">2×W</span> Sprint ·{' '}
             <span className="font-bold text-amber-300">LMB</span> 3-Hit-Kombo ·{' '}
             <span className="font-bold text-violet-300">Q / E / R</span> Schatten-Skills ·{' '}
             <span className="font-bold text-violet-300">Shift</span> Teleport ·{' '}
@@ -1086,7 +1086,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         <div className="mt-1 text-[10px] font-medium tracking-wide text-amber-100/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-          <span className="text-amber-200">WASD</span> · <span className="text-violet-300">Strg</span> Sprint ·{' '}
+          <span className="text-amber-200">WASD</span> · <span className="text-violet-300">2×W</span> Sprint ·{' '}
           <span className="text-amber-200">LMB</span> · <span className="text-violet-300">Q/E/R/Shift</span> ·{' '}
           <span className="text-amber-300">I</span> Inventar · <span className="text-sky-300">V</span> Schweben ·{' '}
           <span className="text-amber-300">F/T/J</span>
@@ -1120,7 +1120,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               Ins Bild klicken · Kamera steuern
             </div>
             <div className="mt-0.5 text-[11px] text-amber-100/75">
-              [ESC] Maus frei · [I] Beutel · [Strg] Sprint · [V] Freiflug
+              [ESC] Maus frei · [I] Beutel · [2×W] Sprint · [V] Freiflug
             </div>
           </button>
         )}

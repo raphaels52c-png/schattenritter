@@ -139,7 +139,6 @@ export class SchattenritterEngine {
   private readonly targetQuat = new THREE.Quaternion();
   private isGrounded = true;
   private wasGrounded = true;
-  private runHoldDuration = 0;
   private turnLean = 0;
   private landingSquash = 0;
   private moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover' = 'idle';
@@ -188,8 +187,8 @@ export class SchattenritterEngine {
   private comboQueued = false;
   private comboResetTimer = 0;
   private hitStopTimer = 0;
-  private sprintToggled = false;
-  private sprintIdleResetTimer = 0;
+  private lastKeyWDownTime = 0;
+  private doubleTapSprintActive = false;
   private sprintAfterimageAccum = 0;
   private isSprintingNow = false;
   private ultCinematicTimer = 0;
@@ -1044,12 +1043,13 @@ export class SchattenritterEngine {
       }
     }
 
-    // Sprint auf [Strg] (Halten oder Antippen zum Umschalten, ohne Browser-Tab bei Ctrl+W zu schließen)
-    if (this.isPointerLocked && (e.ctrlKey || code === 'ControlLeft' || code === 'ControlRight') && (code === 'KeyW' || code === 'ControlLeft' || code === 'ControlRight')) {
-      e.preventDefault();
-    }
-    if ((code === 'ControlLeft' || code === 'ControlRight') && !e.repeat && !this.isHoverMode && !this.isShadowAiming) {
-      this.sprintToggled = !this.sprintToggled;
+    // Sprint per Double-Tap [W] (Shift bleibt fest für den Schatten-Teleport reserviert!)
+    if (code === 'KeyW' && !e.repeat) {
+      const now = performance.now();
+      if (!this.isHoverMode && !this.isShadowAiming && now - this.lastKeyWDownTime <= 300) {
+        this.doubleTapSprintActive = true;
+      }
+      this.lastKeyWDownTime = now;
     }
 
     // Kampf-Skills: [Q] Schattenwelle, [E] Schattenvorstoß, [R] Domäne der Schatten
@@ -1068,11 +1068,15 @@ export class SchattenritterEngine {
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+    if (e.code === 'KeyW') {
+      this.doubleTapSprintActive = false;
+    }
   };
 
   public toggleHoverMode(): void {
     if (this.gamePhase !== 'playing') return;
     this.audio.playUiClick();
+    this.doubleTapSprintActive = false;
     if (this.isHoverMode) {
       this.isHoverMode = false;
       this.hoverWispAccum = 0;
@@ -1699,11 +1703,11 @@ export class SchattenritterEngine {
           title: 'Weg zur Königsstadt',
           objective:
             this.playerPos.z > 1152
-              ? 'Überspringe die umgestürzten Tannenstämme mit Sprint [Strg] + Sprung [Leertaste]!'
+              ? 'Überspringe die umgestürzten Tannenstämme mit Sprint [2×W] + Sprung [Leertaste]!'
               : this.playerPos.z > 995 && !this.world.barricade.destroyed
                 ? 'Zerschlage das Holz- & Felsverhau mit Schwert [LMB] oder [Q] Schattenwelle!'
                 : this.playerPos.z > 830
-                  ? 'Überquere die Felsenfurt am Waldfluss mit [Strg+Leertaste] oder [Shift] -> [LMB]!'
+                  ? 'Überquere die Felsenfurt am Waldfluss mit [2×W+Leertaste] oder [Shift] -> [LMB]!'
                   : 'Folge der Tannen-Allee nach Norden bis zum gewaltigen Südtor!',
           hint: `Noch ca. ${distLeft} m bis zum Südtor · Besiege Banditen unterwegs`,
           current: Math.max(0, Math.min(930, 1345 - Math.round(this.playerPos.z))),
@@ -2391,7 +2395,7 @@ export class SchattenritterEngine {
         this.showTutorial(
           'obstacle_chasm',
           'Hindernis I · Umgestürzte Tannenstämme',
-          '[Strg] Sprinten + [Leertaste] Springen',
+          '[2×W] Sprinten + [Leertaste] Springen',
           'Nimm Anlauf auf dem Waldweg und springe über die beiden übereinander liegenden Baumstämme!'
         );
       }
@@ -2566,7 +2570,7 @@ export class SchattenritterEngine {
     const canSteer = this.isHoverMode || (!isAttacking && (this.activeSkill === null || this.activeSkill === 'R'));
 
     if (this.isHoverMode) {
-      this.runHoldDuration = 0;
+      this.doubleTapSprintActive = false;
       this.isSprintingNow = false;
       const hoverSpeed = 38.0; // Schneller Panorama-Flug über 1.5km Dorf, 5-Ring-Riesenstadt & 3x Königsschloss!
 
@@ -2658,26 +2662,14 @@ export class SchattenritterEngine {
       return;
     }
 
-    if (!hasMoveInput || holdWalk || this.activeSkill !== null) {
-      this.sprintIdleResetTimer += dt;
-      if (this.sprintIdleResetTimer > 0.5) {
-        this.sprintToggled = false;
-      }
-    } else {
-      this.sprintIdleResetTimer = 0;
+    if (!hasMoveInput || !this.keys.has('KeyW') || holdWalk || this.activeSkill !== null) {
+      this.doubleTapSprintActive = false;
     }
 
-    if (hasMoveInput && canSteer && !holdWalk && this.activeSkill !== 'R') {
-      this.runHoldDuration = Math.min(2.0, this.runHoldDuration + dt);
-    } else if (!hasMoveInput || holdWalk) {
-      this.runHoldDuration = Math.max(0, this.runHoldDuration - dt * 3.5);
-    }
-
-    const sprintKeyActive = this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.sprintToggled;
     const isSprinting =
-      hasMoveInput && !holdWalk && this.activeSkill === null && (sprintKeyActive || this.runHoldDuration > 1.25);
+      hasMoveInput && this.keys.has('KeyW') && !holdWalk && this.activeSkill === null && this.doubleTapSprintActive;
     this.isSprintingNow = isSprinting && this.isGrounded;
-    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 11.2 : 7.2;
+    const maxSpeed = this.activeSkill === 'R' ? 4.3 : holdWalk ? 3.2 : isSprinting ? 11.4 : 6.4;
 
     if (hasMoveInput && canSteer) {
       const camForward = this.tmpVecA.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw)).normalize();
@@ -2779,7 +2771,7 @@ export class SchattenritterEngine {
       nextZ = safeZ;
       this.playerVel.set(0, 0, 0);
       this.isGrounded = true;
-      this.showToast('Im reißenden Waldfluss abgerutscht — versuche Sprint-Sprung [Strg+Leertaste] oder [Shift]!');
+      this.showToast('Im reißenden Waldfluss abgerutscht — versuche Sprint-Sprung [2×W+Leertaste] oder [Shift]!');
     }
 
     this.playerPos.set(nextX, nextY, nextZ);
