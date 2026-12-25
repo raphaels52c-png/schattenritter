@@ -2435,11 +2435,127 @@ export function buildWorld(): WorldData {
       [-14.5, VILLAGE_Z + 30.0, 2.7, 5.5, 4.8],
       [15.5, VILLAGE_Z + 31.0, -2.6, 5.2, 4.6],
     ];
+
+    // OBB-Collider + GPU-Gras-Aussparung sofort synchron für alle 11 neuen Dorf-Häuser (Haus A & Haus B) anlegen!
+    const plasterTints = [0xfffaf0, 0xf2e6d0, 0xe8e0d4, 0xf7eee0, 0xe4ddd0, 0xf0e2cc];
+    const roofTints = [0xffffff, 0xb87762, 0x9fa8b4, 0xa8826a, 0x8e99a6, 0xc28a6b];
+    const villageHouseSlotsA: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
+    const villageHouseSlotsB: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
+
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
-      addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
-      const hutExclR = Math.hypot(vw, vd) * 0.5 + 0.7;
+      const isA = idx % 2 === 0;
+      const baseW = isA ? 5.5 : 5.1;
+      const baseD = isA ? 4.8 : 4.5;
+      const sx = vw / baseW;
+      const sz = vd / baseD;
+      const sy = (sx + sz) * 0.5;
+      const approxWallH = (isA ? 7.71 : 7.23) * sy;
+
+      // Hauptkörper-OBB exakt entlang der gedrehten Außenwand
+      orientedColliders.push({
+        cx: vx,
+        cz: vz,
+        halfW: (vw + 0.18) * 0.5,
+        halfD: (vd + 0.18) * 0.5,
+        rotY: vry,
+        minY: -0.25,
+        maxY: approxWallH + 0.4,
+      });
+
+      // Vorgelagerte Eingangsstufen (Haus A) bzw. Vordach-Pfosten & Stufen (Haus B) entlang lokaler +Z-Front
+      const sinR = Math.sin(vry);
+      const cosR = Math.cos(vry);
+      if (isA) {
+        const stepOff = vd * 0.5 + 0.36 * sz;
+        orientedColliders.push({
+          cx: vx + sinR * stepOff,
+          cz: vz + cosR * stepOff,
+          halfW: 0.86 * sx,
+          halfD: 0.38 * sz,
+          rotY: vry,
+          minY: -0.2,
+          maxY: 0.55 * sy,
+        });
+        villageHouseSlotsA.push({ x: vx, z: vz, ry: vry, sx, sy, sz, idx });
+      } else {
+        const porchOff = vd * 0.5 + 0.6 * sz;
+        orientedColliders.push({
+          cx: vx + sinR * porchOff,
+          cz: vz + cosR * porchOff,
+          halfW: 1.15 * sx,
+          halfD: 0.62 * sz,
+          rotY: vry,
+          minY: -0.2,
+          maxY: 3.0 * sy,
+        });
+        villageHouseSlotsB.push({ x: vx, z: vz, ry: vry, sx, sy, sz, idx });
+      }
+
+      // Gras-Aussparung inkl. Stufen & Vordach sauber freihalten
+      const hutExclR = Math.hypot(vw + 0.5, vd + (isA ? 1.2 : 2.0)) * 0.5 + 0.65;
       grassExclusions.push(new THREE.Vector4(vx, vz, hutExclR * hutExclR, 0));
     });
+
+    const houseLoader = new GLTFLoader();
+    const mountVillageHouseBatch = (
+      relPath: string,
+      slots: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[]
+    ) => {
+      houseLoader.load(
+        resolveAssetUrl(relPath),
+        (gltf: GLTF) => {
+          for (const slot of slots) {
+            const clone = gltf.scene.clone(true);
+            clone.userData.noMerge = true;
+            const plasterHex = plasterTints[slot.idx % plasterTints.length];
+            const roofHex = roofTints[(slot.idx * 5 + 1) % roofTints.length];
+
+            clone.traverse((child) => {
+              const mesh = child as THREE.Mesh;
+              if (!mesh.isMesh) return;
+              mesh.castShadow = false;
+              mesh.receiveShadow = true;
+
+              const tuneMat = (orig: THREE.Material): THREE.Material => {
+                const mat = orig.clone() as THREE.MeshStandardMaterial;
+                const mname = (mat.name || '').toLowerCase();
+                mat.metalness = 0.0;
+                mat.roughness = Math.max(0.85, mat.roughness ?? 0.9);
+                mat.side = THREE.FrontSide;
+                if (mname.includes('plaster')) {
+                  mat.color.setHex(plasterHex);
+                } else if (mname.includes('roof')) {
+                  mat.color.setHex(roofHex);
+                } else if (mname.includes('window')) {
+                  mat.emissive.setHex(0xffb454);
+                  mat.emissiveIntensity = 0.34;
+                  if (mat.map) mat.emissiveMap = mat.map;
+                }
+                mat.needsUpdate = true;
+                return mat;
+              };
+
+              mesh.material = Array.isArray(mesh.material)
+                ? mesh.material.map(tuneMat)
+                : tuneMat(mesh.material);
+            });
+
+            // Steinsockel leicht (-0.12 m) versenken, damit am leichten Hang keine Ecke schwebt
+            const gy = sampleTerrainMeshHeight(slot.x, slot.z);
+            clone.position.set(slot.x, gy - 0.12, slot.z);
+            clone.rotation.y = slot.ry;
+            clone.scale.set(slot.sx, slot.sy, slot.sz);
+            worldGroup.add(clone);
+          }
+        },
+        undefined,
+        (err) => {
+          console.warn(`[VillageHouse] Konnte "${relPath}" nicht laden:`, err);
+        }
+      );
+    };
+    mountVillageHouseBatch('assets/models/medieval_house_a.glb', villageHouseSlotsA);
+    mountVillageHouseBatch('assets/models/medieval_house_b.glb', villageHouseSlotsB);
     // Kaels Hütte, Lagerfeuer & Spawn ebenfalls für das GPU-Grasfeld aussparen
     grassExclusions.push(new THREE.Vector4(0, VILLAGE_Z + 28.0, 5.4 * 5.4, 0));
     grassExclusions.push(new THREE.Vector4(-3.8, VILLAGE_Z + 18.5, 3.1 * 3.1, 0));
