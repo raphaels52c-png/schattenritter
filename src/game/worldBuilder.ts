@@ -11,6 +11,7 @@ import {
 import {
   createSculptedProfileGeometry,
   createTableHelmetProp,
+  loadAnimatedNPCFromGLB,
   loadVRMCharacterFromUrl,
   resolveAssetUrl,
   type MedievalOutfitStyle,
@@ -4629,10 +4630,66 @@ export function buildWorld(): WorldData {
       dialogue: cfg.dialogue,
     };
 
-    let loadStarted = false;
-    npcData.ensureLoaded = () => {
-      if (loadStarted) return;
-      loadStarted = true;
+    const deterministicScale = (id: string): number => {
+      let h = 2166136261;
+      for (let i = 0; i < id.length; i++) {
+        h ^= id.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      const t = ((h >>> 0) % 1000) / 1000;
+      return 0.93 + t * 0.13; // 0.93–1.06× Variation
+    };
+
+    const attachNpcProps = (attachToRightHand: (obj: THREE.Object3D) => void, isVRM0: boolean) => {
+      if (cfg.hasHalberd) {
+        const pole = new THREE.Group();
+        pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
+        pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        const shaft = new THREE.Mesh(
+          createSculptedProfileGeometry(
+            [
+              { y: -0.48, rx: 0.022, rz: 0.022 },
+              { y: 1.66, rx: 0.018, rz: 0.018 },
+            ],
+            6
+          ),
+          darkTimberMat
+        );
+        const head = new THREE.Mesh(
+          createSculptedProfileGeometry(
+            [
+              { y: 1.58, rx: 0.02, rz: 0.01 },
+              { y: 1.78, rx: 0.095, rz: 0.012 },
+              { y: 2.04, rx: 0.008, rz: 0.006 },
+            ],
+            6
+          ),
+          ironMat
+        );
+        pole.add(shaft, head);
+        attachToRightHand(pole);
+      } else if (cfg.hasHammer) {
+        const ham = new THREE.Group();
+        ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
+        ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        const handle = new THREE.Mesh(
+          createSculptedProfileGeometry(
+            [
+              { y: -0.06, rx: 0.02, rz: 0.02 },
+              { y: 0.46, rx: 0.017, rz: 0.017 },
+            ],
+            6
+          ),
+          darkTimberMat
+        );
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), ironMat);
+        head.position.y = 0.48;
+        ham.add(handle, head);
+        attachToRightHand(ham);
+      }
+    };
+
+    const loadFallbackVRM = () => {
       void loadVRMCharacterFromUrl(cfg.modelUrl, {
         targetHeight: cfg.targetHeight ?? 1.74,
         bodyWidthScale: cfg.bodyWidthScale,
@@ -4649,55 +4706,7 @@ export function buildWorld(): WorldData {
         rig.setShadowCasting(false);
         group.add(rig.wrapper);
         npcData.setShadowCasting = rig.setShadowCasting;
-
-        if (cfg.hasHalberd) {
-          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-          const pole = new THREE.Group();
-          pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
-          pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-          const shaft = new THREE.Mesh(
-            createSculptedProfileGeometry(
-              [
-                { y: -0.48, rx: 0.022, rz: 0.022 },
-                { y: 1.66, rx: 0.018, rz: 0.018 },
-              ],
-              6
-            ),
-            darkTimberMat
-          );
-          const head = new THREE.Mesh(
-            createSculptedProfileGeometry(
-              [
-                { y: 1.58, rx: 0.02, rz: 0.01 },
-                { y: 1.78, rx: 0.095, rz: 0.012 },
-                { y: 2.04, rx: 0.008, rz: 0.006 },
-              ],
-              6
-            ),
-            ironMat
-          );
-          pole.add(shaft, head);
-          rig.attachToRightHand(pole);
-        } else if (cfg.hasHammer) {
-          const isVRM0 = rig.vrm.meta?.metaVersion === '0';
-          const ham = new THREE.Group();
-          ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
-          ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
-          const handle = new THREE.Mesh(
-            createSculptedProfileGeometry(
-              [
-                { y: -0.06, rx: 0.02, rz: 0.02 },
-                { y: 0.46, rx: 0.017, rz: 0.017 },
-              ],
-              6
-            ),
-            darkTimberMat
-          );
-          const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), ironMat);
-          head.position.y = 0.48;
-          ham.add(handle, head);
-          rig.attachToRightHand(ham);
-        }
+        attachNpcProps(rig.attachToRightHand, rig.vrm.meta?.metaVersion === '0');
 
         npcData.animator = {
           update: (dt, elapsed, moveSpeedNormalized, headLookYaw = 0, poseStyle = cfg.poseStyle, skipSpringUpdate = false) => {
@@ -4720,6 +4729,49 @@ export function buildWorld(): WorldData {
           },
         };
       });
+    };
+
+    let loadStarted = false;
+    npcData.ensureLoaded = () => {
+      if (loadStarted) return;
+      loadStarted = true;
+
+      const isMaleNpc = cfg.modelUrl === 'models/npc_male.vrm';
+      const isFemaleNpc = cfg.modelUrl === 'models/npc_female.vrm';
+      if (isMaleNpc || isFemaleNpc) {
+        const glbPath = isMaleNpc
+          ? 'assets/models/npc_villager_male_animated.glb'
+          : 'assets/models/npc_villager_female_animated.glb';
+        const baseHeight = isMaleNpc ? 1.8 : 1.68;
+        const isChild = cfg.targetHeight !== undefined && cfg.targetHeight < 1.45;
+        const scaleMultiplier = isChild
+          ? (cfg.targetHeight as number) / baseHeight
+          : cfg.targetHeight !== undefined
+            ? THREE.MathUtils.clamp(cfg.targetHeight / baseHeight, 0.93, 1.06)
+            : deterministicScale(cfg.id);
+
+        void loadAnimatedNPCFromGLB(glbPath, {
+          baseHeight,
+          scaleMultiplier,
+          clothingTintHex: cfg.clothingTintHex,
+          topColorHex: cfg.topColorHex,
+          hairTintHex: cfg.hairTintHex,
+          rimRole: 'npc',
+        }).then((rig) => {
+          if (!rig) {
+            loadFallbackVRM();
+            return;
+          }
+          rig.setShadowCasting(false);
+          group.add(rig.wrapper);
+          npcData.setShadowCasting = rig.setShadowCasting;
+          attachNpcProps(rig.attachToRightHand, false);
+          npcData.animator = rig.animator;
+        });
+        return;
+      }
+
+      loadFallbackVRM();
     };
 
     worldGroup.add(group);

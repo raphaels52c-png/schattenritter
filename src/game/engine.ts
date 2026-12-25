@@ -3203,14 +3203,60 @@ export class SchattenritterEngine {
 
         if (dist > 0.35) {
           const step = Math.min(dist, npc.walkSpeed * worldDt);
-          npc.position.x += (dx / dist) * step;
-          npc.position.z += (dz / dist) * step;
-          npc.position.y = this.world.getGroundHeight(npc.position.x, npc.position.z);
-          npc.group.position.copy(npc.position);
+          const dirX = dx / dist;
+          const dirZ = dz / dist;
+          const prevX = npc.position.x;
+          const prevZ = npc.position.z;
+          const npcRadius = 0.38;
 
-          const targetYaw = Math.atan2(dx, dz);
-          npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, targetYaw, Math.min(1, worldDt * 6));
-          npcMoveNorm = THREE.MathUtils.clamp(npc.walkSpeed / 3.4, 0.35, 0.85);
+          let resolved = this.resolvePlayerCollisions(prevX + dirX * step, npc.position.y, prevZ + dirZ * step, npcRadius);
+          let movedX = resolved.x - prevX;
+          let movedZ = resolved.z - prevZ;
+          let actualMoved = Math.hypot(movedX, movedZ);
+
+          // Falls Zaun, Baum, Felsen oder Bank im Weg liegt: seitlich ausweichen
+          if (actualMoved < step * 0.25) {
+            const sideA = this.resolvePlayerCollisions(
+              prevX + (-dirZ) * step * 0.65,
+              npc.position.y,
+              prevZ + dirX * step * 0.65,
+              npcRadius
+            );
+            const sideB = this.resolvePlayerCollisions(
+              prevX + dirZ * step * 0.65,
+              npc.position.y,
+              prevZ + (-dirX) * step * 0.65,
+              npcRadius
+            );
+            const dA = Math.hypot(sideA.x - prevX, sideA.z - prevZ);
+            const dB = Math.hypot(sideB.x - prevX, sideB.z - prevZ);
+            const best = dA >= dB ? sideA : sideB;
+            const bestDist = Math.max(dA, dB);
+            if (bestDist > actualMoved) {
+              resolved = best;
+              movedX = resolved.x - prevX;
+              movedZ = resolved.z - prevZ;
+              actualMoved = bestDist;
+            }
+          }
+
+          if (actualMoved >= step * 0.2) {
+            npc.patrolWait = 0;
+            npc.position.x = resolved.x;
+            npc.position.z = resolved.z;
+            npc.position.y = this.world.getGroundHeight(npc.position.x, npc.position.z);
+            npc.group.position.copy(npc.position);
+
+            const targetYaw = Math.atan2(movedX, movedZ);
+            npc.group.rotation.y = this.lerpAngle(npc.group.rotation.y, targetYaw, Math.min(1, worldDt * 6));
+            npcMoveNorm = THREE.MathUtils.clamp(npc.walkSpeed / 3.4, 0.35, 0.85);
+          } else {
+            npc.patrolWait += worldDt;
+            if (npc.patrolWait > 1.2) {
+              npc.patrolWait = 0;
+              npc.patrolIndex = (npc.patrolIndex + 1) % npc.patrolPoints.length;
+            }
+          }
         } else {
           npc.patrolWait += worldDt;
           if (npc.patrolWait > 2.4) {

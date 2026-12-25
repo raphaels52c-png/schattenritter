@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
 import type { AnimationMode, CharacterActionState, CharacterModelSource, NPCPoseStyle } from './types';
@@ -1994,6 +1995,240 @@ export async function parseVRMCharacterBuffer(
   } finally {
     dispose();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Gepuffertes GLB-Rigging & SkeletonUtils.clone() für animierte Dorf-NPCs
+// ---------------------------------------------------------------------------
+
+export interface AnimatedNPCGLBOptions {
+  baseHeight: number;
+  scaleMultiplier?: number;
+  clothingTintHex?: number;
+  topColorHex?: number;
+  hairTintHex?: number;
+  rimRole?: 'npc';
+}
+
+export interface AnimatedNPCRig {
+  wrapper: THREE.Group;
+  setShadowCasting: (enabled: boolean) => void;
+  attachToRightHand: (obj: THREE.Object3D) => void;
+  animator: {
+    update: (
+      dt: number,
+      elapsed: number,
+      moveSpeedNormalized: number,
+      headLookYaw?: number,
+      poseStyle?: NPCPoseStyle,
+      skipSpringUpdate?: boolean
+    ) => void;
+  };
+  dispose: () => void;
+}
+
+const animatedNpcGltfCache = new Map<string, Promise<GLTF | null>>();
+let sharedNpcGltfLoader: GLTFLoader | null = null;
+
+function getSharedNpcGltfLoader(): GLTFLoader {
+  if (!sharedNpcGltfLoader) {
+    sharedNpcGltfLoader = new GLTFLoader();
+  }
+  return sharedNpcGltfLoader;
+}
+
+function loadAnimatedNpcTemplate(relativeUrl: string): Promise<GLTF | null> {
+  const url = resolveAssetUrl(relativeUrl);
+  const existing = animatedNpcGltfCache.get(url);
+  if (existing) return existing;
+
+  const promise = new Promise<GLTF | null>((resolve) => {
+    getSharedNpcGltfLoader().load(
+      url,
+      (gltf) => resolve(gltf),
+      undefined,
+      (err) => {
+        console.warn(`[NPC GLB] Konnte "${url}" nicht laden:`, err);
+        resolve(null);
+      }
+    );
+  });
+  animatedNpcGltfCache.set(url, promise);
+  return promise;
+}
+
+export async function loadAnimatedNPCFromGLB(
+  relativeUrl: string,
+  options: AnimatedNPCGLBOptions
+): Promise<AnimatedNPCRig | null> {
+  const gltf = await loadAnimatedNpcTemplate(relativeUrl);
+  if (!gltf) return null;
+
+  // Zwingend SkeletonUtils.clone() verwenden, damit SkinnedMesh-Bone-Bindings intakt bleiben!
+  const cloned = SkeletonUtils.clone(gltf.scene);
+  const wrapper = new THREE.Group();
+  wrapper.userData.noMerge = true;
+
+  const clonedMaterials: THREE.Material[] = [];
+  const shadowMeshes: THREE.Mesh[] = [];
+  const tintHex = options.clothingTintHex ?? options.topColorHex;
+  const bodyTintColor =
+    tintHex !== undefined
+      ? new THREE.Color(0xffffff).lerp(new THREE.Color(tintHex), 0.24)
+      : new THREE.Color(0xffffff);
+
+  cloned.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      if (mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        if (mesh.geometry.boundingSphere && (mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          mesh.geometry.boundingSphere.radius = Math.max(mesh.geometry.boundingSphere.radius * 1.45, 1.35);
+        }
+      }
+      mesh.frustumCulled = true;
+      shadowMeshes.push(mesh);
+
+      const convertMat = (oldMat: THREE.Material): THREE.MeshToonMaterial => {
+        const std = oldMat as THREE.MeshStandardMaterial;
+        const isFace = /face/i.test(oldMat.name ?? '');
+        const baseColor = isFace ? 0xffffff : bodyTintColor.getHex();
+        const toon = createAnimeToonMaterial({
+          color: std.map ? baseColor : (std.color ?? new THREE.Color(baseColor)),
+          map: std.map ?? null,
+          normalMap: std.normalMap ?? null,
+          roughness: 0.96,
+          rimColor: 0xffe4b8,
+          rimStrength: 0.16,
+          side: THREE.FrontSide,
+          transparent: std.transparent,
+          opacity: std.opacity ?? 1,
+          alphaTest: std.alphaTest ?? 0,
+        });
+        toon.name = `${oldMat.name || 'npc_mat'}_inst`;
+        clonedMaterials.push(toon);
+        return toon;
+      };
+
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map(convertMat)
+        : convertMat(mesh.material);
+    }
+  });
+
+  // Skalierung (Erwachsene 0.93–1.06x, Kinder proportional) & saubere Bodenhaftung min.y = 0
+  cloned.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(cloned);
+  const rawSize = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  const baseScale = rawSize.y > 0.01 ? options.baseHeight / rawSize.y : 1.0;
+  const finalScale = baseScale * (options.scaleMultiplier ?? 1.0);
+  cloned.scale.setScalar(finalScale);
+  cloned.updateMatrixWorld(true);
+
+  const scaledBox = new THREE.Box3().setFromObject(cloned);
+  const scaledCenter = new THREE.Vector3();
+  scaledBox.getCenter(scaledCenter);
+  cloned.position.set(-scaledCenter.x, -scaledBox.min.y, -scaledCenter.z);
+
+  wrapper.add(cloned);
+
+  // Knochen für Sockets & dezenten Kopf-Blick sammeln
+  let rightHandBone: THREE.Bone | undefined;
+  let headBone: THREE.Bone | undefined;
+  cloned.traverse((o) => {
+    const b = o as THREE.Bone;
+    if (!b.isBone) return;
+    if (!rightHandBone && /(right|r[._-]).*hand(?!.*thumb|.*index|.*middle|.*ring|.*pinky|.*end)/i.test(b.name)) {
+      rightHandBone = b;
+    } else if (!headBone && /head(?!.*end|.*top)/i.test(b.name)) {
+      headBone = b;
+    }
+  });
+
+  // AnimationMixer pro Instanz mit zeitversetztem Start & sanftem Crossfade
+  const mixer = new THREE.AnimationMixer(cloned);
+  let idleAction: THREE.AnimationAction | null = null;
+  let walkAction: THREE.AnimationAction | null = null;
+  let idleDuration = 0;
+
+  for (const clip of gltf.animations ?? []) {
+    const lower = clip.name.toLowerCase();
+    if (!idleAction && /^idle$|idle|stand|breath|wait/.test(lower)) {
+      idleAction = mixer.clipAction(clip);
+      idleDuration = clip.duration;
+    } else if (!walkAction && /^walk$|walk/.test(lower)) {
+      walkAction = mixer.clipAction(clip);
+    }
+  }
+  if (!idleAction && gltf.animations && gltf.animations.length > 0) {
+    idleAction = mixer.clipAction(gltf.animations[0]);
+    idleDuration = gltf.animations[0].duration;
+  }
+
+  let currentAction: THREE.AnimationAction | null = idleAction;
+  if (idleAction) {
+    idleAction.reset().setEffectiveWeight(1).play();
+    if (idleDuration > 0.05) {
+      mixer.setTime(Math.random() * idleDuration);
+    }
+  }
+
+  // Head-look additive yaw (nach mixer.update auf den aktuellen Frame gelegt)
+  const headYawQuat = new THREE.Quaternion();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  let smoothedHeadYaw = 0;
+
+  return {
+    wrapper,
+    setShadowCasting: (enabled: boolean) => {
+      for (const m of shadowMeshes) {
+        m.castShadow = enabled;
+        m.receiveShadow = enabled;
+      }
+    },
+    attachToRightHand: (obj: THREE.Object3D) => {
+      if (!rightHandBone) {
+        obj.position.set(0.28, 0.9, 0.2);
+        wrapper.add(obj);
+        return;
+      }
+      const invScale = Math.abs(finalScale) > 0.01 ? 1 / finalScale : 1;
+      obj.scale.multiplyScalar(invScale);
+      rightHandBone.add(obj);
+    },
+    animator: {
+      update: (dt: number, _elapsed: number, moveSpeedNormalized: number, headLookYaw = 0) => {
+        const wantsWalk = moveSpeedNormalized > 0.08 && walkAction !== null;
+        const nextAction = wantsWalk ? walkAction : idleAction;
+        if (nextAction && nextAction !== currentAction) {
+          if (currentAction) currentAction.fadeOut(0.22);
+          nextAction.reset().fadeIn(0.22).play();
+          currentAction = nextAction;
+        }
+        if (walkAction && wantsWalk) {
+          walkAction.timeScale = THREE.MathUtils.clamp(moveSpeedNormalized * 1.45, 0.75, 1.35);
+        }
+        mixer.update(dt);
+
+        if (headBone) {
+          smoothedHeadYaw = THREE.MathUtils.lerp(smoothedHeadYaw, headLookYaw, Math.min(1, dt * 6));
+          if (Math.abs(smoothedHeadYaw) > 0.002) {
+            headYawQuat.setFromAxisAngle(upAxis, smoothedHeadYaw * 0.65);
+            headBone.quaternion.premultiply(headYawQuat);
+          }
+        }
+      },
+    },
+    dispose: () => {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(cloned);
+      for (const m of clonedMaterials) m.dispose();
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
