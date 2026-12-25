@@ -2664,7 +2664,7 @@ export function buildWorld(): WorldData {
       kaelInteriorGroup.add(kTableGroup);
       kaelTablePlaceholderGroup = kTableGroup;
       kaelTablePos = helmetTablePos.clone();
-      colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.45, helmetTablePos.z, 1.7, 0.9, 1.02));
+      colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.42, helmetTablePos.z, 1.58, 0.84, 0.90));
 
       // Helm exakt bündig auf dem Tisch (Skala 1.12 * 0.109 = 0.122m über Hals-Kettenabschluss)
       const tableHelmHomePos = new THREE.Vector3(1.56, 0.92 + 0.122, hutZ - 1.32);
@@ -2699,9 +2699,9 @@ export function buildWorld(): WorldData {
       );
       kBlanket.position.set(2.85, 0.44, hutZ + 1.55);
       kaelInteriorGroup.add(kCot, kBlanket);
-      colliders.push(createBoxCollider(2.85, 0.35, hutZ + 1.55, 1.4, 0.8, 2.22));
+      colliders.push(createBoxCollider(2.85, 0.35, hutZ + 1.55, 1.28, 0.55, 2.10));
 
-      // Waffenständer & Reise-Truhe entlang der Westwand (komplett anders als das Elternhaus)
+      // Waffenständer, Fass & Reise-Truhe entlang der Westwand (exakte Einzel-Collider statt großer Sammel-Box!)
       const rackStand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.65, 1.25), darkTimberMat);
       rackStand.position.set(-3.15, 0.9, hutZ + 0.85);
       const kChest = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.56, 1.3), woodMat);
@@ -2714,7 +2714,9 @@ export function buildWorld(): WorldData {
       kaelHutInteriorRef = kaelInteriorGroup;
       kaelHutBarrelPos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.65);
       kaelHutChestPos = new THREE.Vector3(-2.95, 0.08, hutZ + 2.45);
-      colliders.push(createBoxCollider(-3.05, 0.8, hutZ + 1.4, 1.2, 1.8, 3.6));
+      trunkColliders.push({ x: -2.95, z: hutZ - 0.65, radius: 0.36, minY: 0.08, maxY: 0.96 });
+      colliders.push(createBoxCollider(-3.15, 0.9, hutZ + 0.85, 0.42, 1.65, 1.20));
+      colliders.push(createBoxCollider(-2.95, 0.41, hutZ + 2.45, 0.80, 0.66, 1.20));
 
       const kMat = new THREE.Mesh(
         new THREE.CylinderGeometry(1.35, 1.35, 0.024, 14),
@@ -4277,6 +4279,18 @@ export function buildWorld(): WorldData {
         color: idx % 3 === 0 ? 0xf4f2ea : idx % 3 === 1 ? 0xe0dfd8 : 0xd4d2c8,
       };
     });
+    // Proportionale OBB-Collider für alle mossy_rock.glb-Instanzen (Büsche bleiben begehbar!)
+    for (const mr of mossyRockInsts) {
+      orientedColliders.push({
+        cx: mr.x,
+        cz: mr.z,
+        halfW: 0.88 * mr.sx,
+        halfD: 0.54 * mr.sz,
+        rotY: mr.ry,
+        minY: mr.y,
+        maxY: mr.y + 0.78 * mr.sy,
+      });
+    }
     const rockPh = addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
     loadMultiPartGlb('assets/models/mossy_rock.glb', (parts) => {
       if (rockPh.forestMesh) {

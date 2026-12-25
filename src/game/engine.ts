@@ -144,6 +144,8 @@ export class SchattenritterEngine {
   private moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover' = 'idle';
   private isHoverMode = false;
   private hoverWispAccum = 0;
+  private colliderDebugEnabled = false;
+  private colliderDebugGroup: THREE.Group | null = null;
 
   // Spieler-Werte, Level & Upgrades
   private hp = 160;
@@ -960,6 +962,12 @@ export class SchattenritterEngine {
     }
     const code = e.code;
     if (code === 'AltLeft' || code === 'AltRight' || code === 'MetaLeft' || code === 'MetaRight') {
+      return;
+    }
+
+    if (code === 'F9' && !e.repeat) {
+      e.preventDefault();
+      this.toggleColliderDebug();
       return;
     }
 
@@ -3657,6 +3665,115 @@ export class SchattenritterEngine {
     return a + diff * t;
   }
 
+  private toggleColliderDebug(): void {
+    this.colliderDebugEnabled = !this.colliderDebugEnabled;
+    if (this.colliderDebugEnabled && !this.colliderDebugGroup) {
+      const group = new THREE.Group();
+      group.name = 'ColliderDebugGroup';
+
+      const pushSeg = (arr: number[], ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+        arr.push(ax, ay, az, bx, by, bz);
+      };
+      const pushBoxEdges = (arr: number[], c: [number, number, number][]) => {
+        // Bottom 4, Top 4, Vertical 4 (corner order: 0..3 bottom, 4..7 top)
+        for (let k = 0; k < 4; k++) {
+          const nk = (k + 1) & 3;
+          pushSeg(arr, c[k][0], c[k][1], c[k][2], c[nk][0], c[nk][1], c[nk][2]);
+          pushSeg(arr, c[k + 4][0], c[k + 4][1], c[k + 4][2], c[nk + 4][0], c[nk + 4][1], c[nk + 4][2]);
+          pushSeg(arr, c[k][0], c[k][1], c[k][2], c[k + 4][0], c[k + 4][1], c[k + 4][2]);
+        }
+      };
+
+      // 1. AABB-Box-Collider (Cyan)
+      const boxVerts: number[] = [];
+      for (const b of this.world.colliders) {
+        if (b.disabled) continue;
+        pushBoxEdges(boxVerts, [
+          [b.minX, b.minY, b.minZ],
+          [b.maxX, b.minY, b.minZ],
+          [b.maxX, b.minY, b.maxZ],
+          [b.minX, b.minY, b.maxZ],
+          [b.minX, b.maxY, b.minZ],
+          [b.maxX, b.maxY, b.minZ],
+          [b.maxX, b.maxY, b.maxZ],
+          [b.minX, b.maxY, b.maxZ],
+        ]);
+      }
+      if (boxVerts.length > 0) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(boxVerts, 3));
+        const m = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.68, depthTest: true });
+        group.add(new THREE.LineSegments(g, m));
+      }
+
+      // 2. OBB-Collider: Dorf-Hütten, Brückengeländer, bemooste Felsen (Orange)
+      const obbVerts: number[] = [];
+      for (const obb of this.world.orientedColliders) {
+        const cosR = Math.cos(obb.rotY);
+        const sinR = Math.sin(obb.rotY);
+        const toW = (lx: number, y: number, lz: number): [number, number, number] => [
+          obb.cx + lx * cosR + lz * sinR,
+          y,
+          obb.cz - lx * sinR + lz * cosR,
+        ];
+        const hw = obb.halfW;
+        const hd = obb.halfD;
+        pushBoxEdges(obbVerts, [
+          toW(-hw, obb.minY, -hd),
+          toW(hw, obb.minY, -hd),
+          toW(hw, obb.minY, hd),
+          toW(-hw, obb.minY, hd),
+          toW(-hw, obb.maxY, -hd),
+          toW(hw, obb.maxY, -hd),
+          toW(hw, obb.maxY, hd),
+          toW(-hw, obb.maxY, hd),
+        ]);
+      }
+      if (obbVerts.length > 0) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(obbVerts, 3));
+        const m = new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.80, depthTest: true });
+        group.add(new THREE.LineSegments(g, m));
+      }
+
+      // 3. Zylinder-Collider: Baumstämme & Hütten-Fass (Grün)
+      const cylVerts: number[] = [];
+      const segs = 8;
+      for (const tc of this.world.trunkColliders) {
+        const r = tc.radius;
+        for (let s = 0; s < segs; s++) {
+          const a0 = (s / segs) * Math.PI * 2;
+          const a1 = ((s + 1) / segs) * Math.PI * 2;
+          const x0 = tc.x + Math.cos(a0) * r;
+          const z0 = tc.z + Math.sin(a0) * r;
+          const x1 = tc.x + Math.cos(a1) * r;
+          const z1 = tc.z + Math.sin(a1) * r;
+          pushSeg(cylVerts, x0, tc.minY, z0, x1, tc.minY, z1);
+          pushSeg(cylVerts, x0, tc.maxY, z0, x1, tc.maxY, z1);
+          if (s % 2 === 0) pushSeg(cylVerts, x0, tc.minY, z0, x0, tc.maxY, z0);
+        }
+      }
+      if (cylVerts.length > 0) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(cylVerts, 3));
+        const m = new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.65, depthTest: true });
+        group.add(new THREE.LineSegments(g, m));
+      }
+
+      this.scene.add(group);
+      this.colliderDebugGroup = group;
+    }
+
+    if (this.colliderDebugGroup) {
+      this.colliderDebugGroup.visible = this.colliderDebugEnabled;
+    }
+    this.showToast(
+      this.colliderDebugEnabled
+        ? 'Collider-Debug [F9]: AN (Cyan=Box, Orange=OBB, Grün=Zylinder)'
+        : 'Collider-Debug [F9]: AUS'
+    );
+  }
+
   public dispose(): void {
     this.disposed = true;
     beginNewVRMGeneration();
@@ -3664,6 +3781,21 @@ export class SchattenritterEngine {
     this.unbindEvents();
     this.audio.dispose();
     this.cutscene.dispose();
+    if (this.colliderDebugGroup) {
+      this.colliderDebugGroup.traverse((child) => {
+        const line = child as THREE.LineSegments;
+        if (line.isLineSegments) {
+          line.geometry.dispose();
+          if (Array.isArray(line.material)) {
+            for (const mat of line.material) mat.dispose();
+          } else {
+            line.material.dispose();
+          }
+        }
+      });
+      this.scene.remove(this.colliderDebugGroup);
+      this.colliderDebugGroup = null;
+    }
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
     }
