@@ -181,6 +181,220 @@ function loadPropGlb(
   );
 }
 
+interface LoadedGlbPart {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  isFoliage: boolean;
+  customDepthMaterial?: THREE.MeshDepthMaterial;
+}
+
+function loadMultiPartGlb(
+  relativePath: string,
+  onReady: (parts: LoadedGlbPart[]) => void
+): void {
+  const url = resolveAssetUrl(relativePath);
+  const loader = new GLTFLoader();
+  loader.load(
+    url,
+    (gltf: GLTF) => {
+      gltf.scene.updateMatrixWorld(true);
+      const parts: LoadedGlbPart[] = [];
+      gltf.scene.traverse((obj) => {
+        const srcMesh = obj as THREE.Mesh;
+        if (!srcMesh.isMesh || !srcMesh.geometry) return;
+        const geo = srcMesh.geometry.clone();
+        geo.applyMatrix4(srcMesh.matrixWorld);
+        const rawMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
+        const mat = rawMat ? rawMat.clone() : new THREE.MeshStandardMaterial({ color: 0x6b7c59 });
+        const matName = (mat.name || '').toLowerCase();
+        const isFoliage =
+          matName.includes('foliage') ||
+          matName.includes('leaf') ||
+          matName.includes('pine') ||
+          matName.includes('bush') ||
+          (mat instanceof THREE.MeshStandardMaterial && mat.alphaTest > 0);
+        let customDepthMaterial: THREE.MeshDepthMaterial | undefined;
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.metalness = 0.0;
+          mat.roughness = Math.max(mat.roughness, isFoliage ? 0.85 : 0.88);
+          mat.envMapIntensity = 0.42;
+          if (isFoliage) {
+            mat.alphaTest = 0.5;
+            mat.transparent = false;
+            mat.depthWrite = true;
+            mat.side = THREE.DoubleSide;
+            customDepthMaterial = new THREE.MeshDepthMaterial({
+              depthPacking: THREE.RGBADepthPacking,
+              map: mat.map ?? undefined,
+              alphaTest: 0.5,
+            });
+          } else {
+            mat.side = THREE.FrontSide;
+          }
+        }
+        parts.push({ geo, mat, isFoliage, customDepthMaterial });
+      });
+      if (parts.length > 0) onReady(parts);
+    },
+    undefined,
+    (err: unknown) => {
+      console.warn(`[worldBuilder] ${relativePath} failed to load; keeping placeholder.`, err);
+    }
+  );
+}
+
+/**
+ * 3-Halm stilisiertes Grasbüschel (exakt 18 Tris, Vertex-Color-Farbverlauf von dunkler Wurzel zu warmer Spitze).
+ */
+function createGrassTuftGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const cBase = [0.16, 0.28, 0.13];
+  const cMid1 = [0.26, 0.43, 0.17];
+  const cMid2 = [0.39, 0.56, 0.22];
+  const cTip = [0.51, 0.63, 0.26];
+
+  const bladeSpecs = [
+    { angle: 0.15, offset: 0.05, height: 0.68, lean: 0.22, width: 0.13 },
+    { angle: 2.25, offset: 0.06, height: 0.56, lean: 0.28, width: 0.12 },
+    { angle: 4.35, offset: 0.05, height: 0.62, lean: 0.25, width: 0.125 },
+  ];
+
+  let vOffset = 0;
+  for (const b of bladeSpecs) {
+    const dx = Math.cos(b.angle);
+    const dz = Math.sin(b.angle);
+    const rx = -dz;
+    const rz = dx;
+    const segs = [
+      { t: 0.0, w: b.width, col: cBase },
+      { t: 0.36, w: b.width * 0.78, col: cMid1 },
+      { t: 0.72, w: b.width * 0.44, col: cMid2 },
+      { t: 1.0, w: 0.012, col: cTip },
+    ];
+    for (const s of segs) {
+      const y = s.t * b.height;
+      const out = b.offset + b.lean * s.t * s.t;
+      const cx = dx * out;
+      const cz = dz * out;
+      const hw = s.w * 0.5;
+      positions.push(cx - rx * hw, y, cz - rz * hw);
+      positions.push(cx + rx * hw, y, cz + rz * hw);
+      colors.push(s.col[0], s.col[1], s.col[2]);
+      colors.push(s.col[0], s.col[1], s.col[2]);
+    }
+    // 3 Quads * 2 Tris = 6 Tris pro Halm => 18 Tris gesamt!
+    for (let k = 0; k < 3; k++) {
+      const i0 = vOffset + k * 2;
+      indices.push(i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2);
+    }
+    vOffset += 8;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createRoadEdgeAlphaTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(256, 128);
+  const data = img.data;
+  for (let y = 0; y < 128; y++) {
+    const v = (y / 128) * Math.PI * 2;
+    const edgeWobble = Math.sin(v * 2.0) * 0.045 + Math.cos(v * 5.0 + 1.1) * 0.025;
+    for (let x = 0; x < 256; x++) {
+      const u = x / 255;
+      const d = Math.abs(u - 0.5) * 2.0; // 0 Mitte, 1 Rand
+      const inner = 0.56 + edgeWobble;
+      const outer = 0.96 + edgeWobble * 0.5;
+      const t = THREE.MathUtils.clamp((outer - d) / (outer - inner), 0, 1);
+      const val = Math.round(t * t * (3 - 2 * t) * 255);
+      const idx = (y * 256 + x) * 4;
+      data[idx] = val;
+      data[idx + 1] = val;
+      data[idx + 2] = val;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createCampfireFlameTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 256);
+
+  // Äußerer warmer Glühschein
+  const outer = ctx.createRadialGradient(64, 188, 12, 64, 148, 112);
+  outer.addColorStop(0.0, 'rgba(255, 195, 70, 0.92)');
+  outer.addColorStop(0.45, 'rgba(255, 92, 18, 0.65)');
+  outer.addColorStop(0.78, 'rgba(180, 36, 8, 0.18)');
+  outer.addColorStop(1.0, 'rgba(120, 16, 0, 0.0)');
+  ctx.fillStyle = outer;
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Haupt-Flammenzunge
+  const drawTongue = (xBase: number, wBase: number, tipX: number, tipY: number, col0: string, col1: string, alpha: number) => {
+    const g = ctx.createLinearGradient(xBase, 244, tipX, tipY);
+    g.addColorStop(0.0, col0);
+    g.addColorStop(0.55, col1);
+    g.addColorStop(1.0, 'rgba(255, 70, 0, 0.0)');
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(xBase - wBase, 244);
+    ctx.bezierCurveTo(xBase - wBase * 1.15, 175, tipX - wBase * 0.45, (244 + tipY) * 0.42, tipX, tipY);
+    ctx.bezierCurveTo(tipX + wBase * 0.48, (244 + tipY) * 0.45, xBase + wBase * 1.1, 178, xBase + wBase, 244);
+    ctx.quadraticCurveTo(xBase, 256, xBase - wBase, 244);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  drawTongue(64, 42, 60, 26, 'rgba(255, 120, 20, 0.95)', 'rgba(255, 58, 10, 0.82)', 0.95);
+  drawTongue(44, 24, 28, 88, 'rgba(255, 150, 35, 0.85)', 'rgba(255, 75, 12, 0.55)', 0.85);
+  drawTongue(84, 24, 98, 96, 'rgba(255, 145, 30, 0.85)', 'rgba(255, 70, 10, 0.55)', 0.85);
+  drawTongue(64, 26, 66, 78, 'rgba(255, 250, 200, 1.0)', 'rgba(255, 198, 70, 0.88)', 0.96);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createEmberTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(16, 16, 1, 16, 16, 15);
+  g.addColorStop(0.0, 'rgba(255, 245, 180, 1.0)');
+  g.addColorStop(0.35, 'rgba(255, 165, 55, 0.85)');
+  g.addColorStop(1.0, 'rgba(255, 60, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Echte mittelalterliche Satteldach-Geometrie (Dreiecksprisma mit leichtem Dachüberstand,
  * Basis y = 0..1, Breite x = -0.5..+0.5, Tiefe z = -0.5..+0.5, First entlang X-Achse).
@@ -408,30 +622,39 @@ export function buildWorld(): WorldData {
   const grassInstMeshes: { mesh: THREE.InstancedMesh; isForest: boolean }[] = [];
   const forestSmallPropMeshes: THREE.InstancedMesh[] = [];
   const citySmallPropMeshes: THREE.InstancedMesh[] = [];
+  const grassWindUniform = { value: 0 };
+  const campfireFlamePlanes: THREE.Mesh[] = [];
+  let campfirePointLight: THREE.PointLight | null = null;
+  let campfirePos = new THREE.Vector3(-3.8, 0.95, 1368.5);
+  let campfireEmbers: THREE.Points | null = null;
+  let campfireEmberSeeds: Float32Array | null = null;
   const addCompactSmallPropMesh = (
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
     insts: InstanceTransform[],
     isGrass = false
-  ) => {
+  ): { forestMesh?: THREE.InstancedMesh; cityMesh?: THREE.InstancedMesh } => {
     const forestArr: InstanceTransform[] = [];
     const cityArr: InstanceTransform[] = [];
     for (let i = 0; i < insts.length; i++) {
       if (insts[i].z > 500) forestArr.push(insts[i]);
       else cityArr.push(insts[i]);
     }
+    let forestMesh: THREE.InstancedMesh | undefined;
+    let cityMesh: THREE.InstancedMesh | undefined;
     if (forestArr.length > 0) {
-      const m = buildInstancedMesh(geo, mat, forestArr, false, false);
-      worldGroup.add(m);
-      if (isGrass) grassInstMeshes.push({ mesh: m, isForest: true });
-      else forestSmallPropMeshes.push(m);
+      forestMesh = buildInstancedMesh(geo, mat, forestArr, false, false);
+      worldGroup.add(forestMesh);
+      if (isGrass) grassInstMeshes.push({ mesh: forestMesh, isForest: true });
+      else forestSmallPropMeshes.push(forestMesh);
     }
     if (cityArr.length > 0) {
-      const m = buildInstancedMesh(geo, mat, cityArr, false, false);
-      worldGroup.add(m);
-      if (isGrass) grassInstMeshes.push({ mesh: m, isForest: false });
-      else citySmallPropMeshes.push(m);
+      cityMesh = buildInstancedMesh(geo, mat, cityArr, false, false);
+      worldGroup.add(cityMesh);
+      if (isGrass) grassInstMeshes.push({ mesh: cityMesh, isForest: false });
+      else citySmallPropMeshes.push(cityMesh);
     }
+    return { forestMesh, cityMesh };
   };
   const worldPickups: WorldPickupItem[] = [];
   const fogWisps: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number }[] = [];
@@ -584,9 +807,100 @@ export function buildWorld(): WorldData {
   const grassMat = new THREE.MeshLambertMaterial({
     map: tex.grass.map,
   });
+  // Welt-Raum Splat- & Makro-Noise-Blending: Gras <-> Erdweg <-> Dorfplatz-Kopfsteinpflaster (0 extra Draw-Calls!)
+  grassMat.customProgramCacheKey = () => 'terrain-splat-blend-v1';
+  grassMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDirtMap = { value: tex.earthPath.map };
+    shader.uniforms.uStoneMap = { value: tex.stonePlaza.map };
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `
+      #include <common>
+      varying vec3 vTerrainWorldPos;
+      `
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      vTerrainWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+      #include <project_vertex>
+      `
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `
+      #include <common>
+      uniform sampler2D uDirtMap;
+      uniform sampler2D uStoneMap;
+      varying vec3 vTerrainWorldPos;
+      float tHash( vec2 p ) {
+        return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453123 );
+      }
+      float tNoise( vec2 p ) {
+        vec2 i = floor( p );
+        vec2 f = fract( p );
+        vec2 u = f * f * ( 3.0 - 2.0 * f );
+        return mix(
+          mix( tHash( i + vec2( 0.0, 0.0 ) ), tHash( i + vec2( 1.0, 0.0 ) ), u.x ),
+          mix( tHash( i + vec2( 0.0, 1.0 ) ), tHash( i + vec2( 1.0, 1.0 ) ), u.x ),
+          u.y
+        );
+      }
+      float tRoadCenterX( float z ) {
+        if ( z <= 480.0 || z >= 1270.0 ) return 0.0;
+        float e0 = smoothstep( 480.0, 550.0, z );
+        float e1 = 1.0 - smoothstep( 1195.0, 1270.0, z );
+        return e0 * e1 * ( sin( ( z - 480.0 ) / 132.0 ) * 64.0 + sin( ( z - 480.0 ) / 64.0 ) * 20.0 );
+      }
+      `
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #include <map_fragment>
+      vec2 wpXZ = vTerrainWorldPos.xz;
+      float nMacro = tNoise( wpXZ * 0.032 ) * 0.65 + tNoise( wpXZ * 0.11 ) * 0.35;
+      float nEdge = ( tNoise( wpXZ * 0.28 ) - 0.5 ) * 2.8;
 
+      // Sanfte Wiesen-Makro-Variation gegen Kachel-Wiederholung (wärmere Lichtungen <-> moosigere Schatten)
+      vec3 meadowWarm = vec3( 1.02, 0.98, 0.84 );
+      vec3 meadowCool = vec3( 0.72, 0.80, 0.68 );
+      diffuseColor.rgb *= mix( meadowCool, meadowWarm, smoothstep( 0.22, 0.78, nMacro ) );
+
+      // Weiche Erd-Schultern entlang der Königsstraße (verschmilzt nahtlos mit der Straßen-Alpha-Kante)
+      float dirtRoadMask = 0.0;
+      if ( wpXZ.y > 392.0 && wpXZ.y < 1392.0 ) {
+        float rcX = tRoadCenterX( wpXZ.y );
+        float dRoad = abs( wpXZ.x - rcX ) + nEdge * 0.55;
+        dirtRoadMask = 1.0 - smoothstep( 2.2, 6.2, dRoad );
+      }
+
+      // Dorf Aschenbach: organisches Dorfplatz-Pflaster + ausgetretener Erdring um das Lagerfeuer
+      float dVillage = length( wpXZ - vec2( 0.0, 1352.0 ) ) + nEdge * 1.45;
+      float dCampfire = length( wpXZ - vec2( -3.8, 1368.5 ) ) + nEdge * 0.9;
+      float villagePlazaMask = ( 1.0 - smoothstep( 7.5, 19.5, dVillage ) ) * 0.68;
+      float campfireDirtMask = ( 1.0 - smoothstep( 2.0, 7.2, dCampfire ) ) * 0.88;
+
+      // Ufer-Sand/Erde rund um den Waldsee
+      float dLake = length( wpXZ - vec2( -48.0, 1362.0 ) ) + nEdge * 0.9;
+      float lakeBankMask = ( 1.0 - smoothstep( 26.5, 34.5, dLake ) ) * 0.72;
+
+      vec3 dirtTex = texture2D( uDirtMap, wpXZ * 0.14 ).rgb * vec3( 0.90, 0.85, 0.78 );
+      vec3 stoneTex = texture2D( uStoneMap, wpXZ * 0.16 ).rgb * vec3( 0.92, 0.89, 0.84 );
+
+      float dirtBlend = clamp( max( max( dirtRoadMask * 0.82, campfireDirtMask ), lakeBankMask ), 0.0, 1.0 );
+      diffuseColor.rgb = mix( diffuseColor.rgb, dirtTex, dirtBlend );
+      diffuseColor.rgb = mix( diffuseColor.rgb, stoneTex, villagePlazaMask * ( 1.0 - campfireDirtMask * 0.65 ) );
+      `
+    );
+  };
+
+  const roadEdgeAlphaTex = createRoadEdgeAlphaTexture();
   const mudRoadMat = new THREE.MeshLambertMaterial({
     map: tex.earthPath.map,
+    alphaMap: roadEdgeAlphaTex,
+    transparent: true,
+    depthWrite: false,
     color: 0xffffff,
     polygonOffset: true,
     polygonOffsetFactor: -4,
@@ -936,7 +1250,7 @@ export function buildWorld(): WorldData {
   riverMesh.position.set(0, -0.18, RIVER_Z);
   worldGroup.add(riverMesh);
 
-  // Gut sichtbarer, ca. 5.3m breiter erdbrauner Schmutzweg durch die gesamte Tannenwald-Allee (Dorf -> Brücke -> Südtor)!
+  // Gut sichtbarer, weich ausblendender erdbrauner Schmutzweg durch die gesamte Tannenwald-Allee (Dorf -> Brücke -> Südtor)!
   {
     const rPos: number[] = [];
     const rUvs: number[] = [];
@@ -945,7 +1259,7 @@ export function buildWorld(): WorldData {
     const rSteps = 360;
     const roadStartZ = 400;
     const roadEndZ = 1385;
-    const halfW = 2.65;
+    const halfW = 3.85;
 
     for (let i = 0; i <= rSteps; i++) {
       const z = THREE.MathUtils.lerp(roadStartZ, roadEndZ, i / rSteps);
@@ -2847,37 +3161,117 @@ export function buildWorld(): WorldData {
       }
     }
 
-    // Gemütliches Dorf-Lagerfeuer mit Steinring, Scheiten & Sitzbänken neben dem Spawn (-3.8, z = 1368.5)
+    // Gemütliches Dorf-Lagerfeuer mit Steinring, Scheiten, animierten Flammen, Funken & Holzbänken (-3.8, z = 1368.5)
     {
       const fireX = -3.8;
       const fireZ = VILLAGE_Z + 18.5;
+      const fireY = sampleTerrainMeshHeight(fireX, fireZ);
+      campfirePos.set(fireX, fireY + 0.98, fireZ);
+
       for (let s = 0; s < 8; s++) {
         const a = (s / 8) * Math.PI * 2;
         const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), castleRockMat);
-        stone.position.set(fireX + Math.cos(a) * 0.92, 0.14, fireZ + Math.sin(a) * 0.92);
+        stone.position.set(fireX + Math.cos(a) * 0.92, fireY + 0.14, fireZ + Math.sin(a) * 0.92);
         stone.scale.set(1.2, 0.65, 1.0);
         worldGroup.add(stone);
       }
       for (const lRot of [0.35, -0.55]) {
         const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.25, 6), darkTimberMat);
-        log.position.set(fireX, 0.16, fireZ);
+        log.position.set(fireX, fireY + 0.16, fireZ);
         log.rotation.set(Math.PI / 2 - 0.15, lRot, 0);
         worldGroup.add(log);
       }
-      const cOuter = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.15, 6), flameOuterMat);
-      cOuter.position.set(fireX, 0.68, fireZ);
-      const cInner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.78, 5), flameInnerMat);
-      cInner.position.set(fireX, 0.56, fireZ);
-      worldGroup.add(cOuter, cInner);
 
-      // Zwei rustikale Sitzstämme neben dem Lagerfeuer
+      // 3 gekreuzte animierte Flammen-Planes (ersetzt statische orange Kegel)
+      const flameTex = createCampfireFlameTexture();
+      const flameGeo = new THREE.PlaneGeometry(1.18, 1.48);
+      flameGeo.translate(0, 0.64, 0);
+      const flamesGroup = new THREE.Group();
+      flamesGroup.userData.noMerge = true;
+      flamesGroup.position.set(fireX, fireY + 0.10, fireZ);
+      for (let k = 0; k < 3; k++) {
+        const fMat = new THREE.MeshBasicMaterial({
+          map: flameTex,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const plane = new THREE.Mesh(flameGeo, fMat);
+        plane.rotation.y = (k / 3) * Math.PI;
+        plane.userData.noMerge = true;
+        plane.renderOrder = 5;
+        flamesGroup.add(plane);
+        campfireFlamePlanes.push(plane);
+      }
+      worldGroup.add(flamesGroup);
+
+      // 24 aufsteigende Funken-Partikel (1 Draw-Call)
+      const emberCount = 24;
+      const emberPositions = new Float32Array(emberCount * 3);
+      campfireEmberSeeds = new Float32Array(emberCount * 3);
+      for (let i = 0; i < emberCount; i++) {
+        campfireEmberSeeds[i * 3] = (i / emberCount) + Math.random() * 0.2;
+        campfireEmberSeeds[i * 3 + 1] = 0.42 + (i % 5) * 0.10;
+        campfireEmberSeeds[i * 3 + 2] = i * 1.73;
+        emberPositions[i * 3] = fireX;
+        emberPositions[i * 3 + 1] = fireY + 0.45;
+        emberPositions[i * 3 + 2] = fireZ;
+      }
+      const emberGeo = new THREE.BufferGeometry();
+      emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPositions, 3));
+      const emberMat = new THREE.PointsMaterial({
+        map: createEmberTexture(),
+        size: 0.20,
+        color: 0xffb24c,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      });
+      campfireEmbers = new THREE.Points(emberGeo, emberMat);
+      campfireEmbers.userData.noMerge = true;
+      campfireEmbers.frustumCulled = false;
+      worldGroup.add(campfireEmbers);
+
+      // Warmes flackerndes PointLight (ohne Schatten, Distanz-Toggle < 45m)
+      campfirePointLight = new THREE.PointLight(0xff8c2b, 3.2, 18, 1.7);
+      campfirePointLight.castShadow = false;
+      campfirePointLight.position.copy(campfirePos);
+      campfirePointLight.userData.noMerge = true;
+      worldGroup.add(campfirePointLight);
+
+      // Zwei rustikale mittelalterliche Holzbänke (wooden_bench.glb, Größe 1.90 × 0.49 × 0.55 m)
+      const benchTransforms: InstanceTransform[] = [];
+      const benchPlaceholders: THREE.Mesh[] = [];
+      const benchPhGeo = new THREE.BoxGeometry(1.85, 0.44, 0.48);
+      benchPhGeo.translate(0, 0.22, 0);
       for (const benchAng of [0.3, 2.2]) {
         const bx = fireX + Math.cos(benchAng) * 2.15;
         const bz = fireZ + Math.sin(benchAng) * 2.15;
-        vb.timbers.push({ x: bx, y: 0.24, z: bz, sx: 1.85, sy: 0.44, sz: 0.48, ry: -benchAng + Math.PI / 2 });
-        colliders.push(createBoxCollider(bx, 0.24, bz, 1.6, 0.55, 0.8));
+        const by = sampleTerrainMeshHeight(bx, bz);
+        const ry = -benchAng + Math.PI / 2;
+        benchTransforms.push({ x: bx, y: by - 0.02, z: bz, sx: 1.90, sy: 1.78, sz: 1.55, ry });
+        const ph = new THREE.Mesh(benchPhGeo, darkTimberMat);
+        ph.position.set(bx, by, bz);
+        ph.rotation.y = ry;
+        ph.userData.noMerge = true;
+        worldGroup.add(ph);
+        benchPlaceholders.push(ph);
+        colliders.push(createBoxCollider(bx, by + 0.24, bz, 1.8, 0.55, 0.72));
       }
-      colliders.push(createBoxCollider(fireX, 0.4, fireZ, 1.7, 1.2, 1.7));
+      loadMultiPartGlb('assets/models/wooden_bench.glb', (parts) => {
+        for (const ph of benchPlaceholders) worldGroup.remove(ph);
+        benchPhGeo.dispose();
+        for (const part of parts) {
+          const inst = buildInstancedMesh(part.geo, part.mat, benchTransforms, false, false);
+          inst.userData.noMerge = true;
+          worldGroup.add(inst);
+        }
+      });
+      colliders.push(createBoxCollider(fireX, fireY + 0.4, fireZ, 1.7, 1.2, 1.7));
     }
 
     // Alter Holzsteg am ruhigen Waldsee mit Stützpfählen & vertäutem Fischerboot!
@@ -3414,7 +3808,12 @@ export function buildWorld(): WorldData {
     const pineTier1Insts: InstanceTransform[] = [];
     const pineTier2Insts: InstanceTransform[] = [];
     const pineTier3Insts: InstanceTransform[] = [];
+    const pineGlbInsts: InstanceTransform[] = [];
+    const pineFoliageInsts: InstanceTransform[] = [];
     const rockInsts: InstanceTransform[] = [];
+    const oakInsts: InstanceTransform[] = [];
+    const oakFoliageInsts: InstanceTransform[] = [];
+    const bushInsts: InstanceTransform[] = [];
 
     const pineDarkMat = createAnimeToonMaterial({
       color: 0x20352b,
@@ -3444,6 +3843,32 @@ export function buildWorld(): WorldData {
       const leanZ = Math.cos(seed * 1.73) * 0.045;
       const tintA = seed % 3 === 0 ? 0xffffff : seed % 3 === 1 ? 0xdde7e0 : 0xc7d6cd;
       const tintB = seed % 2 === 0 ? 0xffffff : 0xd5e2db;
+      const pineTint = seed % 4 === 0 ? 0xf2f0e6 : seed % 4 === 1 ? 0xe0e6da : seed % 4 === 2 ? 0xd6dfd2 : 0xebe6d6;
+
+      pineGlbInsts.push({
+        x,
+        y: ty - 0.14 * effScale,
+        z,
+        sx: 1.18 * effScale,
+        sy: 1.28 * effScale,
+        sz: 1.18 * effScale,
+        ry,
+        rx: leanX,
+        rz: leanZ,
+        color: seed % 2 === 0 ? 0xf4eee8 : 0xe4dcd4,
+      });
+      pineFoliageInsts.push({
+        x,
+        y: ty - 0.14 * effScale,
+        z,
+        sx: 1.18 * effScale,
+        sy: 1.28 * effScale,
+        sz: 1.18 * effScale,
+        ry,
+        rx: leanX,
+        rz: leanZ,
+        color: pineTint,
+      });
 
       trunkInsts.push({
         x,
@@ -3626,11 +4051,191 @@ export function buildWorld(): WorldData {
       addPine(tx, tz, 1.0 + (i % 5) * 0.18, 900 + i);
     }
 
-    worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.24, 0.48, 1, 6), treeTrunkMat, trunkInsts, false, true));
-    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), pineDarkMat, pineTier1Insts, false, true));
-    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(0.82, 1, 7), pineMidMat, pineTier2Insts, false, true));
-    worldGroup.add(buildInstancedMesh(new THREE.ConeGeometry(0.58, 1, 7), pineTipMat, pineTier3Insts, false, true));
-    addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
+    const pinePhGroup = new THREE.Group();
+    pinePhGroup.userData.noMerge = true;
+    const pinePhTrunk = buildInstancedMesh(new THREE.CylinderGeometry(0.24, 0.48, 1, 6), treeTrunkMat, trunkInsts, false, true);
+    const pinePhT1 = buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), pineDarkMat, pineTier1Insts, false, true);
+    const pinePhT2 = buildInstancedMesh(new THREE.ConeGeometry(0.82, 1, 7), pineMidMat, pineTier2Insts, false, true);
+    const pinePhT3 = buildInstancedMesh(new THREE.ConeGeometry(0.58, 1, 7), pineTipMat, pineTier3Insts, false, true);
+    pinePhGroup.add(pinePhTrunk, pinePhT1, pinePhT2, pinePhT3);
+    worldGroup.add(pinePhGroup);
+
+    // Prozedurale 9-11-Etagen-Tanne (2 Draw-Calls: Rinde + Nadelzweige mit Alpha-Cutout)
+    loadMultiPartGlb('assets/models/pine_tree.glb', (parts) => {
+      worldGroup.remove(pinePhGroup);
+      pinePhTrunk.geometry.dispose();
+      pinePhT1.geometry.dispose();
+      pinePhT2.geometry.dispose();
+      pinePhT3.geometry.dispose();
+      for (const part of parts) {
+        const inst = buildInstancedMesh(part.geo, part.mat, part.isFoliage ? pineFoliageInsts : pineGlbInsts, false, true);
+        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
+        inst.userData.noMerge = true;
+        worldGroup.add(inst);
+      }
+    });
+
+    // Eichen (oak_tree.glb, gedämpfte warme Grüntöne) rund um Dorf Aschenbach, Flusswiese & Südtor
+    const warmOakTints = [0xd4c9aa, 0xc8c0a0, 0xded3b2, 0xc2b998];
+    const addOak = (x: number, z: number, scale: number, seed: number) => {
+      const ty = sampleTerrainMeshHeight(x, z);
+      const ry = (seed * 1.91) % (Math.PI * 2);
+      const rx = Math.sin(seed * 2.3) * 0.035;
+      const rz = Math.cos(seed * 1.7) * 0.035;
+      oakInsts.push({
+        x,
+        y: ty - 0.14 * scale,
+        z,
+        sx: scale,
+        sy: scale * (0.96 + (seed % 3) * 0.06),
+        sz: scale,
+        ry,
+        rx,
+        rz,
+        color: seed % 2 === 0 ? 0xf5efe6 : 0xe4dbd0,
+      });
+      oakFoliageInsts.push({
+        x,
+        y: ty - 0.14 * scale,
+        z,
+        sx: scale,
+        sy: scale * (0.96 + (seed % 3) * 0.06),
+        sz: scale,
+        ry,
+        rx,
+        rz,
+        color: warmOakTints[seed % warmOakTints.length],
+      });
+    };
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      const r = 40 + (i % 3) * 9.5;
+      const ox = Math.cos(a) * r;
+      const oz = VILLAGE_Z + Math.sin(a) * r;
+      if (Math.abs(ox) < 13.5) continue;
+      if (Math.hypot(ox - LAKE_CX, oz - LAKE_CZ) < LAKE_R + 6.5) continue;
+      addOak(ox, oz, 1.08 + (i % 4) * 0.14, 200 + i);
+    }
+    for (const [ox, oz, sc] of [
+      [-16, VILLAGE_Z + 33, 1.18],
+      [18, VILLAGE_Z + 30, 1.12],
+      [21, VILLAGE_Z - 24, 1.24],
+      [-23, VILLAGE_Z - 25, 1.15],
+      [riverBridgeX - 24, RIVER_Z - 24, 1.32],
+      [riverBridgeX + 26, RIVER_Z - 22, 1.20],
+      [riverBridgeX - 26, RIVER_Z + 26, 1.18],
+      [riverBridgeX + 24, RIVER_Z + 28, 1.28],
+      [-42, 438, 1.25],
+      [44, 432, 1.22],
+      [-62, 472, 1.35],
+      [66, 480, 1.30],
+    ] as [number, number, number][]) {
+      addOak(ox, oz, sc, Math.round(Math.abs(ox * 3 + oz)));
+    }
+    loadMultiPartGlb('assets/models/oak_tree.glb', (parts) => {
+      for (const part of parts) {
+        const inst = buildInstancedMesh(part.geo, part.mat, part.isFoliage ? oakFoliageInsts : oakInsts, false, true);
+        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
+        inst.userData.noMerge = true;
+        worldGroup.add(inst);
+      }
+    });
+
+    // Büsche (forest_bush.glb, 10-15 cm im Boden versenkt, gedeckte warme Grüntöne)
+    const warmBushTints = [0xcfc5a4, 0xc3bc9a, 0xd8cea9, 0xbab490];
+    const addBush = (x: number, z: number, scale: number, seed: number) => {
+      const ty = sampleTerrainMeshHeight(x, z);
+      const sink = 0.10 + (seed % 6) * 0.01; // 10-15 cm Bodenhaftung
+      bushInsts.push({
+        x,
+        y: ty - sink,
+        z,
+        sx: scale * (0.94 + (seed % 3) * 0.08),
+        sy: scale * (0.86 + (seed % 4) * 0.07),
+        sz: scale * (0.92 + (seed % 3) * 0.09),
+        ry: (seed * 2.13) % (Math.PI * 2),
+        rx: Math.sin(seed * 1.4) * 0.04,
+        rz: Math.cos(seed * 1.8) * 0.04,
+        color: warmBushTints[seed % warmBushTints.length],
+      });
+    };
+    // Entlang der Dorfanger-Zäune & rund um Dorf Aschenbach
+    for (let i = 0; i < 16; i++) {
+      const fz = VILLAGE_Z - 21 + i * 2.55;
+      addBush(-11.8 - (i % 2) * 0.7, fz, 0.85 + (i % 3) * 0.14, 300 + i);
+      addBush(11.8 + (i % 2) * 0.7, fz, 0.85 + ((i + 1) % 3) * 0.14, 340 + i);
+    }
+    for (let i = 0; i < 42; i++) {
+      const a = (i / 42) * Math.PI * 2;
+      const r = 34 + (i % 4) * 5.2;
+      const bx = Math.cos(a) * r;
+      const bz = VILLAGE_Z + Math.sin(a) * r;
+      if (Math.abs(bx) < 9.5) continue;
+      if (Math.hypot(bx - LAKE_CX, bz - LAKE_CZ) < LAKE_R + 2.2) continue;
+      addBush(bx, bz, 0.90 + (i % 4) * 0.14, 400 + i);
+    }
+    // Waldsee-Ufer & Waldallee-Ränder
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      if (Math.abs(a) < 0.38) continue;
+      const bx = LAKE_CX + Math.cos(a) * (LAKE_R + 2.4 + (i % 2) * 1.2);
+      const bz = LAKE_CZ + Math.sin(a) * (LAKE_R + 2.4 + (i % 2) * 1.2);
+      addBush(bx, bz, 0.92 + (i % 3) * 0.16, 460 + i);
+    }
+    for (let i = 0; i < 76; i++) {
+      const bz = 505 + (i / 76) * 790;
+      if (Math.abs(bz - RIVER_Z) < RIVER_HALF_W + 3.5) continue;
+      const side = i % 2 === 0 ? -1 : 1;
+      const bx = getRoadCenterX(bz) + side * (6.2 + (i % 5) * 1.1);
+      addBush(bx, bz, 0.82 + (i % 4) * 0.16, 520 + i);
+    }
+    loadMultiPartGlb('assets/models/forest_bush.glb', (parts) => {
+      for (const part of parts) {
+        const inst = buildInstancedMesh(part.geo, part.mat, bushInsts, false, true);
+        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
+        inst.userData.noMerge = true;
+        worldGroup.add(inst);
+        forestSmallPropMeshes.push(inst);
+      }
+    });
+
+    // Bemooste Felsen (mossy_rock.glb, H=0.80m, min_y=0.0 -> 20-30% im Boden versenkt + leichte Neigung!)
+    const mossyRockInsts: InstanceTransform[] = rockInsts.map((it, idx) => {
+      const baseY = it.y - (idx < 11 ? 0.65 : 0.42);
+      const sy = it.sy * 1.18;
+      return {
+        x: it.x,
+        y: baseY - 0.20 * sy, // 25% von H=0.80m in den Boden senken
+        z: it.z,
+        sx: it.sx * 0.92,
+        sy,
+        sz: it.sz * 0.92,
+        ry: it.ry,
+        rx: Math.sin(idx * 2.1) * 0.11,
+        rz: Math.cos(idx * 1.7) * 0.11,
+        color: idx % 3 === 0 ? 0xf4f2ea : idx % 3 === 1 ? 0xe0dfd8 : 0xd4d2c8,
+      };
+    });
+    const rockPh = addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
+    loadMultiPartGlb('assets/models/mossy_rock.glb', (parts) => {
+      if (rockPh.forestMesh) {
+        worldGroup.remove(rockPh.forestMesh);
+        rockPh.forestMesh.geometry.dispose();
+        const fi = forestSmallPropMeshes.indexOf(rockPh.forestMesh);
+        if (fi >= 0) forestSmallPropMeshes.splice(fi, 1);
+      }
+      if (rockPh.cityMesh) {
+        worldGroup.remove(rockPh.cityMesh);
+        rockPh.cityMesh.geometry.dispose();
+        const ci = citySmallPropMeshes.indexOf(rockPh.cityMesh);
+        if (ci >= 0) citySmallPropMeshes.splice(ci, 1);
+      }
+      for (const part of parts) {
+        const swapped = addCompactSmallPropMesh(part.geo, part.mat, mossyRockInsts, false);
+        if (swapped.forestMesh) swapped.forestMesh.userData.noMerge = true;
+        if (swapped.cityMesh) swapped.cityMesh.userData.noMerge = true;
+      }
+    });
     if (ruinInsts.length > 0) {
       worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, false, false));
     }
@@ -3697,31 +4302,73 @@ export function buildWorld(): WorldData {
     }
   }
 
-  // Instanced Gras rund um Dorf Aschenbach & entlang des Serpentinen-Pfades (2 Zonen, max 700 Halme!)
-  const maxGrassCount = 700;
+  // Instanced 18-Tri-Grasbüschel rund um Dorf Aschenbach, Südtor & Königsstraße (~1.400 Büschel mit Wind-Sway!)
+  const maxGrassCount = 1400;
   const grassInsts: InstanceTransform[] = [];
+  const grassTints = [0xf2f0de, 0xe0e6c8, 0xffffff, 0xe8e0be];
   for (let i = 0; i < maxGrassCount; i++) {
     const gz =
-      i < 390
-        ? VILLAGE_Z - 65 + ((i * 41) % 145)
-        : i < 550
-          ? 410 + ((i * 53) % 120)
-          : 530 + ((i * 61) % 720);
+      i < 650
+        ? VILLAGE_Z - 68 + ((i * 37.3) % 148)
+        : i < 930
+          ? 410 + ((i * 53.7) % 120)
+          : 530 + ((i * 61.9) % 760);
     const roadX = getRoadCenterX(gz);
-    const offset = i < 390 ? ((i * 73) % 160) - 80 : ((i * 97) % 140) - 70;
-    const gx = i < 550 ? offset : roadX + offset;
-    if (Math.abs(gx - roadX) < 7.5) continue;
+    const rawOff = i < 650 ? ((i * 73.1) % 156) - 78 : ((i * 97.3) % 136) - 68;
+    const gx = i < 930 ? rawOff : roadX + rawOff;
+    if (gz > 395 && gz < 1388 && Math.abs(gx - roadX) < 3.9) continue;
+    if (Math.hypot(gx + 3.8, gz - (VILLAGE_Z + 18.5)) < 3.1) continue; // Lagerfeuer frei
+    if (Math.hypot(gx - 0.4, gz - (VILLAGE_Z + 28.2)) < 2.4) continue; // Spawn frei
     if (Math.abs(gz - RIVER_Z) < RIVER_HALF_W + 2.5) continue;
-    if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.5) continue;
+    if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.4) continue;
     const gy = sampleTerrainMeshHeight(gx, gz);
-    grassInsts.push({ x: gx, y: gy + 0.32, z: gz, sx: 0.55, sy: 0.68 + (i % 3) * 0.22, sz: 0.55, ry: (i * 1.1) % Math.PI });
+    grassInsts.push({
+      x: gx,
+      y: gy - 0.04,
+      z: gz,
+      sx: 0.78 + (i % 4) * 0.14,
+      sy: 0.72 + (i % 5) * 0.14,
+      sz: 0.78 + (i % 4) * 0.14,
+      ry: (i * 1.37) % (Math.PI * 2),
+      color: grassTints[i % grassTints.length],
+    });
   }
-  addCompactSmallPropMesh(
-    new THREE.ConeGeometry(0.28, 1.0, 3),
-    createAnimeToonMaterial({ color: 0x5c8b39, roughness: 0.9, rimColor: 0xffe49c, rimStrength: 0.24 }),
-    grassInsts,
-    true
-  );
+  const grassTuftGeo = createGrassTuftGeometry();
+  const grassTuftMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  grassTuftMat.customProgramCacheKey = () => 'grass-tuft-wind-v1';
+  grassTuftMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGrassTime = grassWindUniform;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `
+      #include <common>
+      uniform float uGrassTime;
+      `
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      float gPin = clamp( position.y / 0.65, 0.0, 1.0 );
+      gPin = gPin * gPin;
+      float gPhase = 0.0;
+      #ifdef USE_INSTANCING
+        gPhase = instanceMatrix[3][0] * 0.23 + instanceMatrix[3][2] * 0.19;
+      #endif
+      float gWind = sin( uGrassTime * 1.85 + gPhase ) * 0.11 + sin( uGrassTime * 3.3 + gPhase * 1.7 ) * 0.04;
+      transformed.x += gWind * gPin;
+      transformed.z += gWind * 0.55 * gPin;
+      `
+    );
+  };
+  const grassMeshes = addCompactSmallPropMesh(grassTuftGeo, grassTuftMat, grassInsts, true);
+  if (grassMeshes.forestMesh) grassMeshes.forestMesh.userData.noMerge = true;
+  if (grassMeshes.cityMesh) grassMeshes.cityMesh.userData.noMerge = true;
 
   // =========================================================================
   // 10. 37 VRM-NPCs (MITTELALTER-GEWÄNDER, GRÖSSEN- & STATUR-VIELFALT)
@@ -4905,9 +5552,52 @@ export function buildWorld(): WorldData {
     frameCounter += 1;
     canalWaterMat.timeUniform.value = elapsedTime;
     godRayMat.timeUniform.value = elapsedTime;
+    grassWindUniform.value = elapsedTime;
 
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
+
+    // 0. Animiertes Dorf-Lagerfeuer (Flammen-Planes, Funken-Partikel & PointLight-Distanz-Toggle < 45m)
+    {
+      const fireDist = Math.hypot(px - campfirePos.x, pz - campfirePos.z);
+      const fireNear = fireDist < 45;
+      if (campfirePointLight) {
+        campfirePointLight.visible = fireNear;
+        if (fireNear) {
+          campfirePointLight.intensity =
+            2.8 + Math.sin(elapsedTime * 9.5) * 0.45 + Math.cos(elapsedTime * 15.2) * 0.25;
+        }
+      }
+      if (fireNear && campfireFlamePlanes.length > 0) {
+        for (let k = 0; k < campfireFlamePlanes.length; k++) {
+          const p = campfireFlamePlanes[k];
+          const flickerY = 0.90 + Math.sin(elapsedTime * (8.5 + k * 2.1) + k * 1.7) * 0.14;
+          const flickerW = 0.94 + Math.cos(elapsedTime * (10.2 + k * 1.8) + k * 2.4) * 0.08;
+          p.scale.set(flickerW, flickerY, 1.0);
+          p.rotation.z = Math.sin(elapsedTime * 6.0 + k * 2.1) * 0.06;
+        }
+      }
+      if (campfireEmbers && campfireEmberSeeds) {
+        campfireEmbers.visible = fireNear && currentQuality !== 'low';
+        if (campfireEmbers.visible) {
+          const posAttr = campfireEmbers.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          const cnt = posAttr.count;
+          for (let i = 0; i < cnt; i++) {
+            const phase = campfireEmberSeeds[i * 3];
+            const spd = campfireEmberSeeds[i * 3 + 1];
+            const angSeed = campfireEmberSeeds[i * 3 + 2];
+            const life = (elapsedTime * spd + phase) % 1.0;
+            const sway = Math.sin(elapsedTime * 2.8 + angSeed) * (0.14 + life * 0.36);
+            const swirl = Math.cos(elapsedTime * 2.2 + angSeed * 1.3) * (0.14 + life * 0.32);
+            arr[i * 3] = campfirePos.x + sway;
+            arr[i * 3 + 1] = campfirePos.y - 0.55 + life * 2.85;
+            arr[i * 3 + 2] = campfirePos.z + swirl;
+          }
+          posAttr.needsUpdate = true;
+        }
+      }
+    }
 
     // 1. DISTANCE- + FRUSTUM-CULLING (<= 60m Kleindetails, <= 130..160m Architektur-Trim)
     const propRange = currentQuality === 'low' ? 0 : 60;
