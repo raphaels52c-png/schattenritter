@@ -890,23 +890,40 @@ export class SchattenritterEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.resetInputs);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('contextmenu', this.handleContextMenu);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
   private unbindEvents(): void {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.resetInputs);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('wheel', this.handleWheel);
     window.removeEventListener('contextmenu', this.handleContextMenu);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
   }
+
+  private resetInputs = (): void => {
+    this.keys.clear();
+    this.doubleTapSprintActive = false;
+    this.isSprintingNow = false;
+    this.lastKeyWDownTime = 0;
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.resetInputs();
+    }
+  };
 
   private handleResize = (): void => {
     const w = this.container.clientWidth;
@@ -916,8 +933,11 @@ export class SchattenritterEngine {
 
   private handlePointerLockChange = (): void => {
     this.isPointerLocked = document.pointerLockElement === this.canvas;
-    if (!this.isPointerLocked && this.isShadowAiming) {
-      this.cancelShadowAim();
+    if (!this.isPointerLocked) {
+      this.resetInputs();
+      if (this.isShadowAiming) {
+        this.cancelShadowAim();
+      }
     }
     this.emitHUD();
   };
@@ -929,6 +949,10 @@ export class SchattenritterEngine {
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (this.gamePhase !== 'playing') return;
     const code = e.code;
+    if (!e.altKey) {
+      this.keys.delete('AltLeft');
+      this.keys.delete('AltRight');
+    }
 
     if (this.posterModalOpen) {
       if (code === 'Escape' || code === 'KeyF' || code === 'Enter') {
