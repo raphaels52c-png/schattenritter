@@ -1365,13 +1365,57 @@ function createGrassBundle(seed: number): PBRTextureBundle {
     hCtx.fill();
   }
 
-  for (let i = 0; i < 750; i++) {
+  // Feine, nahtlos gekachelte Gras-Halmstriche (damit auch außerhalb des 3D-Grasradius keine glatte Fläche entsteht)
+  const drawWrappedBlade = (x: number, y: number, len: number, ang: number, bend: number, col: string, lw: number) => {
+    const dx = Math.cos(ang) * len;
+    const dy = Math.sin(ang) * len;
+    const cx = x + dx * 0.5 + bend;
+    const cy = y + dy * 0.5 - Math.abs(bend) * 0.35;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const bx = x + ox;
+        const by = y + oy;
+        if (bx < -20 || bx > size + 20 || by < -20 || by > size + 20) continue;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(cx + ox, cy + oy, bx + dx, by + dy);
+        ctx.stroke();
+      }
+    }
+  };
+  for (let i = 0; i < 2400; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 1.8 + rand() * 4.2;
-    ctx.fillStyle = rand() > 0.45 ? 'rgba(116, 162, 74, 0.18)' : 'rgba(42, 78, 36, 0.18)';
+    const len = 4.0 + rand() * 7.5;
+    const ang = -Math.PI * 0.5 + (rand() - 0.5) * 1.35;
+    const bend = (rand() - 0.5) * 3.8;
+    const lw = 1.0 + rand() * 0.9;
+    const pick = rand();
+    const col =
+      pick < 0.38
+        ? 'rgba(36, 66, 30, 0.28)'
+        : pick < 0.78
+          ? 'rgba(88, 134, 58, 0.26)'
+          : 'rgba(138, 170, 74, 0.20)';
+    drawWrappedBlade(x, y, len, ang, bend, col, lw);
+  }
+
+  for (let i = 0; i < 380; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 1.0 + rand() * 2.4;
+    const p = rand();
+    ctx.fillStyle =
+      p < 0.55
+        ? 'rgba(42, 78, 36, 0.22)'
+        : p < 0.85
+          ? 'rgba(116, 162, 74, 0.20)'
+          : 'rgba(132, 118, 72, 0.16)';
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fill();
   }
 

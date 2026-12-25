@@ -20,6 +20,7 @@ import type {
   BannerRef,
   BoxCollider,
   BridgeZone,
+  CylinderCollider,
   DestructibleBarricade,
   EnemySpawnPoint,
   FastTravelPoint,
@@ -30,6 +31,7 @@ import type {
   NPCData,
   NPCDialogueLine,
   NPCPoseStyle,
+  OrientedBoxCollider,
   RecruitmentPosterData,
   SurfaceType,
   WorldData,
@@ -607,6 +609,9 @@ function createStainedGlassTexture(): THREE.CanvasTexture {
 export function buildWorld(): WorldData {
   const worldGroup = new THREE.Group();
   const colliders: BoxCollider[] = [];
+  const trunkColliders: CylinderCollider[] = [];
+  const orientedColliders: OrientedBoxCollider[] = [];
+  const grassExclusions: THREE.Vector4[] = [];
   const heightZones: HeightZone[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
   const cameraObstacleMeshes: THREE.Object3D[] = [];
@@ -623,6 +628,7 @@ export function buildWorld(): WorldData {
   const forestSmallPropMeshes: THREE.InstancedMesh[] = [];
   const citySmallPropMeshes: THREE.InstancedMesh[] = [];
   const grassWindUniform = { value: 0 };
+  const grassPlayerUniform = { value: new THREE.Vector2(0.4, 1378.2) };
   const campfireFlamePlanes: THREE.Mesh[] = [];
   let campfirePointLight: THREE.PointLight | null = null;
   let campfirePos = new THREE.Vector3(-3.8, 0.95, 1368.5);
@@ -1355,7 +1361,7 @@ export function buildWorld(): WorldData {
     worldGroup.add(palacePlateau);
     walkableMeshes.push(palacePlateau);
 
-    // HeightZones für Schloss-Plateaus, Große Treppe (z = 98.0 -> 74.5) & Thron-Podest
+    // HeightZones für Schloss-Plateaus, Große Treppe (z = 99.0 -> 73.5 überlappend) & Thron-Podest
     heightZones.push({
       minX: -112,
       maxX: 112,
@@ -1363,13 +1369,13 @@ export function buildWorld(): WorldData {
       maxZ: 112,
       getHeight: (x, z) => {
         const r = Math.hypot(x, z);
-        if (Math.abs(x) <= 12.2 && z >= -40.5 && z <= -27.5) {
-          const t = THREE.MathUtils.clamp((-27.5 - z) / 5.5, 0, 1);
+        if (Math.abs(x) <= 12.2 && z >= -40.5 && z <= -26.5) {
+          const t = THREE.MathUtils.clamp((-27.0 - z) / 6.0, 0, 1);
           return CASTLE_TIER2_Y + t * 2.4;
         }
-        // Treppe ZUERST prüfen (damit oben bei z = 74.5..75.2 kein vorzeitiger Snap stattfindet!)
-        if (Math.abs(x) <= 11.6 && z >= 74.5 && z <= 98.0) {
-          const t = THREE.MathUtils.clamp((98.0 - z) / 23.5, 0, 1);
+        // Treppe ZUERST prüfen mit sauberem Überlauf oben (73.5) und unten (99.0) gegen Durchfallen!
+        if (Math.abs(x) <= 11.8 && z >= 73.5 && z <= 99.0) {
+          const t = THREE.MathUtils.clamp((98.5 - z) / 24.0, 0, 1);
           return CASTLE_TIER1_Y + t * (CASTLE_TIER2_Y - CASTLE_TIER1_Y);
         }
         if (r <= 75.5) return CASTLE_TIER2_Y;
@@ -1692,6 +1698,24 @@ export function buildWorld(): WorldData {
       const midY = (startY + endY) * 0.5 + archRise;
       if (registerAsStoryBridge) {
         bridges.push({ id, label, center: new THREE.Vector3(dirX * midR, midY, dirZ * midR), radius: 9.5 });
+      }
+
+      // Geländer-OBB-Collider links & rechts (Ein-/Ausgänge offen lassen, maxY für Schwebemodus begrenzt!)
+      const railHalfLen = Math.max(1.0, Math.abs(span) * 0.5 - 0.6);
+      const railMinY = Math.min(startY, endY) - 0.6;
+      const railMaxY = Math.max(startY, endY) + archRise + 1.35;
+      for (const side of [-1, 1]) {
+        const rcx = dirX * midR - dirZ * side * (width * 0.5 - 0.3);
+        const rcz = dirZ * midR + dirX * side * (width * 0.5 - 0.3);
+        orientedColliders.push({
+          cx: rcx,
+          cz: rcz,
+          halfW: 0.42,
+          halfD: railHalfLen,
+          rotY,
+          minY: railMinY,
+          maxY: railMaxY,
+        });
       }
 
       const minR = Math.min(startR, endR);
@@ -2285,7 +2309,20 @@ export function buildWorld(): WorldData {
         }
       }
 
-      colliders.push(createBoxCollider(x, groundY + h / 2, z, w + 0.35, h, d + 0.35));
+      if (isVillage) {
+        // OBB-Collider exakt entlang der gedrehten Hütten-Fassade (keine überstehenden AABB-Ecken!)
+        orientedColliders.push({
+          cx: x,
+          cz: z,
+          halfW: (w + 0.16) * 0.5,
+          halfD: (d + 0.16) * 0.5,
+          rotY: ry,
+          minY: groundY - 0.2,
+          maxY: groundY + h + 0.5,
+        });
+      } else {
+        colliders.push(createBoxCollider(x, groundY + h / 2, z, w + 0.35, h, d + 0.35));
+      }
     };
 
     // Prüft alle Hauptstraßen, Diagonal-Zufahrten, Marktplatz & Hafensteg
@@ -2399,7 +2436,13 @@ export function buildWorld(): WorldData {
     ];
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
       addDetailedMedievalHouse(vx, vz, vry, vw, 4.4 + (idx % 2) * 0.7, vd, 'village', 700 + idx, 0);
+      const hutExclR = Math.hypot(vw, vd) * 0.5 + 0.7;
+      grassExclusions.push(new THREE.Vector4(vx, vz, hutExclR * hutExclR, 0));
     });
+    // Kaels Hütte, Lagerfeuer & Spawn ebenfalls für das GPU-Grasfeld aussparen
+    grassExclusions.push(new THREE.Vector4(0, VILLAGE_Z + 28.0, 5.4 * 5.4, 0));
+    grassExclusions.push(new THREE.Vector4(-3.8, VILLAGE_Z + 18.5, 3.1 * 3.1, 0));
+    grassExclusions.push(new THREE.Vector4(0.4, VILLAGE_Z + 28.2, 2.4 * 2.4, 0));
 
     let kaelHutBarrelPlaceholder: THREE.Mesh | null = null;
     let kaelHutChestPlaceholder: THREE.Mesh | null = null;
@@ -3147,7 +3190,7 @@ export function buildWorld(): WorldData {
       };
     }
 
-    // Saubere Pfosten-und-Riegel-Holzzäune entlang des Dorfangers!
+    // Saubere Pfosten-und-Riegel-Holzzäune entlang des Dorfangers (mit schlankem Collider, Schwebemodus frei!)
     const vb = buckets[6];
     for (const side of [-1, 1]) {
       const fx = side * 10.6;
@@ -3159,6 +3202,8 @@ export function buildWorld(): WorldData {
           vb.props.push({ x: fx, y: 0.42, z: fz + 2.6, sx: 0.12, sy: 0.12, sz: 5.2, ry: 0 });
         }
       }
+      // Durchgehender Zaun von z=1328.0..1364.4 (ohne Tor-Öffnungen); Nord/Süd komplett offen!
+      colliders.push(createBoxCollider(fx, 0.52, VILLAGE_Z - 3.8, 0.36, 1.24, 36.6));
     }
 
     // Gemütliches Dorf-Lagerfeuer mit Steinring, Scheiten, animierten Flammen, Funken & Holzbänken (-3.8, z = 1368.5)
@@ -3869,6 +3914,14 @@ export function buildWorld(): WorldData {
         rz: leanZ,
         color: pineTint,
       });
+      // Proportionale Stamm-Kollision passend zur Tannen-Instanzskalierung
+      trunkColliders.push({
+        x,
+        z,
+        radius: THREE.MathUtils.clamp(0.32 * (1.18 * effScale), 0.28, 0.62),
+        minY: ty - 0.5,
+        maxY: ty + 7.5 * (1.28 * effScale),
+      });
 
       trunkInsts.push({
         x,
@@ -4106,6 +4159,14 @@ export function buildWorld(): WorldData {
         rz,
         color: warmOakTints[seed % warmOakTints.length],
       });
+      // Proportionale Stamm-Kollision passend zur Eichen-Instanzskalierung
+      trunkColliders.push({
+        x,
+        z,
+        radius: THREE.MathUtils.clamp(0.42 * scale, 0.34, 0.72),
+        minY: ty - 0.5,
+        maxY: ty + 5.5 * scale,
+      });
     };
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2;
@@ -4302,37 +4363,75 @@ export function buildWorld(): WorldData {
     }
   }
 
-  // Instanced 18-Tri-Grasbüschel rund um Dorf Aschenbach, Südtor & Königsstraße (~1.400 Büschel mit Wind-Sway!)
-  const maxGrassCount = 1400;
-  const grassInsts: InstanceTransform[] = [];
-  const grassTints = [0xf2f0de, 0xe0e6c8, 0xffffff, 0xe8e0be];
-  for (let i = 0; i < maxGrassCount; i++) {
-    const gz =
-      i < 650
-        ? VILLAGE_Z - 68 + ((i * 37.3) % 148)
-        : i < 930
-          ? 410 + ((i * 53.7) % 120)
-          : 530 + ((i * 61.9) % 760);
-    const roadX = getRoadCenterX(gz);
-    const rawOff = i < 650 ? ((i * 73.1) % 156) - 78 : ((i * 97.3) % 136) - 68;
-    const gx = i < 930 ? rawOff : roadX + rawOff;
-    if (gz > 395 && gz < 1388 && Math.abs(gx - roadX) < 3.9) continue;
-    if (Math.hypot(gx + 3.8, gz - (VILLAGE_Z + 18.5)) < 3.1) continue; // Lagerfeuer frei
-    if (Math.hypot(gx - 0.4, gz - (VILLAGE_Z + 28.2)) < 2.4) continue; // Spawn frei
-    if (Math.abs(gz - RIVER_Z) < RIVER_HALF_W + 2.5) continue;
-    if (Math.hypot(gx - LAKE_CX, gz - LAKE_CZ) < LAKE_R + 1.4) continue;
-    const gy = sampleTerrainMeshHeight(gx, gz);
-    grassInsts.push({
-      x: gx,
-      y: gy - 0.04,
-      z: gz,
-      sx: 0.78 + (i % 4) * 0.14,
-      sy: 0.72 + (i % 5) * 0.14,
-      sz: 0.78 + (i % 4) * 0.14,
-      ry: (i * 1.37) % (Math.PI * 2),
-      color: grassTints[i % grassTints.length],
-    });
+  // Spieler-zentriertes GPU-Wrap-Around 3D-Grasfeld (1 Draw-Call, R = 23m, 4-Tap NearestFilter Heightmap!)
+  const GRASS_RADIUS = 23.0;
+  const GRASS_SPAN = GRASS_RADIUS * 2.0;
+  const GRASS_COUNT_HIGH = 3600;
+  const GRASS_COUNT_MED = 2600;
+  const GRASS_COUNT_LOW = 1200;
+
+  // Heightmap als 16-bit RGBA DataTexture (100% WebGL-sicher ohne FloatType+LinearFilter!)
+  const H_MIN = -2.0;
+  const H_MAX = 120.0;
+  const hCols = SEGS_X + 1;
+  const hRows = SEGS_Z + 1;
+  const hBytes = new Uint8Array(hCols * hRows * 4);
+  for (let i = 0; i < terrainHeights.length; i++) {
+    const norm = THREE.MathUtils.clamp((terrainHeights[i] - H_MIN) / (H_MAX - H_MIN), 0, 1);
+    const v16 = Math.round(norm * 65535);
+    hBytes[i * 4] = (v16 >> 8) & 255;
+    hBytes[i * 4 + 1] = v16 & 255;
+    hBytes[i * 4 + 2] = 0;
+    hBytes[i * 4 + 3] = 255;
   }
+  const terrainHeightTex = new THREE.DataTexture(hBytes, hCols, hRows, THREE.RGBAFormat, THREE.UnsignedByteType);
+  terrainHeightTex.minFilter = THREE.NearestFilter;
+  terrainHeightTex.magFilter = THREE.NearestFilter;
+  terrainHeightTex.wrapS = THREE.ClampToEdgeWrapping;
+  terrainHeightTex.wrapT = THREE.ClampToEdgeWrapping;
+  terrainHeightTex.generateMipmaps = false;
+  terrainHeightTex.flipY = false;
+  terrainHeightTex.needsUpdate = true;
+
+  // 14 Exclusions (11 Dorf-Hütten + Kaels Hütte + Lagerfeuer + Spawn)
+  const grassExclVecs: THREE.Vector4[] = [];
+  for (let i = 0; i < 14; i++) {
+    grassExclVecs.push(i < grassExclusions.length ? grassExclusions[i] : new THREE.Vector4(99999, 99999, 0, 0));
+  }
+
+  // 60x60 = 3.600 gleichmäßig gejitterte Offsets, deterministisch gemischt für sauberes Preset-Slicing
+  const grassGridSide = 60;
+  const grassOffsets: Array<{ ox: number; oz: number; ry: number; sx: number; sy: number; sz: number; col: number }> = [];
+  const grassTints = [0xf2f0de, 0xe0e6c8, 0xffffff, 0xe8e0be];
+  let gRng = 1337;
+  const nextRand = () => {
+    gRng = (gRng * 1664525 + 1013904223) >>> 0;
+    return gRng / 4294967296;
+  };
+  const cellStep = GRASS_SPAN / grassGridSide;
+  for (let iz = 0; iz < grassGridSide; iz++) {
+    for (let ix = 0; ix < grassGridSide; ix++) {
+      const ox = -GRASS_RADIUS + (ix + 0.5) * cellStep + (nextRand() - 0.5) * cellStep * 0.88;
+      const oz = -GRASS_RADIUS + (iz + 0.5) * cellStep + (nextRand() - 0.5) * cellStep * 0.88;
+      const sBase = 0.82 + nextRand() * 0.44;
+      grassOffsets.push({
+        ox,
+        oz,
+        ry: nextRand() * Math.PI * 2,
+        sx: sBase,
+        sy: 0.78 + nextRand() * 0.52,
+        sz: sBase,
+        col: grassTints[Math.floor(nextRand() * grassTints.length)],
+      });
+    }
+  }
+  for (let i = grassOffsets.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = grassOffsets[i];
+    grassOffsets[i] = grassOffsets[j];
+    grassOffsets[j] = tmp;
+  }
+
   const grassTuftGeo = createGrassTuftGeometry();
   const grassTuftMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -4340,35 +4439,118 @@ export function buildWorld(): WorldData {
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  grassTuftMat.customProgramCacheKey = () => 'grass-tuft-wind-v1';
+  grassTuftMat.customProgramCacheKey = () => 'grass-gpu-wrap-v2';
   grassTuftMat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTime = grassWindUniform;
+    shader.uniforms.uPlayerXZ = grassPlayerUniform;
+    shader.uniforms.uHeightTex = { value: terrainHeightTex };
+    shader.uniforms.uGrassExcl = { value: grassExclVecs };
+
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
       `
       #include <common>
       uniform float uGrassTime;
+      uniform vec2 uPlayerXZ;
+      uniform sampler2D uHeightTex;
+      uniform vec4 uGrassExcl[14];
+
+      float gRoadCenterX( float z ) {
+        if ( z <= 480.0 || z >= 1270.0 ) return 0.0;
+        float e0 = smoothstep( 480.0, 550.0, z );
+        float e1 = 1.0 - smoothstep( 1195.0, 1270.0, z );
+        return e0 * e1 * ( sin( ( z - 480.0 ) / 132.0 ) * 64.0 + sin( ( z - 480.0 ) / 64.0 ) * 20.0 );
+      }
+
+      float gDecodeH( vec2 uv ) {
+        vec4 t = texture2D( uHeightTex, uv );
+        float v = ( t.r * 255.0 * 256.0 + t.g * 255.0 ) / 65535.0;
+        return -2.0 + v * 122.0;
+      }
+
+      float gSampleTerrainY( vec2 wp ) {
+        float gx = clamp( ( wp.x + 820.0 ) / 10.0, 0.0, 163.999 );
+        float gz = clamp( ( wp.y + 760.0 ) / 10.0, 0.0, 239.999 );
+        float ix0 = floor( gx );
+        float iz0 = floor( gz );
+        float fx = gx - ix0;
+        float fz = gz - iz0;
+        float h00 = gDecodeH( vec2( ( ix0 + 0.5 ) / 165.0, ( iz0 + 0.5 ) / 241.0 ) );
+        float h10 = gDecodeH( vec2( ( ix0 + 1.5 ) / 165.0, ( iz0 + 0.5 ) / 241.0 ) );
+        float h01 = gDecodeH( vec2( ( ix0 + 0.5 ) / 165.0, ( iz0 + 1.5 ) / 241.0 ) );
+        float h11 = gDecodeH( vec2( ( ix0 + 1.5 ) / 165.0, ( iz0 + 1.5 ) / 241.0 ) );
+        return mix( mix( h00, h10, fx ), mix( h01, h11, fx ), fz );
+      }
       `
     );
+
     shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
+      '#include <project_vertex>',
       `
-      #include <begin_vertex>
-      float gPin = clamp( position.y / 0.65, 0.0, 1.0 );
-      gPin = gPin * gPin;
-      float gPhase = 0.0;
+      vec2 gBaseOff = vec2( 0.0 );
       #ifdef USE_INSTANCING
-        gPhase = instanceMatrix[3][0] * 0.23 + instanceMatrix[3][2] * 0.19;
+        gBaseOff = vec2( instanceMatrix[3][0], instanceMatrix[3][2] );
       #endif
+      vec2 gRel = mod( gBaseOff - uPlayerXZ + 23.0, 46.0 ) - 23.0;
+      vec2 gWp = uPlayerXZ + gRel;
+      float gGroundY = gSampleTerrainY( gWp );
+
+      // Sanfter Rand-Fade (18..23m) + gemeinsame Aussparungs-Maske (Straße, Dorfplatz, Häuser, Wasser, Stadt)
+      float gMask = smoothstep( 23.0, 17.5, length( gRel ) );
+      if ( gGroundY < -0.10 ) gMask = 0.0;
+      if ( length( gWp ) < 402.0 ) gMask = 0.0;
+      if ( gWp.y > 394.0 && gWp.y < 1388.0 && abs( gWp.x - gRoadCenterX( gWp.y ) ) < 3.65 ) gMask = 0.0;
+      if ( length( gWp - vec2( 0.0, 1352.0 ) ) < 11.2 ) gMask = 0.0;
+      if ( abs( gWp.y - 840.0 ) < 14.5 ) gMask = 0.0;
+      if ( length( gWp - vec2( -48.0, 1362.0 ) ) < 29.2 ) gMask = 0.0;
+      if ( gWp.x > -28.5 && gWp.x < -16.5 && abs( gWp.y - 1362.0 ) < 2.6 ) gMask = 0.0;
+      for ( int ei = 0; ei < 14; ei++ ) {
+        vec2 ed = gWp - uGrassExcl[ei].xy;
+        if ( dot( ed, ed ) < uGrassExcl[ei].z ) gMask = 0.0;
+      }
+
+      vec3 gLocalPos = transformed;
+      float gPin = clamp( gLocalPos.y / 0.65, 0.0, 1.0 );
+      gPin = gPin * gPin;
+      #ifdef USE_INSTANCING
+        gLocalPos = mat3( instanceMatrix ) * gLocalPos;
+      #endif
+      float gPhase = gWp.x * 0.23 + gWp.y * 0.19;
       float gWind = sin( uGrassTime * 1.85 + gPhase ) * 0.11 + sin( uGrassTime * 3.3 + gPhase * 1.7 ) * 0.04;
-      transformed.x += gWind * gPin;
-      transformed.z += gWind * 0.55 * gPin;
+      gLocalPos.x += gWind * gPin;
+      gLocalPos.z += gWind * 0.55 * gPin;
+      gLocalPos *= gMask;
+
+      vec4 mvPosition = modelViewMatrix * vec4( gLocalPos + vec3( gWp.x, gGroundY - 0.04, gWp.y ), 1.0 );
+      gl_Position = projectionMatrix * mvPosition;
       `
     );
   };
-  const grassMeshes = addCompactSmallPropMesh(grassTuftGeo, grassTuftMat, grassInsts, true);
-  if (grassMeshes.forestMesh) grassMeshes.forestMesh.userData.noMerge = true;
-  if (grassMeshes.cityMesh) grassMeshes.cityMesh.userData.noMerge = true;
+
+  const grassFieldMesh = new THREE.InstancedMesh(grassTuftGeo, grassTuftMat, GRASS_COUNT_HIGH);
+  grassFieldMesh.count = GRASS_COUNT_MED;
+  grassFieldMesh.frustumCulled = false; // Pflicht für GPU-Wrap-Around!
+  grassFieldMesh.castShadow = false;
+  grassFieldMesh.receiveShadow = false;
+  grassFieldMesh.userData.noMerge = true;
+  grassFieldMesh.userData.noFrustumCull = true;
+  {
+    const gDummy = new THREE.Object3D();
+    const gCol = new THREE.Color();
+    for (let i = 0; i < GRASS_COUNT_HIGH; i++) {
+      const it = grassOffsets[i];
+      gDummy.position.set(it.ox, 0, it.oz);
+      gDummy.rotation.set(0, it.ry, 0);
+      gDummy.scale.set(it.sx, it.sy, it.sz);
+      gDummy.updateMatrix();
+      grassFieldMesh.setMatrixAt(i, gDummy.matrix);
+      gCol.setHex(it.col);
+      grassFieldMesh.setColorAt(i, gCol);
+    }
+    grassFieldMesh.instanceMatrix.needsUpdate = true;
+    if (grassFieldMesh.instanceColor) grassFieldMesh.instanceColor.needsUpdate = true;
+  }
+  worldGroup.add(grassFieldMesh);
 
   // =========================================================================
   // 10. 37 VRM-NPCs (MITTELALTER-GEWÄNDER, GRÖSSEN- & STATUR-VIELFALT)
@@ -5540,6 +5722,8 @@ export function buildWorld(): WorldData {
     sparkMesh.count = quality === 'high' ? maxSparks : Math.floor(maxSparks * 0.55);
     godRayMesh.visible = quality !== 'low';
     godRayMesh.count = quality === 'high' ? maxGodRays : Math.ceil(maxGodRays * 0.65);
+    grassFieldMesh.count =
+      quality === 'high' ? GRASS_COUNT_HIGH : quality === 'medium' ? GRASS_COUNT_MED : GRASS_COUNT_LOW;
   };
 
   const tmpDummy = new THREE.Object3D();
@@ -5556,6 +5740,8 @@ export function buildWorld(): WorldData {
 
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
+    grassPlayerUniform.value.set(px, pz);
+    grassFieldMesh.visible = pz > 375;
 
     // 0. Animiertes Dorf-Lagerfeuer (Flammen-Planes, Funken-Partikel & PointLight-Distanz-Toggle < 45m)
     {
@@ -5835,7 +6021,9 @@ export function buildWorld(): WorldData {
   let totalMeshNodes = 0;
   worldGroup.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
-      obj.frustumCulled = true;
+      if (!obj.userData?.noFrustumCull) {
+        obj.frustumCulled = true;
+      }
       obj.castShadow = false;
       obj.receiveShadow = false;
       totalMeshNodes += 1;
@@ -5853,6 +6041,8 @@ export function buildWorld(): WorldData {
   return {
     worldGroup,
     colliders,
+    trunkColliders,
+    orientedColliders,
     heightZones,
     walkableMeshes,
     cameraObstacleMeshes,

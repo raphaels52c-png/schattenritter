@@ -2881,22 +2881,111 @@ export class SchattenritterEngine {
   private resolvePlayerCollisions(x: number, y: number, z: number, radius: number) {
     let rx = x;
     let rz = z;
-    for (const c of this.world.colliders) {
-      if (c.disabled) continue;
-      if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
-      const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
-      const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
-      const dx = rx - closestX;
-      const dz = rz - closestZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < radius * radius) {
-        const dist = Math.sqrt(distSq);
-        if (dist > 0.0001) {
-          const push = radius - dist;
-          rx += (dx / dist) * push;
-          rz += (dz / dist) * push;
-        } else {
-          rz += radius;
+    const radSq = radius * radius;
+    const colliders = this.world.colliders;
+    const oriented = this.world.orientedColliders;
+    const trunks = this.world.trunkColliders;
+
+    for (let pass = 0; pass < 3; pass++) {
+      // 1. Achsenparallele Box-Collider (mit echter Shortest-Axis-Auflösung statt blindem rz += radius!)
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.disabled) continue;
+        if (y >= c.maxY - 0.18 || y + 1.85 <= c.minY) continue;
+        const closestX = THREE.MathUtils.clamp(rx, c.minX, c.maxX);
+        const closestZ = THREE.MathUtils.clamp(rz, c.minZ, c.maxZ);
+        const dx = rx - closestX;
+        const dz = rz - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radSq) {
+          if (distSq > 0.000001) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            rx += (dx / dist) * push;
+            rz += (dz / dist) * push;
+          } else {
+            const dMinX = rx - c.minX;
+            const dMaxX = c.maxX - rx;
+            const dMinZ = rz - c.minZ;
+            const dMaxZ = c.maxZ - rz;
+            const minD = Math.min(dMinX, dMaxX, dMinZ, dMaxZ);
+            if (minD === dMinX) rx = c.minX - radius;
+            else if (minD === dMaxX) rx = c.maxX + radius;
+            else if (minD === dMinZ) rz = c.minZ - radius;
+            else rz = c.maxZ + radius;
+          }
+        }
+      }
+
+      // 2. Gedrehte OBB-Collider (Dorf-Hütten & Brückengeländer — keine unsichtbaren AABB-Ecken!)
+      for (let i = 0; i < oriented.length; i++) {
+        const obb = oriented[i];
+        if (y >= obb.maxY - 0.18 || y + 1.85 <= obb.minY) continue;
+        const dx = rx - obb.cx;
+        const dz = rz - obb.cz;
+        const cosR = Math.cos(obb.rotY);
+        const sinR = Math.sin(obb.rotY);
+        const lx = dx * cosR - dz * sinR;
+        const lz = dx * sinR + dz * cosR;
+        const clx = THREE.MathUtils.clamp(lx, -obb.halfW, obb.halfW);
+        const clz = THREE.MathUtils.clamp(lz, -obb.halfD, obb.halfD);
+        const dlx = lx - clx;
+        const dlz = lz - clz;
+        const distSq = dlx * dlx + dlz * dlz;
+        if (distSq < radSq) {
+          let plx = 0;
+          let plz = 0;
+          if (distSq > 0.000001) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            plx = (dlx / dist) * push;
+            plz = (dlz / dist) * push;
+          } else {
+            const dMinX = lx + obb.halfW;
+            const dMaxX = obb.halfW - lx;
+            const dMinZ = lz + obb.halfD;
+            const dMaxZ = obb.halfD - lz;
+            const minD = Math.min(dMinX, dMaxX, dMinZ, dMaxZ);
+            if (minD === dMinX) plx = -dMinX - radius;
+            else if (minD === dMaxX) plx = dMaxX + radius;
+            else if (minD === dMinZ) plz = -dMinZ - radius;
+            else plz = dMaxZ + radius;
+          }
+          rx += plx * cosR + plz * sinR;
+          rz += -plx * sinR + plz * cosR;
+        }
+      }
+
+      // 3. Proportionale Baumstamm-Zylinder (Tannen & Eichen; Büsche bleiben begehbar!)
+      for (let i = 0; i < trunks.length; i++) {
+        const tc = trunks[i];
+        if (y >= tc.maxY - 0.18 || y + 1.85 <= tc.minY) continue;
+        const minR = tc.radius + radius;
+        const dx = rx - tc.x;
+        if (dx >= minR || dx <= -minR) continue;
+        const dz = rz - tc.z;
+        if (dz >= minR || dz <= -minR) continue;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minR * minR) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 0.0001) {
+            const push = minR - dist;
+            rx += (dx / dist) * push;
+            rz += (dz / dist) * push;
+          } else {
+            rz += minR;
+          }
+        }
+      }
+
+      // 4. Schloss-Ringwand Tier 2 (r = 75..79m) mit offener Süd-Treppen-Aussparung
+      if (y >= 9.0 && y < 19.2 && !(Math.abs(rx) <= 12.6 && rz > 65.0)) {
+        const r = Math.hypot(rx, rz);
+        const wallOuter = 79.4;
+        if (r > 70.0 && r < wallOuter) {
+          const inv = wallOuter / r;
+          rx *= inv;
+          rz *= inv;
         }
       }
     }
@@ -2910,6 +2999,25 @@ export class SchattenritterEngine {
       if (x > c.minX - margin && x < c.maxX + margin && z > c.minZ - margin && z < c.maxZ + margin) {
         return true;
       }
+    }
+    for (const obb of this.world.orientedColliders) {
+      if (y >= obb.maxY - 0.15 || y + 1.4 <= obb.minY) continue;
+      const dx = x - obb.cx;
+      const dz = z - obb.cz;
+      const cosR = Math.cos(obb.rotY);
+      const sinR = Math.sin(obb.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) < obb.halfW + margin && Math.abs(lz) < obb.halfD + margin) {
+        return true;
+      }
+    }
+    for (const tc of this.world.trunkColliders) {
+      if (y >= tc.maxY - 0.15 || y + 1.4 <= tc.minY) continue;
+      const r = tc.radius + margin;
+      const dx = x - tc.x;
+      const dz = z - tc.z;
+      if (dx * dx + dz * dz < r * r) return true;
     }
     return false;
   }

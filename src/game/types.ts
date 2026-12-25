@@ -38,6 +38,24 @@ export interface BoxCollider {
   disabled?: boolean;
 }
 
+export interface CylinderCollider {
+  x: number;
+  z: number;
+  radius: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface OrientedBoxCollider {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  rotY: number;
+  minY: number;
+  maxY: number;
+}
+
 export interface HeightZone {
   minX: number;
   maxX: number;
@@ -224,6 +242,8 @@ export interface RecruitmentPosterData {
 export interface WorldData {
   worldGroup: THREE.Group;
   colliders: BoxCollider[];
+  trunkColliders: CylinderCollider[];
+  orientedColliders: OrientedBoxCollider[];
   heightZones: HeightZone[];
   walkableMeshes: THREE.Object3D[];
   cameraObstacleMeshes: THREE.Object3D[];
