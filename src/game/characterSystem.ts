@@ -3233,11 +3233,16 @@ export function createPlainIronSword(): {
 // ---------------------------------------------------------------------------
 
 interface GenericBoneRig {
+  hips?: THREE.Bone;
   spine?: THREE.Bone;
+  chest?: THREE.Bone;
+  upperChest?: THREE.Bone;
+  head?: THREE.Bone;
   leftUpperArm?: THREE.Bone;
   rightUpperArm?: THREE.Bone;
   leftForeArm?: THREE.Bone;
   rightForeArm?: THREE.Bone;
+  leftHand?: THREE.Bone;
   rightHand?: THREE.Bone;
   leftThigh?: THREE.Bone;
   rightThigh?: THREE.Bone;
@@ -3460,12 +3465,14 @@ export class PlayerCharacterController {
   private mixer: THREE.AnimationMixer | null = null;
   private clipActions: {
     idle?: THREE.AnimationAction;
+    walk?: THREE.AnimationAction;
     run?: THREE.AnimationAction;
     attack?: THREE.AnimationAction;
     fallbackFirst?: THREE.AnimationAction;
   } = {};
   private currentClipAction: THREE.AnimationAction | null = null;
   private genericBoneRig: GenericBoneRig | null = null;
+  private genericModelScale = 1.0;
 
   private swordGroup: THREE.Group | null = null;
   private swordInHand = false;
@@ -3495,6 +3502,12 @@ export class PlayerCharacterController {
   public async initialize(): Promise<CharacterModelSource> {
     const gen = activeLoadGeneration;
     try {
+      const heroGlbOk = await this.tryLoadUrl(
+        resolveAssetUrl('assets/models/kael_hero_animated.glb'),
+        'Kael (Hero Mixamo GLB)'
+      );
+      if (heroGlbOk) return this.modelSource;
+
       const builtInOk = await this.tryLoadUrl(resolveAssetUrl('models/player.vrm'), 'Kael (Ritter-Knappe VRM)');
       if (builtInOk) return this.modelSource;
 
@@ -3592,32 +3605,58 @@ export class PlayerCharacterController {
     this.clipActions = {};
     this.currentClipAction = null;
     this.genericBoneRig = null;
+    this.genericModelScale = 1.0;
     this.swordGroup = null;
     this.swordInHand = false;
     this.visualRoot.clear();
   }
 
   private attachSwordToHip(): void {
-    if (!this.vrmRig || !this.swordGroup) return;
-    this.vrmRig.attachToHips(this.swordGroup);
-    const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
-    const f = isVRM0 ? -1 : 1;
-    this.swordGroup.position.set(f * 0.228, -0.04, f * 0.025);
-    this.swordGroup.rotation.set(
-      isVRM0 ? Math.PI * 0.81 : -Math.PI * 0.81,
-      isVRM0 ? -0.26 : 0.26,
-      isVRM0 ? -0.34 : 0.34
-    );
-    this.swordInHand = false;
+    if (!this.swordGroup) return;
+    if (this.vrmRig) {
+      this.vrmRig.attachToHips(this.swordGroup);
+      const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
+      const f = isVRM0 ? -1 : 1;
+      this.swordGroup.position.set(f * 0.228, -0.04, f * 0.025);
+      this.swordGroup.rotation.set(
+        isVRM0 ? Math.PI * 0.81 : -Math.PI * 0.81,
+        isVRM0 ? -0.26 : 0.26,
+        isVRM0 ? -0.34 : 0.34
+      );
+      this.swordGroup.scale.setScalar(1.0);
+      this.swordInHand = false;
+      return;
+    }
+    if (this.genericBoneRig?.hips) {
+      this.genericBoneRig.hips.add(this.swordGroup);
+      const inv = 1 / Math.max(0.001, this.genericModelScale);
+      this.swordGroup.scale.setScalar(inv);
+      this.swordGroup.position.set(0.17 * inv, -0.04 * inv, 0.02 * inv);
+      this.swordGroup.rotation.set(-Math.PI * 0.78, 0.22, 0.28);
+      this.swordInHand = false;
+    }
   }
 
   private attachSwordToHand(): void {
-    if (!this.vrmRig || !this.swordGroup) return;
-    this.vrmRig.attachToRightHand(this.swordGroup);
-    const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
-    this.swordGroup.position.set(isVRM0 ? 0.064 : -0.064, -0.028, isVRM0 ? 0.002 : -0.002);
-    this.swordGroup.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, isVRM0 ? -Math.PI * 0.1 : Math.PI * 0.1);
-    this.swordInHand = true;
+    if (!this.swordGroup) return;
+    if (this.vrmRig) {
+      this.vrmRig.attachToRightHand(this.swordGroup);
+      const isVRM0 = this.vrmRig.vrm.meta?.metaVersion === '0';
+      this.swordGroup.position.set(isVRM0 ? 0.064 : -0.064, -0.028, isVRM0 ? 0.002 : -0.002);
+      this.swordGroup.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, isVRM0 ? -Math.PI * 0.1 : Math.PI * 0.1);
+      this.swordGroup.scale.setScalar(1.0);
+      this.swordInHand = true;
+      return;
+    }
+    if (this.genericBoneRig?.rightHand) {
+      this.genericBoneRig.rightHand.add(this.swordGroup);
+      const inv = 1 / Math.max(0.001, this.genericModelScale);
+      this.swordGroup.scale.setScalar(inv);
+      // Mixamo RightHand (No Fingers): +Y entlang Handfläche, +X vorwärts (Daumenseite), +Z Handinnenfläche
+      this.swordGroup.position.set(0.005 * inv, 0.085 * inv, 0.032 * inv);
+      this.swordGroup.rotation.set(0.18, 0, -Math.PI * 0.48);
+      this.swordInHand = true;
+    }
   }
 
   private setupGenericGLB(gltf: GLTF, label: string, isCustom: boolean): void {
@@ -3658,9 +3697,10 @@ export class PlayerCharacterController {
     const box = new THREE.Box3().setFromObject(model);
     const size = new THREE.Vector3();
     box.getSize(size);
-    const scale = size.y > 0.01 ? 1.88 / size.y : 1.0;
+    const scale = size.y > 0.01 ? 1.9 / size.y : 1.0;
     model.scale.setScalar(scale);
     model.updateMatrixWorld(true);
+    this.genericModelScale = scale;
 
     const scaledBox = new THREE.Box3().setFromObject(model);
     const center = new THREE.Vector3();
@@ -3671,54 +3711,66 @@ export class PlayerCharacterController {
     this.modelSource = isCustom ? 'custom' : 'glb';
     this.modelName = label;
 
-    if (gltf.animations && gltf.animations.length > 0) {
+    // Knochen-Rig immer sammeln (auch mit Clips!), damit Sockets (RightHand, Hips, Head, Chest, LeftHand) funktionieren
+    const bones: THREE.Bone[] = [];
+    model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) bones.push(o as THREE.Bone);
+    });
+    const hasClips = Boolean(gltf.animations && gltf.animations.length > 0);
+    if (bones.length > 0) {
+      const find = (re: RegExp) => bones.find((b) => re.test(b.name));
+      const rig: GenericBoneRig = {
+        hips: find(/hips|pelvis/i),
+        spine: find(/spine(?![12])|waist/i),
+        chest: find(/spine1|chest(?!.*upper)/i),
+        upperChest: find(/spine2|upper.?chest/i),
+        head: find(/head(?!.*end|.*top)/i),
+        leftUpperArm: find(/(left|l[._-]).*(upper.?arm|arm$)/i),
+        rightUpperArm: find(/(right|r[._-]).*(upper.?arm|arm$)/i),
+        leftForeArm: find(/(left|l[._-]).*(fore.?arm|lower.?arm)/i),
+        rightForeArm: find(/(right|r[._-]).*(fore.?arm|lower.?arm)/i),
+        leftHand: find(/(left|l[._-]).*hand(?!.*thumb|.*index|.*middle|.*ring|.*pinky|.*end)/i),
+        rightHand: find(/(right|r[._-]).*hand(?!.*thumb|.*index|.*middle|.*ring|.*pinky|.*end)/i),
+        leftThigh: find(/(left|l[._-]).*(up.?leg|thigh)/i),
+        rightThigh: find(/(right|r[._-]).*(up.?leg|thigh)/i),
+        leftShin: find(/(left|l[._-]).*(leg$|shin|calf)/i),
+        rightShin: find(/(right|r[._-]).*(leg$|shin|calf)/i),
+        restRotations: new Map(),
+      };
+      if (!hasClips) {
+        if (rig.leftUpperArm) rig.leftUpperArm.rotation.z -= 1.18;
+        if (rig.rightUpperArm) rig.rightUpperArm.rotation.z += 1.18;
+      }
+      for (const b of bones) rig.restRotations.set(b, b.rotation.clone());
+      this.genericBoneRig = rig;
+    }
+
+    if (hasClips) {
       this.animationMode = 'clips';
       this.mixer = new THREE.AnimationMixer(model);
       for (const clip of gltf.animations) {
         const lower = clip.name.toLowerCase();
-        if (!this.clipActions.idle && /idle|stand|breath|wait/.test(lower)) this.clipActions.idle = this.mixer.clipAction(clip);
-        else if (!this.clipActions.run && /run|walk|jog|move|sprint/.test(lower)) this.clipActions.run = this.mixer.clipAction(clip);
-        else if (!this.clipActions.attack && /attack|slash|swing|sword|hit|combo/.test(lower)) this.clipActions.attack = this.mixer.clipAction(clip);
+        if (!this.clipActions.idle && /^idle$|idle|stand|breath|wait/.test(lower)) this.clipActions.idle = this.mixer.clipAction(clip);
+        else if (!this.clipActions.walk && /^walk$|walk/.test(lower)) this.clipActions.walk = this.mixer.clipAction(clip);
+        else if (!this.clipActions.run && /^run$|run|sprint|jog/.test(lower)) this.clipActions.run = this.mixer.clipAction(clip);
+        else if (!this.clipActions.attack && /^attack$|attack|slash|swing|sword|hit|combo/.test(lower)) this.clipActions.attack = this.mixer.clipAction(clip);
       }
       this.clipActions.fallbackFirst = this.mixer.clipAction(gltf.animations[0]);
       const startAction = this.clipActions.idle ?? this.clipActions.fallbackFirst;
       startAction.play();
       this.currentClipAction = startAction;
+    } else if (this.genericBoneRig) {
+      this.animationMode = 'bones';
     } else {
-      const bones: THREE.Bone[] = [];
-      model.traverse((o) => {
-        if ((o as THREE.Bone).isBone) bones.push(o as THREE.Bone);
-      });
-      if (bones.length > 0) {
-        const find = (re: RegExp) => bones.find((b) => re.test(b.name));
-        const rig: GenericBoneRig = {
-          spine: find(/spine(?!2)|waist/i),
-          leftUpperArm: find(/(left|l[._-]).*(upper.?arm|arm$)/i),
-          rightUpperArm: find(/(right|r[._-]).*(upper.?arm|arm$)/i),
-          leftForeArm: find(/(left|l[._-]).*(fore.?arm|lower.?arm)/i),
-          rightForeArm: find(/(right|r[._-]).*(fore.?arm|lower.?arm)/i),
-          rightHand: find(/(right|r[._-]).*hand/i),
-          leftThigh: find(/(left|l[._-]).*(up.?leg|thigh)/i),
-          rightThigh: find(/(right|r[._-]).*(up.?leg|thigh)/i),
-          leftShin: find(/(left|l[._-]).*(leg$|shin|calf)/i),
-          rightShin: find(/(right|r[._-]).*(leg$|shin|calf)/i),
-          restRotations: new Map(),
-        };
-        if (rig.leftUpperArm) rig.leftUpperArm.rotation.z -= 1.18;
-        if (rig.rightUpperArm) rig.rightUpperArm.rotation.z += 1.18;
-        for (const b of bones) rig.restRotations.set(b, b.rotation.clone());
-        this.genericBoneRig = rig;
-        this.animationMode = 'bones';
-      } else {
-        this.animationMode = 'procedural';
-      }
+      this.animationMode = 'procedural';
     }
 
     const sword = createPlainIronSword();
     this.swordGroup = sword.group;
-    if (this.genericBoneRig?.rightHand) {
-      this.swordGroup.scale.setScalar(1 / scale);
-      this.genericBoneRig.rightHand.add(this.swordGroup);
+    if (this.genericBoneRig?.hips) {
+      this.attachSwordToHip();
+    } else if (this.genericBoneRig?.rightHand) {
+      this.attachSwordToHand();
     } else {
       this.swordGroup.position.set(0.32, 0.92, 0.22);
       this.visualRoot.add(this.swordGroup);
@@ -3962,12 +4014,40 @@ export class PlayerCharacterController {
 
       this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking || isSkill, isGrounded, isHovering);
     } else if (this.animationMode === 'clips' && this.mixer) {
+      if (this.genericBoneRig) {
+        if (isAttacking || isSkill || hasAmbushBuff) {
+          this.combatStanceTimer = 3.0;
+          if (!this.swordInHand) this.attachSwordToHand();
+        } else if (this.combatStanceTimer > 0) {
+          this.combatStanceTimer = Math.max(0, this.combatStanceTimer - dt);
+          if (this.combatStanceTimer <= 0 && this.swordInHand) {
+            this.attachSwordToHip();
+          }
+        }
+      }
+
+      const targetBankZ =
+        (isGrounded || isHovering) && !isAttacking && !isSkill
+          ? -turnLean * (isHovering ? 0.68 : isSprinting ? 0.54 : 0.4)
+          : 0;
+      this.visualRoot.rotation.z = THREE.MathUtils.lerp(this.visualRoot.rotation.z, targetBankZ, Math.min(1, dt * 10));
+      this.visualRoot.rotation.y = THREE.MathUtils.lerp(this.visualRoot.rotation.y, 0, Math.min(1, dt * 16));
+
       let desired = this.clipActions.idle ?? this.clipActions.fallbackFirst;
-      if ((isAttacking || isSkill) && this.clipActions.attack) desired = this.clipActions.attack;
-      else if (moveSpeedNormalized > 0.12 && this.clipActions.run) desired = this.clipActions.run;
+      if ((isAttacking || isSkill) && this.clipActions.attack) {
+        desired = this.clipActions.attack;
+      } else if (moveSpeedNormalized > 0.12) {
+        if (isSprinting || moveSpeedNormalized > 0.68) {
+          desired = this.clipActions.run ?? this.clipActions.walk ?? desired;
+        } else {
+          desired = this.clipActions.walk ?? this.clipActions.run ?? desired;
+        }
+      }
+
       if (desired && desired !== this.currentClipAction) {
-        desired.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
-        if (this.currentClipAction) this.currentClipAction.crossFadeTo(desired, 0.16, false);
+        const fadeDur = 0.18;
+        if (this.currentClipAction) this.currentClipAction.fadeOut(fadeDur);
+        desired.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(fadeDur).play();
         this.currentClipAction = desired;
       }
       this.mixer.update(dt);
