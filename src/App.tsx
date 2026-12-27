@@ -5,6 +5,7 @@ import type { HUDState, InventoryItemId } from './game/types';
 
 const INITIAL_HUD: HUDState = {
   gamePhase: 'title',
+  saveSummary: null,
   cutscene: null,
   tutorialBanner: null,
   playerName: 'Kael',
@@ -136,6 +137,7 @@ export const App: React.FC = () => {
         hud={hud}
         isDraggingFile={isDraggingFile}
         onStartPrologue={() => engineRef.current?.startPrologue()}
+        onContinueSave={() => engineRef.current?.continueSavedGame()}
         onStartFreeMode={() => engineRef.current?.startFreeMode()}
         onSkipCutscene={() => engineRef.current?.skipCutscene()}
         onReturnToTitle={() => engineRef.current?.returnToTitle()}

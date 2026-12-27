@@ -5,6 +5,7 @@ interface GameHUDProps {
   hud: HUDState;
   isDraggingFile: boolean;
   onStartPrologue: () => void;
+  onContinueSave: () => void;
   onStartFreeMode: () => void;
   onSkipCutscene: () => void;
   onReturnToTitle: () => void;
@@ -128,6 +129,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   isDraggingFile,
   onStartPrologue,
+  onContinueSave,
   onStartFreeMode,
   onSkipCutscene,
   onReturnToTitle,
@@ -261,23 +263,59 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </p>
 
           <div className="mt-8 flex flex-col items-center gap-3.5 sm:flex-row">
-            <button
-              type="button"
-              onClick={onStartPrologue}
-              className="obsidian-frame group relative cursor-pointer px-10 py-4 transition duration-200 hover:scale-[1.03] hover:brightness-115"
-            >
-              <CornerFiligree color="border-amber-300" />
-              <div className="flex items-center gap-3">
-                <span className="text-amber-300 transition group-hover:rotate-45">✦</span>
-                <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-100 uppercase">
-                  Spiel starten
-                </span>
-                <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
-              </div>
-              <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
-                Mit Intro-Cutscene, Prolog & Dark-Fantasy-Soundscape
-              </div>
-            </button>
+            {hud.saveSummary ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onContinueSave}
+                  className="obsidian-frame group relative cursor-pointer px-10 py-4 transition duration-200 hover:scale-[1.03] hover:brightness-115"
+                >
+                  <CornerFiligree color="border-amber-300" />
+                  <div className="flex items-center gap-3">
+                    <span className="text-amber-300 transition group-hover:rotate-45">✦</span>
+                    <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-100 uppercase">
+                      Fortsetzen
+                    </span>
+                    <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
+                  </div>
+                  <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
+                    Lv. {hud.saveSummary.level} · {hud.saveSummary.region}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onStartPrologue}
+                  className="obsidian-frame relative cursor-pointer px-6 py-3.5 opacity-90 transition hover:opacity-100 hover:brightness-115"
+                >
+                  <CornerFiligree color="border-amber-400/60" />
+                  <div className="font-display text-xs font-bold tracking-[0.18em] text-amber-200 uppercase">
+                    Neues Spiel
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-amber-100/65">
+                    Speicherstand überschreiben
+                  </div>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onStartPrologue}
+                className="obsidian-frame group relative cursor-pointer px-10 py-4 transition duration-200 hover:scale-[1.03] hover:brightness-115"
+              >
+                <CornerFiligree color="border-amber-300" />
+                <div className="flex items-center gap-3">
+                  <span className="text-amber-300 transition group-hover:rotate-45">✦</span>
+                  <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-100 uppercase">
+                    Spiel starten
+                  </span>
+                  <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
+                </div>
+                <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
+                  Mit Intro-Cutscene, Prolog & Dark-Fantasy-Soundscape
+                </div>
+              </button>
+            )}
 
             <button
               type="button"

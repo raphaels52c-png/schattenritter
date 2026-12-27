@@ -4756,11 +4756,17 @@ export function buildWorld(): WorldData {
       return 0.93 + t * 0.13; // 0.93–1.06× Variation
     };
 
-    const attachNpcProps = (attachToRightHand: (obj: THREE.Object3D) => void, isVRM0: boolean) => {
+    const attachNpcProps = (attachToRightHand: (obj: THREE.Object3D) => void, isVRM0: boolean, isMixamoGLB = false) => {
       if (cfg.hasHalberd) {
         const pole = new THREE.Group();
-        pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
-        pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        if (isMixamoGLB) {
+          // Mixamo RightHand (No Fingers): +Y entlang Handfläche, +X Daumenseite, +Z Handinnenfläche
+          pole.position.set(0.005, 0.085, 0.032);
+          pole.rotation.set(0.15, 0, -Math.PI * 0.48);
+        } else {
+          pole.position.set(isVRM0 ? 0.04 : -0.04, -0.02, 0.02);
+          pole.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        }
         const shaft = new THREE.Mesh(
           createSculptedProfileGeometry(
             [
@@ -4786,8 +4792,13 @@ export function buildWorld(): WorldData {
         attachToRightHand(pole);
       } else if (cfg.hasHammer) {
         const ham = new THREE.Group();
-        ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
-        ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        if (isMixamoGLB) {
+          ham.position.set(0.005, 0.085, 0.032);
+          ham.rotation.set(0.15, 0, -Math.PI * 0.48);
+        } else {
+          ham.position.set(isVRM0 ? 0.04 : -0.04, -0.01, 0.02);
+          ham.rotation.set(isVRM0 ? -Math.PI * 0.5 : Math.PI * 0.5, 0, 0);
+        }
         const handle = new THREE.Mesh(
           createSculptedProfileGeometry(
             [
@@ -4881,7 +4892,7 @@ export function buildWorld(): WorldData {
           rig.setShadowCasting(false);
           group.add(rig.wrapper);
           npcData.setShadowCasting = rig.setShadowCasting;
-          attachNpcProps(rig.attachToRightHand, false);
+          attachNpcProps(rig.attachToRightHand, false, true);
           npcData.animator = rig.animator;
         });
         return;

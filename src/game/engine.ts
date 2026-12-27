@@ -10,6 +10,7 @@ import { AudioManager, type BgmZone } from './audioManager';
 import { beginNewVRMGeneration, PlayerCharacterController } from './characterSystem';
 import { CombatAndVFXSystem, type PlayerHitEvent } from './combatSystem';
 import { CutsceneDirector } from './cutsceneSystem';
+import { clearGameState, loadGameState, saveGameState } from './saveSystem';
 import { buildWorld } from './worldBuilder';
 import type {
   ActiveDialogue,
@@ -29,6 +30,7 @@ import type {
   NPCDialogueLine,
   PlayerUpgrades,
   QuestState,
+  SaveSummaryHUD,
   SkillSlotHUD,
   StoryChapterSummary,
   StoryStepId,
@@ -144,6 +146,10 @@ export class SchattenritterEngine {
   private moveMode: 'idle' | 'walk' | 'run' | 'sprint' | 'hover' = 'idle';
   private isHoverMode = false;
   private hoverWispAccum = 0;
+  private saveSummary: SaveSummaryHUD | null = null;
+  private autoSaveTimer = 0;
+  private readonly lastSafePos = new THREE.Vector3(0, 0, 1364);
+  private lastSafeYaw = Math.PI;
   private colliderDebugEnabled = false;
   private colliderDebugGroup: THREE.Group | null = null;
 
@@ -329,6 +335,7 @@ export class SchattenritterEngine {
       );
       if (destroyed) {
         this.showToast('Waldverhau zerschmettert! Der Weg durch den Tannenwald ist frei!');
+        this.persistAutoSave();
         this.emitHUD();
       }
     });
@@ -373,6 +380,7 @@ export class SchattenritterEngine {
 
     // Initiales Medium-Grafikpreset anwenden
     this.setGraphicsQuality('medium', true);
+    this.refreshSaveSummary();
 
     this.bindEvents();
     this.start();
@@ -391,9 +399,131 @@ export class SchattenritterEngine {
   // Öffentliche Steuerungs-API für React HUD
   // -------------------------------------------------------------------------
 
+  private refreshSaveSummary(): void {
+    const existing = loadGameState(STORY_STEP_ORDER);
+    this.saveSummary = existing
+      ? { level: existing.level, region: existing.regionName, savedAt: existing.savedAt }
+      : null;
+  }
+
+  private persistAutoSave(): void {
+    if (this.gamePhase !== 'playing') return;
+    const pos = this.isGrounded && !this.isHoverMode && this.hp > 0 ? this.playerPos : this.lastSafePos;
+    const yaw = this.isGrounded && !this.isHoverMode && this.hp > 0 ? this.playerYaw : this.lastSafeYaw;
+    const regionName = this.world.getRegionName(pos.x, pos.z);
+    const savedAt = Date.now();
+    saveGameState({
+      version: 1,
+      savedAt,
+      storyStep: this.storyStep,
+      safePos: { x: pos.x, y: pos.y, z: pos.z, yaw },
+      regionName,
+      hp: Math.max(1, Math.ceil(this.hp)),
+      maxHp: this.maxHp,
+      attackPower: this.attackPower,
+      shadowEnergy: Math.round(this.shadowEnergy),
+      maxShadowEnergy: this.maxShadowEnergy,
+      level: this.level,
+      xp: this.xp,
+      xpToNext: this.xpToNext,
+      gold: this.gold,
+      defeatedCount: this.defeatedCount,
+      scoutsDefeatedInCh2: this.scoutsDefeatedInCh2,
+      bossDefeated: this.bossDefeated,
+      visitedBridges: Array.from(this.visitedBridges),
+      upgrades: { ...this.upgrades },
+      inventory: this.inventory.filter((it) => it.count > 0).map((it) => ({ id: it.id, count: it.count })),
+      posterCollected: this.world.recruitmentPoster.collected,
+      barricadeDestroyed: this.world.barricade.destroyed,
+      prologueStats: { ...this.prologueStats },
+    });
+    this.saveSummary = { level: this.level, region: regionName, savedAt };
+  }
+
+  private handlePageSave = (): void => {
+    this.persistAutoSave();
+  };
+
+  public continueSavedGame(): void {
+    this.audio.unlock();
+    this.audio.playUiClick();
+    const save = loadGameState(STORY_STEP_ORDER);
+    if (!save) {
+      this.saveSummary = null;
+      this.showToast('Kein gültiger Speicherstand gefunden — neues Spiel startet.');
+      this.startPrologue();
+      return;
+    }
+
+    this.resetWorldForPrologue();
+    this.storyStep = save.storyStep;
+    this.hp = Math.max(1, Math.min(save.maxHp, save.hp));
+    this.maxHp = save.maxHp;
+    this.attackPower = save.attackPower;
+    this.shadowEnergy = Math.max(0, Math.min(save.maxShadowEnergy, save.shadowEnergy));
+    this.maxShadowEnergy = save.maxShadowEnergy;
+    this.level = save.level;
+    this.xp = save.xp;
+    this.xpToNext = save.xpToNext;
+    this.gold = save.gold;
+    this.defeatedCount = save.defeatedCount;
+    this.scoutsDefeatedInCh2 = save.scoutsDefeatedInCh2;
+    this.bossDefeated = save.bossDefeated;
+    this.visitedBridges.clear();
+    for (const bid of save.visitedBridges) this.visitedBridges.add(bid);
+    this.upgrades = { ...save.upgrades };
+    this.prologueStats = { ...save.prologueStats };
+    this.inventory = [];
+    for (const slot of save.inventory) {
+      this.addInventoryItem(slot.id, slot.count);
+    }
+
+    this.world.recruitmentPoster.collected = save.posterCollected;
+    if (save.barricadeDestroyed && !this.world.barricade.destroyed) {
+      this.world.barricade.takeDamage(this.world.barricade.maxHp + 100);
+    }
+
+    const groundY = this.world.getGroundHeight(save.safePos.x, save.safePos.z);
+    this.playerPos.set(save.safePos.x, groundY, save.safePos.z);
+    this.lastSafePos.copy(this.playerPos);
+    this.playerYaw = save.safePos.yaw;
+    this.lastSafeYaw = save.safePos.yaw;
+    this.targetCamYaw = save.safePos.yaw - Math.PI;
+    this.camYaw = this.targetCamYaw;
+    this.playerVel.set(0, 0, 0);
+    this.isGrounded = true;
+    this.wasGrounded = true;
+    this.isHoverMode = false;
+    this.autoSaveTimer = 0;
+
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = true;
+    this.player.setHelmVisible(true);
+    this.world.kaelHut.setEra('kael');
+    this.world.kaelHut.setDoorOpen(true);
+    this.world.kaelHut.tableHelmProp.visible = false;
+
+    this.cutscene.setTitleEmbersVisible(false);
+    this.cutsceneHUD = null;
+    this.gamePhase = 'playing';
+
+    const mood: AtmosphereMood = this.playerPos.z > 1288 ? 'village' : this.playerPos.z > 505 ? 'forest' : 'city';
+    this.skyRig.setAtmosphereMood(mood, 0);
+    this.currentMood = mood;
+    this.audio.setMusicZone(mood as BgmZone);
+    this.saveSummary = { level: save.level, region: save.regionName, savedAt: save.savedAt };
+    this.showToast(`Spielstand geladen: Lv. ${save.level} · ${save.regionName}`);
+    this.requestPointerLock();
+    this.emitHUD();
+  }
+
   public startPrologue(): void {
     this.audio.unlock();
     this.audio.playUiClick();
+    clearGameState();
+    this.saveSummary = null;
     this.resetWorldForPrologue();
     this.storyStep = 'prologue_leave_hut';
     this.gamePhase = 'intro_cutscene';
@@ -445,6 +575,7 @@ export class SchattenritterEngine {
   }
 
   public returnToTitle(): void {
+    this.persistAutoSave();
     this.audio.playUiClick();
     this.audio.stopSpeech();
     this.audio.setCombatActive(false);
@@ -670,6 +801,7 @@ export class SchattenritterEngine {
     }
 
     this.inventory = this.inventory.filter((it) => it.count > 0);
+    this.persistAutoSave();
     this.emitHUD();
   }
 
@@ -756,6 +888,7 @@ export class SchattenritterEngine {
       this.showToast(`Item erhalten: ${pickup.name} [I]`);
     }
     this.combat.spawnShadowBurst(pickup.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 10, true, false);
+    this.persistAutoSave();
     this.emitHUD();
   }
 
@@ -768,6 +901,7 @@ export class SchattenritterEngine {
     }
     if (this.storyStep === 'prologue_read_poster') {
       this.storyStep = 'prologue_forest_journey';
+      this.persistAutoSave();
       this.grantXP(35);
       this.audio.speak('Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.', 'kael', 'voice_poster');
     }
@@ -862,6 +996,9 @@ export class SchattenritterEngine {
     this.combat.spawnShockwave(this.playerPos.clone().setY(destY + 0.12), 3.4, 0x38bdf8);
 
     this.fastTravelOpen = false;
+    this.lastSafePos.copy(this.playerPos);
+    this.lastSafeYaw = this.playerYaw;
+    this.persistAutoSave();
     this.world.animatedObjects.updateEnvironment(this.worldElapsed, 0.016, this.playerPos);
     this.showToast(`Schnellreise: ${shrine.name}!`);
     this.emitHUD();
@@ -895,6 +1032,8 @@ export class SchattenritterEngine {
     window.addEventListener('blur', this.resetInputs);
     window.addEventListener('focus', this.resetInputs);
     window.addEventListener('pagehide', this.resetInputs);
+    window.addEventListener('pagehide', this.handlePageSave);
+    window.addEventListener('beforeunload', this.handlePageSave);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('wheel', this.handleWheel, { passive: false });
@@ -910,6 +1049,8 @@ export class SchattenritterEngine {
     window.removeEventListener('blur', this.resetInputs);
     window.removeEventListener('focus', this.resetInputs);
     window.removeEventListener('pagehide', this.resetInputs);
+    window.removeEventListener('pagehide', this.handlePageSave);
+    window.removeEventListener('beforeunload', this.handlePageSave);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('wheel', this.handleWheel);
@@ -1397,6 +1538,7 @@ export class SchattenritterEngine {
             this.storyStep = 'ch3_victory_return';
             this.showToast('BOSS BESIEGT: Schatten-Kommandant Vael! Kehre zu Aldric zurück!');
           }
+          this.persistAutoSave();
         } else {
           this.grantXP(h.zone === 'citadel' ? 52 : h.zone === 'bandits' ? 32 : 38);
           if (h.zone === 'bandits') {
@@ -1413,6 +1555,7 @@ export class SchattenritterEngine {
             if (this.scoutsDefeatedInCh2 >= 5) {
               this.storyStep = 'ch2_report_aldric';
               this.showToast('Alle 5 Schatten-Späher besiegt! Berichte Gildenführer Aldric.');
+              this.persistAutoSave();
             }
           }
         }
@@ -2165,6 +2308,7 @@ export class SchattenritterEngine {
       this.showToast('Schatten-Segen erhalten! +30 Max Schatten-Energie & +6 Angriff');
     }
 
+    this.persistAutoSave();
     this.closeDialogue();
   }
 
@@ -2187,6 +2331,7 @@ export class SchattenritterEngine {
       this.audio.playLevelUp();
       this.showToast(`LEVEL UP! Stufe ${this.level} (+25 HP, +4 ANG, +10 Energie)`);
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.15), 3.8, 0xfacc15);
+      this.persistAutoSave();
     }
   }
 
@@ -2334,6 +2479,15 @@ export class SchattenritterEngine {
     this.audio.setCombatActive(this.combat.isInCombat(this.playerPos));
 
     this.updatePlayer(actionDt, worldDt);
+    if (this.isGrounded && !this.isHoverMode && this.hp > 0) {
+      this.lastSafePos.copy(this.playerPos);
+      this.lastSafeYaw = this.playerYaw;
+    }
+    this.autoSaveTimer += rawDt;
+    if (this.autoSaveTimer >= 15.0) {
+      this.autoSaveTimer = 0;
+      this.persistAutoSave();
+    }
     this.updateStoryExplorationTriggers();
 
     // Kamera, Himmel & Sichtfeld-Frustum zuerst aktualisieren, damit Raycast & Frustum-Culling 0 Frame-Delay haben
@@ -2421,6 +2575,7 @@ export class SchattenritterEngine {
     // Prolog Schritt 1: Hütte verlassen -> Poster am Dorfplatz finden
     if (this.storyStep === 'prologue_leave_hut' && this.playerPos.z < 1372.5) {
       this.storyStep = 'prologue_read_poster';
+      this.persistAutoSave();
       this.showTutorial(
         'village_poster',
         'Dorf Aschenbach',
@@ -2493,6 +2648,7 @@ export class SchattenritterEngine {
           } else {
             this.showToast(`Brücke patrouilliert: ${bridge.label} (1/2) — überquere noch eine Brücke!`);
           }
+          this.persistAutoSave();
           this.emitHUD();
         }
       }
@@ -2507,6 +2663,7 @@ export class SchattenritterEngine {
       if (distCitadel < 32.0 && this.playerPos.y > 15.0) {
         this.storyStep = 'ch3_defeat_boss';
         this.showToast('Königlicher Burghof erreicht! Besiege Schatten-Kommandant Vael!');
+        this.persistAutoSave();
         this.emitHUD();
       }
     }
@@ -3649,6 +3806,7 @@ export class SchattenritterEngine {
 
     this.onHUDUpdate({
       gamePhase: this.gamePhase,
+      saveSummary: this.saveSummary,
       cutscene: this.cutsceneHUD ? { ...this.cutsceneHUD } : null,
       tutorialBanner: this.tutorialBanner ? { ...this.tutorialBanner } : null,
       playerName: 'Kael',

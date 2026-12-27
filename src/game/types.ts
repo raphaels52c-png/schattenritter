@@ -392,8 +392,15 @@ export interface PlayerUpgrades {
   guildAvailable: boolean;
 }
 
+export interface SaveSummaryHUD {
+  level: number;
+  region: string;
+  savedAt: number;
+}
+
 export interface HUDState {
   gamePhase: GamePhase;
+  saveSummary: SaveSummaryHUD | null;
   cutscene: CutsceneHUDState | null;
   tutorialBanner: TutorialBannerState | null;
   inventoryOpen: boolean;
