@@ -2845,6 +2845,14 @@ export class SchattenritterEngine {
       this.lastPlayerGroundY = groundY;
       const minHoverY = groundY + 0.55;
       let nextY = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, minHoverY, 210.0);
+      const hoverCeilY = this.getInteriorCeilingY(nextX, this.playerPos.y, nextZ);
+      if (hoverCeilY !== null) {
+        const maxHoverY = hoverCeilY - 1.95;
+        if (nextY > maxHoverY) {
+          nextY = Math.max(minHoverY, maxHoverY);
+          if (this.playerVel.y > 0) this.playerVel.y = 0;
+        }
+      }
       if (nextY <= minHoverY + 0.01 && this.playerVel.y < 0) {
         this.playerVel.y = 0;
       }
@@ -2968,6 +2976,16 @@ export class SchattenritterEngine {
     this.lastPlayerGroundY = groundY;
     let nextY = this.playerPos.y + this.playerVel.y * dt;
 
+    // Innenraum-Decken-Obergrenze: beim Springen sauber an der Decke anschlagen!
+    const ceilY = this.getInteriorCeilingY(nextX, this.playerPos.y, nextZ);
+    if (ceilY !== null) {
+      const maxRoomY = ceilY - 1.92;
+      if (nextY > maxRoomY) {
+        nextY = Math.max(groundY, maxRoomY);
+        if (this.playerVel.y > 0) this.playerVel.y = 0;
+      }
+    }
+
     // Bergab-Bodenhaftung: Beim Herabgehen über gewölbte Brücken, Kathedralen-Stufen & Zitadellen-Rampe
     // sofort sauber am Boden kleben statt in den Sprungzustand zu fallen!
     const canStepDown =
@@ -3064,6 +3082,24 @@ export class SchattenritterEngine {
       hasAmbushBuff: this.ambushBuffRemaining > 0,
       isSprinting: this.isSprintingNow,
     });
+  }
+
+  private getInteriorCeilingY(x: number, y: number, z: number): number | null {
+    const zones = this.world.ceilingZones;
+    for (let i = 0; i < zones.length; i++) {
+      const cz = zones[i];
+      if (y < cz.floorY - 0.5 || y > cz.ceilingY + 0.6) continue;
+      const dx = x - cz.cx;
+      const dz = z - cz.cz;
+      const cosR = Math.cos(cz.rotY);
+      const sinR = Math.sin(cz.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= cz.halfW && Math.abs(lz) <= cz.halfD) {
+        return cz.ceilingY;
+      }
+    }
+    return null;
   }
 
   private resolvePlayerCollisions(x: number, y: number, z: number, radius: number) {
@@ -3565,6 +3601,7 @@ export class SchattenritterEngine {
 
     const toCam = this.tmpVecA.subVectors(this.tmpCamDesired, this.tmpCamPivot);
     const fullDist = toCam.length();
+    const pivotCeilY = this.getInteriorCeilingY(this.tmpCamPivot.x, this.tmpCamPivot.y, this.tmpCamPivot.z);
     if (fullDist > 0.01) {
       toCam.divideScalar(fullDist);
       const ox = this.tmpCamPivot.x;
@@ -3578,6 +3615,12 @@ export class SchattenritterEngine {
       const invDz = Math.abs(dz) > 1e-6 ? 1 / dz : 1e6;
 
       let minHitDist = fullDist;
+      if (pivotCeilY !== null && dy > 0.01) {
+        const tCeil = (pivotCeilY - 0.24 - oy) / dy;
+        if (tCeil >= 0.08 && tCeil < minHitDist) {
+          minHitDist = tCeil;
+        }
+      }
       for (let i = 0; i < this.world.colliders.length; i++) {
         const c = this.world.colliders[i];
         if (c.disabled || c.maxY - c.minY < 1.2) continue;
@@ -3655,6 +3698,12 @@ export class SchattenritterEngine {
     }
     if (this.tmpCamDesired.y < this.lastCamGroundY + 0.45) {
       this.tmpCamDesired.y = this.lastCamGroundY + 0.45;
+    }
+    const camCeilY =
+      pivotCeilY ??
+      this.getInteriorCeilingY(this.tmpCamDesired.x, this.tmpCamDesired.y, this.tmpCamDesired.z);
+    if (camCeilY !== null && this.tmpCamDesired.y > camCeilY - 0.24) {
+      this.tmpCamDesired.y = camCeilY - 0.24;
     }
 
     if (this.cameraShake > 0.001) {

@@ -62,6 +62,10 @@ export interface InteractiveDoor {
   label: string;
   pivot: THREE.Group;
   interactPos: THREE.Vector3;
+  hingeX: number;
+  hingeZ: number;
+  baseYaw: number;
+  leafWidth: number;
   isOpen: boolean;
   closedAngle: number;
   openAngle: number;
@@ -69,6 +73,16 @@ export interface InteractiveDoor {
   targetAngle: number;
   collider: OrientedBoxCollider;
   setOpen: (open: boolean, immediate?: boolean) => void;
+}
+
+export interface InteriorCeilingZone {
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  rotY: number;
+  floorY: number;
+  ceilingY: number;
 }
 
 export interface HeightZone {
@@ -273,6 +287,7 @@ export interface WorldData {
   bossArenaRadius: number;
   kaelHut: KaelHutData;
   doors: InteractiveDoor[];
+  ceilingZones: InteriorCeilingZone[];
   recruitmentPoster: RecruitmentPosterData;
   barricade: DestructibleBarricade;
   pickups: WorldPickupItem[];

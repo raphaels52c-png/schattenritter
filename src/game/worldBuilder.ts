@@ -29,6 +29,7 @@ import type {
   GraphicsQuality,
   HeightZone,
   InteractiveDoor,
+  InteriorCeilingZone,
   InventoryItemId,
   KaelHutData,
   NPCData,
@@ -615,7 +616,21 @@ export function buildWorld(): WorldData {
   const trunkColliders: CylinderCollider[] = [];
   const orientedColliders: OrientedBoxCollider[] = [];
   const doors: InteractiveDoor[] = [];
+  const ceilingZones: InteriorCeilingZone[] = [];
   const villageHouseFootprints: { cx: number; cz: number; rotY: number; halfW: number; halfD: number }[] = [];
+
+  const syncDoorCollider = (d: InteractiveDoor): void => {
+    const worldYaw = d.baseYaw + d.currentAngle;
+    const halfLeaf = d.leafWidth * 0.5;
+    const isNearlyClosed = Math.abs(d.currentAngle - d.closedAngle) < 0.16;
+    d.collider.cx = d.hingeX + Math.cos(worldYaw) * halfLeaf;
+    d.collider.cz = d.hingeZ - Math.sin(worldYaw) * halfLeaf;
+    d.collider.rotY = worldYaw;
+    // Geschlossen: bündig überlappend an den Pfosten; offen: schlank am Holzblatt (Durchgang sauber frei!)
+    d.collider.halfW = isNearlyClosed ? halfLeaf + 0.08 : halfLeaf;
+    d.collider.halfD = isNearlyClosed ? 0.18 : 0.07;
+    d.collider.disabled = false;
+  };
   const grassExclusions: THREE.Vector4[] = [];
   const heightZones: HeightZone[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
@@ -2569,9 +2584,13 @@ export function buildWorld(): WorldData {
         label: t('interact_door_name'),
         pivot: houseDoorPivot,
         interactPos: new THREE.Vector3(interactX, houseBaseY + floorY, interactZ),
+        hingeX,
+        hingeZ,
+        baseYaw: vry,
+        leafWidth: doorW,
         isOpen: false,
         closedAngle: 0,
-        openAngle: 1.45,
+        openAngle: 1.48,
         currentAngle: 0,
         targetAngle: 0,
         collider: doorCollider,
@@ -2581,11 +2600,22 @@ export function buildWorld(): WorldData {
           if (immediate) {
             doorObj.currentAngle = doorObj.targetAngle;
             doorObj.pivot.rotation.y = doorObj.currentAngle;
-            doorObj.collider.disabled = Math.abs(doorObj.currentAngle - doorObj.closedAngle) > 0.55;
+            syncDoorCollider(doorObj);
           }
         },
       };
+      syncDoorCollider(doorObj);
       doors.push(doorObj);
+
+      ceilingZones.push({
+        cx: vx,
+        cz: vz,
+        halfW: halfW + 0.1,
+        halfD: halfD + 0.1,
+        rotY: vry,
+        floorY: houseBaseY + floorY,
+        ceilingY: houseBaseY + (isA ? 2.84 : 2.74) * sy,
+      });
 
       // Begehbare Innenraum-Bodenhöhe + sanfte Rampe über die Eingangsstufen
       const floorAbsY = houseBaseY + floorY;
@@ -3202,7 +3232,7 @@ export function buildWorld(): WorldData {
         rotY: 0,
         minY: 0.08,
         maxY: 2.75,
-        disabled: true,
+        disabled: false,
       };
       orientedColliders.push(kaelDoorCollider);
 
@@ -3211,6 +3241,10 @@ export function buildWorld(): WorldData {
         label: t('interact_door_name'),
         pivot: doorPivot,
         interactPos: new THREE.Vector3(hutX, 0.08, hutZ - 3.55),
+        hingeX: hutX - 1.14,
+        hingeZ: hutZ - 3.4,
+        baseYaw: 0,
+        leafWidth: 2.26,
         isOpen: true,
         closedAngle: 0,
         openAngle: -1.48,
@@ -3226,7 +3260,18 @@ export function buildWorld(): WorldData {
           }
         },
       };
+      syncDoorCollider(kaelDoor);
       doors.push(kaelDoor);
+
+      ceilingZones.push({
+        cx: hutX,
+        cz: hutZ,
+        halfW: 4.2,
+        halfD: 3.6,
+        rotY: 0,
+        floorY: 0.08,
+        ceilingY: 3.55,
+      });
 
       kaelHut = {
         center: new THREE.Vector3(hutX, 0.08, hutZ),
@@ -3244,10 +3289,10 @@ export function buildWorld(): WorldData {
         setDoorAngle: (radians: number) => {
           doorPivot.rotation.y = radians;
           kaelHut.doorOpen = Math.abs(radians) > 0.35;
-          kaelDoorCollider.disabled = Math.abs(radians) > 0.55;
           kaelDoor.currentAngle = radians;
           kaelDoor.targetAngle = radians;
           kaelDoor.isOpen = kaelHut.doorOpen;
+          syncDoorCollider(kaelDoor);
         },
         setDoorOpen: (open: boolean) => {
           kaelHut.setDoorAngle(open ? -1.48 : 0);
@@ -6405,8 +6450,11 @@ export function buildWorld(): WorldData {
         const d = doors[i];
         if (Math.abs(d.targetAngle - d.currentAngle) > 0.002) {
           d.currentAngle = THREE.MathUtils.lerp(d.currentAngle, d.targetAngle, doorLerp);
+          if (Math.abs(d.targetAngle - d.currentAngle) <= 0.002) {
+            d.currentAngle = d.targetAngle;
+          }
           d.pivot.rotation.y = d.currentAngle;
-          d.collider.disabled = Math.abs(d.currentAngle - d.closedAngle) > 0.55;
+          syncDoorCollider(d);
         }
       }
     }
@@ -6725,6 +6773,7 @@ export function buildWorld(): WorldData {
     bossArenaRadius: 26.0,
     kaelHut,
     doors,
+    ceilingZones,
     recruitmentPoster,
     barricade: destructibleBarricade,
     pickups: worldPickups,
