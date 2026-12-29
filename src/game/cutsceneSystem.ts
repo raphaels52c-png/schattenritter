@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
-import type { AudioManager } from './audioManager';
+import type { AudioManager, VoicePersona } from './audioManager';
 import {
   createSculptedProfileGeometry,
   loadVRMCharacterFromUrl,
@@ -31,6 +31,63 @@ const DEFAULT_CUTSCENE_HUD: CutsceneHUDState = {
   lightningFlash: 0,
   progress: 0,
 };
+
+interface CutsceneBeatSpec {
+  id: string;
+  voiceId: string;
+  persona: VoicePersona;
+  minDuration: number;
+  breathPause: number;
+}
+
+interface CutsceneBeatState {
+  index: number;
+  elapsed: number;
+  minDuration: number;
+  breathPause: number;
+  targetDuration: number;
+  voiceState: 'idle' | 'playing' | 'ended' | 'fallback';
+  voiceEndedAt: number | null;
+  started: boolean;
+}
+
+const INTRO_BEATS: readonly CutsceneBeatSpec[] = [
+  { id: 'act1', voiceId: 'voice_intro_1', persona: 'narrator', minDuration: 6.5, breathPause: 0.55 },
+  { id: 'act2_mother', voiceId: 'voice_intro_2', persona: 'mother', minDuration: 3.8, breathPause: 0.5 },
+  { id: 'act2_hide', voiceId: 'voice_intro_3', persona: 'father', minDuration: 3.6, breathPause: 0.5 },
+  { id: 'act3_whisper', voiceId: 'voice_intro_4', persona: 'kael', minDuration: 2.5, breathPause: 0.5 },
+  { id: 'act3_assault', voiceId: 'voice_intro_5', persona: 'intruder', minDuration: 6.0, breathPause: 0.5 },
+  { id: 'act3_search', voiceId: 'voice_intro_6', persona: 'intruder', minDuration: 5.5, breathPause: 0.5 },
+  { id: 'act4_timeskip', voiceId: 'voice_intro_7', persona: 'narrator', minDuration: 6.0, breathPause: 0.55 },
+  { id: 'act5_wake', voiceId: 'voice_intro_8', persona: 'kael', minDuration: 4.2, breathPause: 0.55 },
+  { id: 'act5_helm', voiceId: 'voice_intro_9', persona: 'kael', minDuration: 3.2, breathPause: 0.55 },
+];
+
+const FINALE_BEATS: readonly CutsceneBeatSpec[] = [
+  { id: 'fin_1', voiceId: 'voice_finale_1', persona: 'narrator', minDuration: 5.2, breathPause: 0.55 },
+  { id: 'fin_2', voiceId: 'voice_finale_2', persona: 'narrator', minDuration: 6.5, breathPause: 0.55 },
+];
+
+const INTRO_VOICE_IDS = INTRO_BEATS.map((b) => b.voiceId);
+const FINALE_VOICE_IDS = FINALE_BEATS.map((b) => b.voiceId);
+
+function estimateReadingDuration(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return THREE.MathUtils.clamp(1.8 + words / 2.6, 2.4, 9.0);
+}
+
+function createBeatState(spec: CutsceneBeatSpec, index: number): CutsceneBeatState {
+  return {
+    index,
+    elapsed: 0,
+    minDuration: spec.minDuration,
+    breathPause: spec.breathPause,
+    targetDuration: spec.minDuration,
+    voiceState: 'idle',
+    voiceEndedAt: null,
+    started: false,
+  };
+}
 
 function easeOutCubic(x: number): number {
   const t = THREE.MathUtils.clamp(x, 0, 1);
@@ -116,13 +173,14 @@ export class CutsceneDirector {
     intruderB: null,
   };
   private introSessionToken = 0;
+  private finaleSessionToken = 0;
   private introActorsReady = false;
   private introLoadingStarted = false;
   private introElapsed = 0;
-  private readonly introDuration = 41.0;
+  private introBeat: CutsceneBeatState = createBeatState(INTRO_BEATS[0]!, 0);
 
   private finaleElapsed = 0;
-  private readonly finaleDuration = 12.5;
+  private finaleBeat: CutsceneBeatState = createBeatState(FINALE_BEATS[0]!, 0);
   private lightningFlash = 0;
   private shakeIntensity = 0;
   private readonly triggeredCues = new Set<string>();
@@ -396,6 +454,7 @@ export class CutsceneDirector {
     this.emberGroup.visible = false;
     this.rainGroup.visible = false;
     this.introElapsed = 0;
+    this.introBeat = createBeatState(INTRO_BEATS[0]!, 0);
     this.lightningFlash = 0;
     this.shakeIntensity = 0;
     this.lastShotId = '';
@@ -412,6 +471,7 @@ export class CutsceneDirector {
     this.setAtmosphereMood('daylight', 0);
     this.audio.setMusicZone('intro_village');
     this.audio.stopSpeech();
+    void this.audio.preloadVoices(INTRO_VOICE_IDS);
 
     void Promise.all([
       loadVRMCharacterFromUrl('models/player.vrm', {
@@ -514,6 +574,56 @@ export class CutsceneDirector {
     fn();
   }
 
+  private startBeatVoice(
+    text: string,
+    spec: CutsceneBeatSpec,
+    beatIndex: number,
+    isFinale: boolean
+  ): void {
+    const state = isFinale ? this.finaleBeat : this.introBeat;
+    const expectedToken = isFinale ? this.finaleSessionToken : this.introSessionToken;
+    const isCurrent = (): boolean =>
+      (isFinale ? this.finaleSessionToken : this.introSessionToken) === expectedToken &&
+      (isFinale ? this.finaleBeat : this.introBeat).index === beatIndex;
+
+    state.started = true;
+    this.audio.speak(text, spec.persona, spec.voiceId, {
+      onStart: (durationSec) => {
+        if (!isCurrent()) return;
+        const active = isFinale ? this.finaleBeat : this.introBeat;
+        active.voiceState = 'playing';
+        active.targetDuration = Math.max(active.minDuration, durationSec + active.breathPause);
+      },
+      onEnd: (reason) => {
+        if (!isCurrent()) return;
+        const active = isFinale ? this.finaleBeat : this.introBeat;
+        if (reason === 'ended') {
+          active.voiceState = 'ended';
+          active.voiceEndedAt = active.elapsed;
+          active.targetDuration = Math.max(active.minDuration, active.elapsed + active.breathPause);
+        } else {
+          active.voiceState = 'fallback';
+          active.targetDuration = Math.max(
+            active.minDuration,
+            estimateReadingDuration(text) + active.breathPause
+          );
+        }
+      },
+    });
+  }
+
+  private isBeatComplete(state: CutsceneBeatState): boolean {
+    if (state.elapsed < state.minDuration) return false;
+    if (state.voiceState === 'ended') {
+      return state.elapsed >= (state.voiceEndedAt ?? state.elapsed) + state.breathPause;
+    }
+    if (state.voiceState === 'fallback') {
+      return state.elapsed >= state.targetDuration;
+    }
+    // Watchdog: verhindert Hängenbleiben falls Browser-Audio eingefroren ist
+    return state.elapsed >= state.targetDuration + 1.5;
+  }
+
   private poseActor(
     rig: VRMCharacterRig | null,
     x: number,
@@ -572,7 +682,13 @@ export class CutsceneDirector {
     }
 
     this.introElapsed += dt;
+    this.introBeat.elapsed += dt;
     const t = this.introElapsed;
+    const beat = this.introBeat;
+    const spec = INTRO_BEATS[beat.index]!;
+    const localT = beat.elapsed;
+    const beatP = THREE.MathUtils.clamp(localT / Math.max(0.1, beat.targetDuration), 0, 1);
+
     this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.1);
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.85);
     this.updateBladeBurst(dt);
@@ -601,7 +717,7 @@ export class CutsceneDirector {
     if (this.stormDoorLight) this.stormDoorLight.intensity = 0;
     if (this.lanternLight) this.lanternLight.intensity = 0;
 
-    if (t < 7.5) {
+    if (beat.index === 0) {
       // AKT 1: Behütete Kindheit vor dem Elternhaus im warmen Tageslicht
       this.setAtmosphereMood('daylight', dt, 0);
       this.rainGroup.visible = false;
@@ -613,8 +729,10 @@ export class CutsceneDirector {
 
       this.fireCue('act1_open', () => {
         this.audio.setMusicZone('intro_village');
-        this.audio.speak(subtitleText, 'narrator', 'voice_intro_1');
       });
+      if (!beat.started) {
+        this.startBeatVoice(subtitleText, spec, beat.index, false);
+      }
 
       const playAngle = t * 1.28;
       const kx = Math.sin(playAngle) * 2.15;
@@ -630,12 +748,12 @@ export class CutsceneDirector {
       this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
       this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
 
-      const camP = easeInOutCubic(t / 7.5);
+      const camP = easeInOutCubic(beatP);
       const camAngle = THREE.MathUtils.lerp(-0.42, 0.38, camP);
       this.camDesiredPos.set(Math.sin(camAngle) * 6.8, 1.92, hz - 13.8 + Math.cos(camAngle) * 1.4);
       this.camDesiredLook.set(kx * 0.4, 0.98, hz - 6.6);
       this.applySmoothCamera('act1', dt, camera, 5.5);
-    } else if (t < 14.5) {
+    } else if (beat.index === 1 || beat.index === 2) {
       // AKT 2: Plötzliches Unwetter, Flucht ins Haus & Verstecken im Holzkasten an der Südwand
       this.rainGroup.visible = true;
       this.world.kaelHut.setEra('parents');
@@ -653,14 +771,14 @@ export class CutsceneDirector {
       });
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
-      if (t < 11.1) {
+      if (beat.index === 1) {
         subtitleSpeaker = tr('speaker_mother');
         subtitleText = tr('cs_intro_2');
-        this.fireCue('act2_mother', () => {
-          this.audio.speak(subtitleText, 'mother', 'voice_intro_2');
-        });
-        const p = easeInOutCubic((t - 7.5) / 3.6);
-        const doorOpen = easeOutCubic(Math.min(1, (t - 7.5) / 0.8));
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
+        const p = easeInOutCubic(beatP);
+        const doorOpen = easeOutCubic(Math.min(1, localT / 0.8));
         this.world.kaelHut.setDoorAngle(-1.46 * doorOpen);
 
         const kx = THREE.MathUtils.lerp(0.5, -0.35, p);
@@ -677,9 +795,11 @@ export class CutsceneDirector {
         subtitleText = tr('cs_intro_3');
         this.fireCue('act2_hide', () => {
           this.audio.playCabinetCreak();
-          this.audio.speak(subtitleText, 'father', 'voice_intro_3');
         });
-        const p = THREE.MathUtils.clamp((t - 11.1) / 3.3, 0, 1);
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
+        const p = beatP;
         const cab = this.world.kaelHut.cabinetPos;
         const stepInP = easeInOutCubic(Math.min(1, p / 0.65));
         const kx = THREE.MathUtils.lerp(-0.35, cab.x, stepInP);
@@ -697,14 +817,14 @@ export class CutsceneDirector {
         }
 
         // Haustür schwingt wieder zu, bevor der Schlag folgt
-        const doorCloseP = THREE.MathUtils.clamp((t - 13.4) / 0.9, 0, 1);
+        const doorCloseP = THREE.MathUtils.clamp((p - 0.68) / 0.28, 0, 1);
         this.world.kaelHut.setDoorAngle(THREE.MathUtils.lerp(-1.46, 0, easeInOutCubic(doorCloseP)));
 
         this.camDesiredPos.set(1.45, 1.56, hz + 0.35);
         this.camDesiredLook.set(cab.x, 1.06, cab.z - 0.35);
         this.applySmoothCamera('act2_hide', dt, camera, 6.5);
       }
-    } else if (t < 27.5) {
+    } else if (beat.index === 3 || beat.index === 4 || beat.index === 5) {
       // AKT 3: First-Person-POV durch den vertikalen Kastenschlitz — freie Sicht auf Raummitte & Haustür!
       showCabinetSlit = true;
       this.rainGroup.visible = true;
@@ -726,169 +846,170 @@ export class CutsceneDirector {
       this.camDesiredPos.set(cab.x + swayX, cab.y + 0.98 + swayY, cab.z + 0.24);
       this.camDesiredLook.set(0.0, 1.14, hz - 1.6);
 
-      if (t < 16.0) {
+      if (beat.index === 3) {
         // Anspannende Stille vor dem Türtritt
         subtitleSpeaker = tr('speaker_kael_whisper');
         subtitleText = tr('cs_intro_4');
-        this.fireCue('act3_whisper', () => {
-          this.audio.speak(subtitleText, 'kael', 'voice_intro_4');
-        });
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
         this.world.kaelHut.setDoorAngle(0);
         this.poseActor(mother, -0.58, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
         this.poseActor(father, 0.62, 0.08, hz - 0.95, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
         this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
         this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
-      } else if (t < 17.4) {
-        // Eindringling tritt die geschlossene Holztür kraftvoll an den Scharnieren auf!
+      } else if (beat.index === 4) {
+        // Türtritt + wuchtige, flüssige Ermordung in der Raummitte
         subtitleSpeaker = tr('speaker_intruder');
         subtitleText = tr('cs_intro_5');
         this.fireCue('act3_voice', () => {
           this.audio.playHeavyBootStep();
-          this.audio.speak(subtitleText, 'intruder', 'voice_intro_5');
         });
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
 
-        const kickP = THREE.MathUtils.clamp((t - 16.0) / 0.85, 0, 1);
-        if (t >= 16.32) {
-          this.fireCue('act3_smash', () => {
-            this.lightningFlash = 1.35;
-            this.shakeIntensity = 0.24;
-            this.audio.playDoorSmash();
-            this.audio.playThunderCrack();
-          });
-          const openP = THREE.MathUtils.clamp((t - 16.32) / 0.56, 0, 1);
-          const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * THREE.MathUtils.smoothstep(openP, 0.62, 1.0);
-          this.world.kaelHut.setDoorAngle(openAngle);
+        if (localT < 1.4) {
+          const kickP = THREE.MathUtils.clamp(localT / 0.85, 0, 1);
+          if (localT >= 0.32) {
+            this.fireCue('act3_smash', () => {
+              this.lightningFlash = 1.35;
+              this.shakeIntensity = 0.24;
+              this.audio.playDoorSmash();
+              this.audio.playThunderCrack();
+            });
+            const openP = THREE.MathUtils.clamp((localT - 0.32) / 0.56, 0, 1);
+            const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * THREE.MathUtils.smoothstep(openP, 0.62, 1.0);
+            this.world.kaelHut.setDoorAngle(openAngle);
+          } else {
+            this.world.kaelHut.setDoorAngle(0);
+          }
+
+          const rushP = easeInOutCubic(THREE.MathUtils.clamp((localT - 0.7) / 0.7, 0, 1));
+          this.poseActor(
+            intruderA,
+            THREE.MathUtils.lerp(-0.15, -0.35, rushP),
+            0.08,
+            THREE.MathUtils.lerp(hz - 4.05, hz - 3.05, rushP),
+            0,
+            rushP > 0 ? 3.2 : 0,
+            dt,
+            t,
+            true,
+            0,
+            localT < 0.95 ? 'kick_door' : 'none',
+            kickP,
+            true
+          );
+          this.poseActor(
+            intruderB,
+            THREE.MathUtils.lerp(0.45, 0.62, rushP),
+            0.08,
+            THREE.MathUtils.lerp(hz - 4.85, hz - 3.65, rushP),
+            0,
+            3.4,
+            dt,
+            t,
+            true,
+            0,
+            'none',
+            0,
+            true
+          );
+          this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+          this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
         } else {
-          this.world.kaelHut.setDoorAngle(0);
+          this.world.kaelHut.setDoorAngle(-1.48);
+
+          const advanceP = easeInOutCubic(THREE.MathUtils.clamp((localT - 1.4) / 1.15, 0, 1));
+          const ax = THREE.MathUtils.lerp(-0.35, 0.12, advanceP);
+          const az = THREE.MathUtils.lerp(hz - 3.05, hz - 1.55, advanceP);
+          const bx = THREE.MathUtils.lerp(0.62, -0.24, advanceP);
+          const bz = THREE.MathUtils.lerp(hz - 3.65, hz - 1.48, advanceP);
+
+          const strikeA = THREE.MathUtils.clamp((localT - 2.55) / 1.05, 0, 1);
+          const strikeB = THREE.MathUtils.clamp((localT - 3.75) / 1.05, 0, 1);
+
+          if (localT >= 2.92) {
+            this.fireCue('act3_clash1', () => {
+              this.lightningFlash = 1.15;
+              this.shakeIntensity = 0.22;
+              this.audio.playBladeClash();
+              this.triggerBladeBurst(new THREE.Vector3(0.45, 1.18, hz - 0.9), 0.45);
+            });
+          }
+          if (localT >= 4.12) {
+            this.fireCue('act3_clash2', () => {
+              this.lightningFlash = 1.05;
+              this.shakeIntensity = 0.22;
+              this.audio.playBladeClash();
+              this.triggerBladeBurst(new THREE.Vector3(-0.48, 1.14, hz - 0.8), -0.52);
+            });
+          }
+
+          const fatherFallP = localT >= 2.92 ? THREE.MathUtils.clamp((localT - 2.92) / 1.15, 0, 1) : 0;
+          const motherFallP = localT >= 4.12 ? THREE.MathUtils.clamp((localT - 4.12) / 1.15, 0, 1) : 0;
+
+          this.poseActor(
+            intruderA,
+            ax,
+            0.08,
+            az,
+            0.22,
+            advanceP < 1 ? 3.2 : 0,
+            dt,
+            t,
+            true,
+            0,
+            localT >= 2.55 && localT < 3.85 ? 'lunge_slash' : 'none',
+            strikeA,
+            true
+          );
+          this.poseActor(
+            intruderB,
+            bx,
+            0.08,
+            bz,
+            -0.2,
+            advanceP < 1 ? 3.2 : 0,
+            dt,
+            t,
+            true,
+            0,
+            localT >= 3.75 && localT < 5.1 ? 'lunge_slash' : 'none',
+            strikeB,
+            true
+          );
+
+          this.poseActor(
+            father,
+            0.62,
+            0.08,
+            hz - 0.85,
+            Math.PI,
+            0,
+            dt,
+            t,
+            true,
+            0,
+            localT >= 2.92 ? 'fall_down' : 'cower_shield',
+            localT >= 2.92 ? fatherFallP : 1
+          );
+          this.poseActor(
+            mother,
+            -0.62,
+            0.08,
+            hz - 0.75,
+            Math.PI,
+            0,
+            dt,
+            t,
+            true,
+            0,
+            localT >= 4.12 ? 'fall_down' : 'cower_shield',
+            localT >= 4.12 ? motherFallP : 1
+          );
         }
-
-        const rushP = easeInOutCubic(THREE.MathUtils.clamp((t - 16.7) / 0.7, 0, 1));
-        this.poseActor(
-          intruderA,
-          THREE.MathUtils.lerp(-0.15, -0.35, rushP),
-          0.08,
-          THREE.MathUtils.lerp(hz - 4.05, hz - 3.05, rushP),
-          0,
-          rushP > 0 ? 3.2 : 0,
-          dt,
-          t,
-          true,
-          0,
-          t < 16.95 ? 'kick_door' : 'none',
-          kickP,
-          true
-        );
-        this.poseActor(
-          intruderB,
-          THREE.MathUtils.lerp(0.45, 0.62, rushP),
-          0.08,
-          THREE.MathUtils.lerp(hz - 4.85, hz - 3.65, rushP),
-          0,
-          3.4,
-          dt,
-          t,
-          true,
-          0,
-          'none',
-          0,
-          true
-        );
-        this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
-        this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
-      } else if (t < 22.0) {
-        // Wuchtige, flüssige Ermordung in der Raummitte (Klingenblitze, Sturz & Liegenbleiben am Boden!)
-        subtitleSpeaker = tr('speaker_intruder');
-        subtitleText = tr('cs_intro_5');
-        this.world.kaelHut.setDoorAngle(-1.48);
-
-        const advanceP = easeInOutCubic(THREE.MathUtils.clamp((t - 17.4) / 1.15, 0, 1));
-        const ax = THREE.MathUtils.lerp(-0.35, 0.12, advanceP);
-        const az = THREE.MathUtils.lerp(hz - 3.05, hz - 1.55, advanceP);
-        const bx = THREE.MathUtils.lerp(0.62, -0.24, advanceP);
-        const bz = THREE.MathUtils.lerp(hz - 3.65, hz - 1.48, advanceP);
-
-        const strikeA = THREE.MathUtils.clamp((t - 18.55) / 1.05, 0, 1);
-        const strikeB = THREE.MathUtils.clamp((t - 19.75) / 1.05, 0, 1);
-
-        if (t >= 18.92) {
-          this.fireCue('act3_clash1', () => {
-            this.lightningFlash = 1.15;
-            this.shakeIntensity = 0.22;
-            this.audio.playBladeClash();
-            this.triggerBladeBurst(new THREE.Vector3(0.45, 1.18, hz - 0.9), 0.45);
-          });
-        }
-        if (t >= 20.12) {
-          this.fireCue('act3_clash2', () => {
-            this.lightningFlash = 1.05;
-            this.shakeIntensity = 0.22;
-            this.audio.playBladeClash();
-            this.triggerBladeBurst(new THREE.Vector3(-0.48, 1.14, hz - 0.8), -0.52);
-          });
-        }
-
-        const fatherFallP = t >= 18.92 ? THREE.MathUtils.clamp((t - 18.92) / 1.15, 0, 1) : 0;
-        const motherFallP = t >= 20.12 ? THREE.MathUtils.clamp((t - 20.12) / 1.15, 0, 1) : 0;
-
-        this.poseActor(
-          intruderA,
-          ax,
-          0.08,
-          az,
-          0.22,
-          advanceP < 1 ? 3.2 : 0,
-          dt,
-          t,
-          true,
-          0,
-          t >= 18.55 && t < 19.85 ? 'lunge_slash' : 'none',
-          strikeA,
-          true
-        );
-        this.poseActor(
-          intruderB,
-          bx,
-          0.08,
-          bz,
-          -0.2,
-          advanceP < 1 ? 3.2 : 0,
-          dt,
-          t,
-          true,
-          0,
-          t >= 19.75 && t < 21.1 ? 'lunge_slash' : 'none',
-          strikeB,
-          true
-        );
-
-        this.poseActor(
-          father,
-          0.62,
-          0.08,
-          hz - 0.85,
-          Math.PI,
-          0,
-          dt,
-          t,
-          true,
-          0,
-          t >= 18.92 ? 'fall_down' : 'cower_shield',
-          t >= 18.92 ? fatherFallP : 1
-        );
-        this.poseActor(
-          mother,
-          -0.62,
-          0.08,
-          hz - 0.75,
-          Math.PI,
-          0,
-          dt,
-          t,
-          true,
-          0,
-          t >= 20.12 ? 'fall_down' : 'cower_shield',
-          t >= 20.12 ? motherFallP : 1
-        );
       } else {
         // Bedrohliche Suche direkt vor dem Kastenschlitz + geordneter Abzug durch die offene Tür
         subtitleSpeaker = tr('speaker_intruder');
@@ -899,15 +1020,18 @@ export class CutsceneDirector {
         this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
         this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
 
-        if (t < 25.0) {
-          this.fireCue('act3_approach', () => {
-            this.audio.playHeavyBootStep();
-            this.audio.speak(subtitleText, 'intruder', 'voice_intro_6');
-          });
-          const pScan = easeInOutCubic(THREE.MathUtils.clamp((t - 22.0) / 1.55, 0, 1));
+        this.fireCue('act3_approach', () => {
+          this.audio.playHeavyBootStep();
+        });
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
+
+        if (localT < 3.0) {
+          const pScan = easeInOutCubic(THREE.MathUtils.clamp(localT / 1.55, 0, 1));
           const ax = THREE.MathUtils.lerp(0.12, -0.22, pScan);
           const az = THREE.MathUtils.lerp(hz - 1.55, hz + 1.05, pScan);
-          const lookScanP = THREE.MathUtils.clamp((t - 23.2) / 1.8, 0, 1);
+          const lookScanP = THREE.MathUtils.clamp((localT - 1.2) / 1.8, 0, 1);
           this.poseActor(
             intruderA,
             ax,
@@ -919,7 +1043,7 @@ export class CutsceneDirector {
             t,
             true,
             0,
-            t >= 23.1 ? 'look_around' : 'none',
+            localT >= 1.1 ? 'look_around' : 'none',
             lookScanP,
             true
           );
@@ -928,7 +1052,7 @@ export class CutsceneDirector {
           this.fireCue('act3_leave', () => {
             this.audio.playHeavyBootStep();
           });
-          const pOut = easeInOutCubic(THREE.MathUtils.clamp((t - 25.0) / 2.4, 0, 1));
+          const pOut = easeInOutCubic(THREE.MathUtils.clamp((localT - 3.0) / 2.4, 0, 1));
           this.poseActor(
             intruderA,
             THREE.MathUtils.lerp(-0.22, -0.28, pOut),
@@ -963,11 +1087,11 @@ export class CutsceneDirector {
       }
 
       this.applySmoothCamera('act3_slit', dt, camera, 10.0);
-    } else if (t < 33.5) {
+    } else if (beat.index === 6) {
       // AKT 4: Schwarzblende, 10.000-Jahre-Zeitsprung & klares Storytelling (ferne Zeit, anderes Dorf)
-      const inBlack = t < 28.4 ? easeInOutCubic((t - 27.5) / 0.9) : 1;
+      const inBlack = localT < 0.9 ? easeInOutCubic(localT / 0.9) : 1;
       blackoutAlpha = inBlack;
-      showTimeSkipCard = t >= 28.1;
+      showTimeSkipCard = localT >= 0.6;
       showCabinetSlit = false;
       this.rainGroup.visible = false;
       subtitleSpeaker = tr('speaker_narrator');
@@ -975,7 +1099,6 @@ export class CutsceneDirector {
 
       this.fireCue('act4_timeskip', () => {
         this.audio.playTimeSkipBoom();
-        this.audio.speak(subtitleText, 'narrator', 'voice_intro_7');
         this.disposeIntroActors();
         this.world.kaelHut.setEra('kael');
         this.world.kaelHut.setDoorOpen(true);
@@ -989,10 +1112,13 @@ export class CutsceneDirector {
         this.player.root.rotation.set(0, Math.PI, 0);
         this.player.root.visible = true;
       });
+      if (!beat.started) {
+        this.startBeatVoice(subtitleText, spec, beat.index, false);
+      }
     } else {
-      // AKT 5: Erwachen in Kaels Hütte & flüssiges Helm-Aufsetzen (1:1 Übergabe ohne Clipping/Schweben!)
-      const localT = t - 33.5;
-      blackoutAlpha = Math.max(0, 1 - easeOutCubic(localT / 1.3));
+      // AKT 5: Erwachen in Kaels Hütte & flüssiges Helm-Aufsetzen (Beat 7: voice_intro_8, Beat 8: voice_intro_9)
+      const isHelmBeat = beat.index === 8;
+      blackoutAlpha = isHelmBeat ? 0 : Math.max(0, 1 - easeOutCubic(localT / 1.3));
       this.setAtmosphereMood('village', dt, 0);
       this.world.kaelHut.setEra('kael');
       this.world.kaelHut.setDoorOpen(true);
@@ -1007,10 +1133,34 @@ export class CutsceneDirector {
 
       this.fireCue('act5_wake', () => {
         this.audio.setMusicZone('village');
-        this.audio.speak(tr('cs_intro_8'), 'kael', 'voice_intro_8');
       });
 
-      const equipP = THREE.MathUtils.clamp((t - 34.4) / 4.2, 0, 1);
+      const tableHelm = this.world.kaelHut.tableHelmProp;
+      const homePos = this.world.kaelHut.tableHelmHomePos;
+      const homeRotY = this.world.kaelHut.tableHelmHomeRotY;
+
+      let equipP: number;
+      if (!isHelmBeat) {
+        subtitleSpeaker = tr('speaker_kael');
+        subtitleText = tr('cs_intro_8');
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
+        const reachSpan = Math.max(1.2, beat.targetDuration - 0.5);
+        equipP = THREE.MathUtils.clamp((localT - 0.5) / reachSpan, 0, 1) * 0.85;
+      } else {
+        subtitleSpeaker = tr('speaker_kael');
+        subtitleText = tr('cs_intro_9');
+        this.fireCue('act5_helm', () => {
+          tableHelm.visible = false;
+          this.player.setHelmVisible(true);
+          this.audio.playHelmetEquip();
+        });
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, false);
+        }
+        equipP = 0.85 + 0.15 * THREE.MathUtils.clamp(localT / Math.max(0.8, beat.targetDuration * 0.6), 0, 1);
+      }
 
       this.player.update({
         dt,
@@ -1031,56 +1181,42 @@ export class CutsceneDirector {
         cutscenePoseProgress: equipP,
       });
 
-      const homePos = this.world.kaelHut.tableHelmHomePos;
-      const homeRotY = this.world.kaelHut.tableHelmHomeRotY;
-      const tableHelm = this.world.kaelHut.tableHelmProp;
+      if (!isHelmBeat) {
+        if (equipP < 0.24) {
+          tableHelm.visible = true;
+          tableHelm.position.copy(homePos);
+          tableHelm.rotation.set(0, homeRotY, 0);
+        } else {
+          tableHelm.visible = true;
+          const arcP = easeInOutCubic((equipP - 0.24) / 0.61);
+          const hasTarget = this.player.getHelmWorldPose(this.helmTargetPos, this.helmTargetQuat);
+          if (hasTarget) {
+            this.helmMidPos.set(
+              homePos.x - 0.05,
+              Math.max(homePos.y, this.helmTargetPos.y) + 0.22,
+              (homePos.z + this.helmTargetPos.z) * 0.5 - 0.05
+            );
+            const inv = 1 - arcP;
+            this.helmWorkPos
+              .set(0, 0, 0)
+              .addScaledVector(homePos, inv * inv)
+              .addScaledVector(this.helmMidPos, 2 * inv * arcP)
+              .addScaledVector(this.helmTargetPos, arcP * arcP);
+            tableHelm.position.copy(this.helmWorkPos);
 
-      if (equipP < 0.24) {
-        tableHelm.visible = true;
-        tableHelm.position.copy(homePos);
-        tableHelm.rotation.set(0, homeRotY, 0);
-      } else if (equipP < 0.85) {
-        tableHelm.visible = true;
-        const arcP = easeInOutCubic((equipP - 0.24) / 0.61);
-        const hasTarget = this.player.getHelmWorldPose(this.helmTargetPos, this.helmTargetQuat);
-        if (hasTarget) {
-          this.helmMidPos.set(
-            homePos.x - 0.05,
-            Math.max(homePos.y, this.helmTargetPos.y) + 0.22,
-            (homePos.z + this.helmTargetPos.z) * 0.5 - 0.05
-          );
-          const inv = 1 - arcP;
-          this.helmWorkPos
-            .set(0, 0, 0)
-            .addScaledVector(homePos, inv * inv)
-            .addScaledVector(this.helmMidPos, 2 * inv * arcP)
-            .addScaledVector(this.helmTargetPos, arcP * arcP);
-          tableHelm.position.copy(this.helmWorkPos);
-
-          this.helmEuler.set(0, homeRotY, 0);
-          this.helmStartQuat.setFromEuler(this.helmEuler);
-          this.helmWorkQuat.slerpQuaternions(this.helmStartQuat, this.helmTargetQuat, arcP);
-          tableHelm.quaternion.copy(this.helmWorkQuat);
+            this.helmEuler.set(0, homeRotY, 0);
+            this.helmStartQuat.setFromEuler(this.helmEuler);
+            this.helmWorkQuat.slerpQuaternions(this.helmStartQuat, this.helmTargetQuat, arcP);
+            tableHelm.quaternion.copy(this.helmWorkQuat);
+          }
         }
       } else {
-        this.fireCue('act5_helm', () => {
-          tableHelm.visible = false;
-          this.player.setHelmVisible(true);
-          this.audio.playHelmetEquip();
-          this.audio.speak(tr('cs_intro_9'), 'kael', 'voice_intro_9');
-        });
-      }
-
-      if (equipP >= 0.85) {
-        subtitleSpeaker = tr('speaker_kael');
-        subtitleText = tr('cs_intro_9');
-      } else {
-        subtitleSpeaker = tr('speaker_kael');
-        subtitleText = tr('cs_intro_8');
+        tableHelm.visible = false;
       }
 
       // STRIKTE RÜCKEN- / ÜBER-SCHULTER-KAMERA: Kaels Gesicht bleibt verborgen!
-      const pCam = easeInOutCubic(THREE.MathUtils.clamp(localT / 7.2, 0, 1));
+      const act5CamP = isHelmBeat ? 0.57 + beatP * 0.43 : beatP * 0.57;
+      const pCam = easeInOutCubic(THREE.MathUtils.clamp(act5CamP, 0, 1));
       this.camDesiredPos.set(
         THREE.MathUtils.lerp(2.18, 1.96, pCam),
         THREE.MathUtils.lerp(1.56, 1.5, pCam),
@@ -1090,7 +1226,16 @@ export class CutsceneDirector {
       this.applySmoothCamera('act5_equip', dt, camera, 6.0);
     }
 
-    const done = t >= this.introDuration;
+    const progress = THREE.MathUtils.clamp((beat.index + beatP) / INTRO_BEATS.length, 0, 1);
+    let done = false;
+    if (this.isBeatComplete(beat)) {
+      if (beat.index < INTRO_BEATS.length - 1) {
+        const nextIdx = beat.index + 1;
+        this.introBeat = createBeatState(INTRO_BEATS[nextIdx]!, nextIdx);
+      } else {
+        done = true;
+      }
+    }
     if (done) {
       this.finishIntroCleanup();
     }
@@ -1107,7 +1252,7 @@ export class CutsceneDirector {
         timeSkipSubtitle: tr('cutscene_timeskip_subtitle'),
         blackoutAlpha,
         lightningFlash: this.lightningFlash,
-        progress: THREE.MathUtils.clamp(t / this.introDuration, 0, 1),
+        progress: done ? 1 : progress,
       },
     };
   }
@@ -1119,6 +1264,7 @@ export class CutsceneDirector {
 
   private finishIntroCleanup(): void {
     this.introSessionToken += 1;
+    this.audio.stopSpeech();
     this.disposeIntroActors();
     this.removeIntroLightsAndFx();
     this.rainGroup.visible = false;
@@ -1137,7 +1283,9 @@ export class CutsceneDirector {
   }
 
   public startFinale(): void {
+    this.finaleSessionToken += 1;
     this.finaleElapsed = 0;
+    this.finaleBeat = createBeatState(FINALE_BEATS[0]!, 0);
     this.triggeredCues.clear();
     this.lastShotId = '';
     this.rainGroup.visible = false;
@@ -1153,11 +1301,18 @@ export class CutsceneDirector {
     this.audio.setCombatActive(false);
     this.audio.setMusicZone('finale');
     this.audio.stopSpeech();
+    void this.audio.preloadVoices(FINALE_VOICE_IDS);
   }
 
   public updateFinale(dt: number, camera: THREE.PerspectiveCamera): { done: boolean; hud: CutsceneHUDState } {
     this.finaleElapsed += dt;
+    this.finaleBeat.elapsed += dt;
     const t = this.finaleElapsed;
+    const beat = this.finaleBeat;
+    const spec = FINALE_BEATS[beat.index]!;
+    const localT = beat.elapsed;
+    const beatP = THREE.MathUtils.clamp(localT / Math.max(0.1, beat.targetDuration), 0, 1);
+
     this.setAtmosphereMood('city', dt);
 
     const kPos = this.player.root.position;
@@ -1184,13 +1339,15 @@ export class CutsceneDirector {
       e.mesh.position.set(e.baseX * 1.4, e.baseY + cyc * 32, e.baseZ * 1.4);
     }
 
-    let subtitleSpeaker = tr('speaker_narrator');
+    const subtitleSpeaker = tr('speaker_narrator');
     let subtitleText = tr('cs_finale_1');
-    if (t < 5.2) {
-      this.fireCue('fin_1', () => {
-        this.audio.speak(subtitleText, 'narrator', 'voice_finale_1');
-      });
-      const p1 = easeInOutCubic(t / 5.2);
+    let blackoutAlpha = 0;
+
+    if (beat.index === 0) {
+      if (!beat.started) {
+        this.startBeatVoice(subtitleText, spec, beat.index, true);
+      }
+      const p1 = easeInOutCubic(beatP);
       this.camDesiredPos.set(
         THREE.MathUtils.lerp(kPos.x - 2.4, kPos.x + 2.0, p1),
         kPos.y + THREE.MathUtils.lerp(1.85, 2.65, p1),
@@ -1199,13 +1356,11 @@ export class CutsceneDirector {
       this.camDesiredLook.set(0, THREE.MathUtils.lerp(8.5, 14.5, p1), 372);
       this.applySmoothCamera('fin_hero', dt, camera, 5.2);
     } else {
-      subtitleSpeaker = tr('speaker_narrator');
       subtitleText = tr('cs_finale_2');
-      this.fireCue('fin_2', () => {
-        this.audio.speak(subtitleText, 'narrator', 'voice_finale_2');
-      });
-      const p = THREE.MathUtils.clamp((t - 5.2) / (this.finaleDuration - 5.2), 0, 1);
-      const eased = easeInOutCubic(p);
+      if (!beat.started) {
+        this.startBeatVoice(subtitleText, spec, beat.index, true);
+      }
+      const eased = easeInOutCubic(beatP);
       this.camDesiredPos.set(
         THREE.MathUtils.lerp(kPos.x + 2.0, 14.0, eased),
         THREE.MathUtils.lerp(kPos.y + 2.65, 24.5, eased),
@@ -1213,10 +1368,24 @@ export class CutsceneDirector {
       );
       this.camDesiredLook.set(0, THREE.MathUtils.lerp(14.5, 18.5, eased), THREE.MathUtils.lerp(372, 345, eased));
       this.applySmoothCamera('fin_gate', dt, camera, 4.5);
+      const fadeStart = Math.max(0, beat.targetDuration - 1.4);
+      blackoutAlpha = localT > fadeStart ? THREE.MathUtils.clamp((localT - fadeStart) / 1.4, 0, 1) : 0;
     }
 
-    const blackoutAlpha = t > this.finaleDuration - 1.4 ? THREE.MathUtils.clamp((t - (this.finaleDuration - 1.4)) / 1.4, 0, 1) : 0;
-    const done = t >= this.finaleDuration;
+    const progress = THREE.MathUtils.clamp((beat.index + beatP) / FINALE_BEATS.length, 0, 1);
+    let done = false;
+    if (this.isBeatComplete(beat)) {
+      if (beat.index < FINALE_BEATS.length - 1) {
+        const nextIdx = beat.index + 1;
+        this.finaleBeat = createBeatState(FINALE_BEATS[nextIdx]!, nextIdx);
+      } else {
+        done = true;
+      }
+    }
+    if (done) {
+      this.finaleSessionToken += 1;
+      this.audio.stopSpeech();
+    }
 
     return {
       done,
@@ -1229,12 +1398,13 @@ export class CutsceneDirector {
         timeSkipTitle: '',
         blackoutAlpha,
         lightningFlash: 0,
-        progress: THREE.MathUtils.clamp(t / this.finaleDuration, 0, 1),
+        progress: done ? 1 : progress,
       },
     };
   }
 
   public skipFinale(): void {
+    this.finaleSessionToken += 1;
     this.audio.stopSpeech();
   }
 
@@ -1251,6 +1421,8 @@ export class CutsceneDirector {
 
   public dispose(): void {
     this.introSessionToken += 1;
+    this.finaleSessionToken += 1;
+    this.audio.stopSpeech();
     this.disposeIntroActors();
     this.removeIntroLightsAndFx();
     this.scene.remove(this.emberGroup);

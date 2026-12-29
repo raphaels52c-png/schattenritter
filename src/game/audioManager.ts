@@ -1,4 +1,5 @@
 import type { SurfaceType } from './types';
+import { getLang } from './i18n';
 
 export type BgmZone =
   | 'title'
@@ -10,6 +11,11 @@ export type BgmZone =
   | 'finale';
 
 export type VoicePersona = 'narrator' | 'mother' | 'father' | 'intruder' | 'kael' | 'npc';
+
+export interface SpeakOptions {
+  onStart?: (durationSec: number) => void;
+  onEnd?: (reason: 'ended' | 'fallback' | 'muted' | 'error') => void;
+}
 
 interface ZoneAmbientSpec {
   chordDurationMs: number;
@@ -1168,54 +1174,114 @@ export class AudioManager {
     this.triggerNoiseBurst(440, 'lowpass', 0.036, 0.038, false, 0.9);
   }
 
-  public speak(_text: string, persona: VoicePersona = 'narrator', voiceId?: string): void {
+  public async preloadVoices(voiceIds: string[]): Promise<void> {
+    if (this.disposed || this.muted || getLang() !== 'en') return;
+    await Promise.allSettled(
+      voiceIds.map(async (voiceId) => {
+        const url = await this.resolveDropInAudioUrl(voiceId);
+        if (url && this.ctx && !this.disposed) {
+          await this.loadAudioBufferFromUrl(url);
+        }
+      })
+    );
+  }
+
+  public speak(
+    _text: string,
+    persona: VoicePersona = 'narrator',
+    voiceId?: string,
+    options?: SpeakOptions
+  ): void {
     this.unlock();
     this.stopSpeech();
-    if (this.muted || this.disposed) return;
+    if (this.muted || this.disposed) {
+      options?.onEnd?.('muted');
+      return;
+    }
 
-    if (voiceId) {
-      void this.playDropInVoiceOrCue(voiceId, persona);
+    if (voiceId && getLang() === 'en') {
+      void this.playDropInVoiceOrCue(voiceId, persona, options);
       return;
     }
     this.playDialogueCue(persona);
+    options?.onEnd?.('fallback');
   }
 
-  private async playDropInVoiceOrCue(voiceId: string, persona: VoicePersona): Promise<void> {
+  private async playDropInVoiceOrCue(
+    voiceId: string,
+    persona: VoicePersona,
+    options?: SpeakOptions
+  ): Promise<void> {
     const token = ++this.voiceLoadToken;
-    const url = await this.resolveDropInAudioUrl(voiceId);
-    if (token !== this.voiceLoadToken || this.muted || this.disposed) return;
-
-    if (!url || !this.ctx || !this.sfxGain) {
-      this.playDialogueCue(persona);
-      return;
-    }
-
-    const buffer = await this.loadAudioBufferFromUrl(url);
-    if (token !== this.voiceLoadToken || this.muted || this.disposed || !this.ctx || !this.sfxGain) return;
-
-    if (!buffer) {
-      this.playDialogueCue(persona);
-      return;
-    }
-
     try {
-      this.activeVoiceSource?.stop();
-    } catch {
-      // Ignore
-    }
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    const voiceGain = this.ctx.createGain();
-    voiceGain.gain.value = 1.0;
-    src.connect(voiceGain);
-    voiceGain.connect(this.sfxGain);
-    src.onended = () => {
-      if (this.activeVoiceSource === src) {
-        this.activeVoiceSource = null;
+      const url = await this.resolveDropInAudioUrl(voiceId);
+      if (token !== this.voiceLoadToken || this.disposed) return;
+      if (this.muted) {
+        options?.onEnd?.('muted');
+        return;
       }
-    };
-    this.activeVoiceSource = src;
-    src.start(this.ctx.currentTime);
+
+      if (!url || !this.ctx || !this.sfxGain) {
+        this.playDialogueCue(persona);
+        options?.onEnd?.('fallback');
+        return;
+      }
+
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => {});
+        if (token !== this.voiceLoadToken || this.disposed) return;
+        if (this.muted) {
+          options?.onEnd?.('muted');
+          return;
+        }
+        if (this.ctx.state === 'suspended') {
+          this.playDialogueCue(persona);
+          options?.onEnd?.('fallback');
+          return;
+        }
+      }
+
+      const buffer = await this.loadAudioBufferFromUrl(url);
+      if (token !== this.voiceLoadToken || this.disposed) return;
+      if (this.muted) {
+        options?.onEnd?.('muted');
+        return;
+      }
+
+      if (!buffer || !this.ctx || !this.sfxGain) {
+        this.playDialogueCue(persona);
+        options?.onEnd?.('fallback');
+        return;
+      }
+
+      try {
+        this.activeVoiceSource?.stop();
+      } catch {
+        // Ignore
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      const voiceGain = this.ctx.createGain();
+      voiceGain.gain.value = 1.0;
+      src.connect(voiceGain);
+      voiceGain.connect(this.sfxGain);
+      src.onended = () => {
+        if (this.activeVoiceSource === src) {
+          this.activeVoiceSource = null;
+        }
+        if (token === this.voiceLoadToken && !this.disposed) {
+          options?.onEnd?.('ended');
+        }
+      };
+      this.activeVoiceSource = src;
+      options?.onStart?.(buffer.duration);
+      src.start(this.ctx.currentTime);
+    } catch {
+      if (token === this.voiceLoadToken && !this.disposed) {
+        this.playDialogueCue(persona);
+        options?.onEnd?.('error');
+      }
+    }
   }
 
   public stopSpeech(): void {
