@@ -709,6 +709,7 @@ export function buildWorld(): WorldData {
   const VILLAGE_Z = 1350.0;
   const KAEL_HUT_X = -20.0;
   const KAEL_HUT_Z = VILLAGE_Z + 28.0; // 1378 (abseits am SW-Rand, Tür nach Norden)
+  const villageHouseClearances: [number, number, number][] = [];
   const LAKE_CX = -48.0;
   const LAKE_CZ = 1362.0;
   const LAKE_R = 28.0;
@@ -2457,13 +2458,14 @@ export function buildWorld(): WorldData {
       [26.0, VILLAGE_Z + 20.5, -2.25, 4.7, 4.2],
     ];
 
-    // OBB-Collider + GPU-Gras-Aussparung sofort synchron für alle 11 neuen Dorf-Häuser (Haus A & Haus B) anlegen!
+    // OBB-Collider + Baum-Aussparung + GPU-Gras-Aussparung sofort synchron für alle 11 neuen Dorf-Häuser (Haus A & Haus B) anlegen!
     const plasterTints = [0xfffaf0, 0xf2e6d0, 0xe8e0d4, 0xf7eee0, 0xe4ddd0, 0xf0e2cc];
     const roofTints = [0xffffff, 0xb87762, 0x9fa8b4, 0xa8826a, 0x8e99a6, 0xc28a6b];
     const villageHouseSlotsA: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
     const villageHouseSlotsB: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
 
     villageHuts.forEach(([vx, vz, vry, vw, vd], idx) => {
+      villageHouseClearances.push([vx, vz, Math.hypot(vw, vd) * 0.5 + 1.8]);
       const isA = idx % 2 === 0;
       const baseW = isA ? 5.5 : 5.1;
       const baseD = isA ? 4.8 : 4.5;
@@ -2750,6 +2752,41 @@ export function buildWorld(): WorldData {
       const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(9.65, 0.28, 0.30), darkTimberMat);
       ridgeBeam.position.set(hutX, 5.62, hutZ);
       hutGroup.add(ridgeBeam);
+
+      // Subtile Quer-Latten & verwitterte Flicken auf beiden Dachflächen (ohne Z-Fighting)
+      const roofPatchDarkMat = createAnimeToonMaterial({ color: 0x4c3d2f, roughness: 0.96 });
+      const roofPatchLightMat = createAnimeToonMaterial({ color: 0x6d5a45, roughness: 0.96 });
+      const addRoofSlopeDetail = (
+        side: -1 | 1,
+        xOff: number,
+        slopeDist: number,
+        w: number,
+        len: number,
+        thick: number,
+        mat: THREE.Material,
+        yawJitter = 0
+      ) => {
+        const rx = side * roofPitch;
+        const sOff = (slopeDist - 2.39) * side;
+        const normOff = 0.11 + thick * 0.5 + 0.005;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, thick, len), mat);
+        m.position.set(
+          hutX + xOff,
+          4.54 - Math.sin(rx) * sOff + Math.cos(rx) * normOff,
+          hutZ + side * 2.10 + Math.cos(rx) * sOff + Math.sin(rx) * normOff
+        );
+        m.rotation.set(rx, yawJitter, 0);
+        hutGroup.add(m);
+      };
+      for (const side of [-1, 1] as const) {
+        for (const sd of [0.9, 2.1, 3.3]) {
+          addRoofSlopeDetail(side, 0, sd, 9.3, 0.14, 0.05, darkTimberMat);
+        }
+      }
+      addRoofSlopeDetail(-1, -2.1, 1.55, 1.85, 1.05, 0.06, roofPatchDarkMat, 0.02);
+      addRoofSlopeDetail(-1, 1.7, 2.85, 2.25, 0.95, 0.06, roofPatchLightMat, -0.02);
+      addRoofSlopeDetail(1, -1.4, 2.65, 2.05, 1.0, 0.06, roofPatchLightMat, 0.025);
+      addRoofSlopeDetail(1, 2.25, 1.45, 1.55, 0.9, 0.06, roofPatchDarkMat, -0.02);
 
       // Überstehende Sparren unter beiden Dachflächen
       for (const rxOff of [-3.8, -1.9, 0.0, 1.9, 3.8]) {
@@ -4176,7 +4213,36 @@ export function buildWorld(): WorldData {
       rimStrength: 0.28,
     });
 
+    const isNearVillageStructure = (x: number, z: number, margin: number): boolean => {
+      // Kaels Randhütte + krummer Zaun + Ackerfeld
+      if (
+        x >= KAEL_HUT_X - 7.5 - margin &&
+        x <= KAEL_HUT_X + 10.0 + margin &&
+        z >= KAEL_HUT_Z - 5.5 - margin &&
+        z <= KAEL_HUT_Z + 6.5 + margin
+      ) {
+        return true;
+      }
+      // Alle 11 Dorf-Häuser (inkl. Dachüberstand)
+      for (const [hx, hz, hr] of villageHouseClearances) {
+        if (Math.hypot(x - hx, z - hz) < hr + margin) return true;
+      }
+      // Trampelpfad von Kaels Tür (-20, 1373.5) zur Dorfkreuzung (-4, 1356)
+      const ax = -20.0;
+      const az = 1373.5;
+      const bx = -4.0;
+      const bz = 1356.0;
+      const abx = bx - ax;
+      const abz = bz - az;
+      const tSeg = THREE.MathUtils.clamp(((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz), 0, 1);
+      if (Math.hypot(x - (ax + abx * tSeg), z - (az + abz * tSeg)) < 2.6 + margin * 0.5) {
+        return true;
+      }
+      return false;
+    };
+
     const addPine = (x: number, z: number, scale: number, seed: number) => {
+      if (isNearVillageStructure(x, z, 3.2)) return;
       const ty = sampleTerrainMeshHeight(x, z);
       const isAlley = z >= 460 && z <= 1330;
       const effScale = isAlley ? scale : scale * 0.92;
@@ -4382,15 +4448,17 @@ export function buildWorld(): WorldData {
       addPine(tx, tz, 0.98 + (i % 4) * 0.18, 500 + i);
       const rx = LAKE_CX + Math.cos(a + 0.12) * (LAKE_R + 1.2);
       const rz = LAKE_CZ + Math.sin(a + 0.12) * (LAKE_R + 1.2);
-      rockInsts.push({
-        x: rx,
-        y: sampleTerrainMeshHeight(rx, rz) + 0.42,
-        z: rz,
-        sx: 1.8 + (i % 3) * 0.6,
-        sy: 1.1 + (i % 2) * 0.5,
-        sz: 1.6,
-        ry: a,
-      });
+      if (!isNearVillageStructure(rx, rz, 1.5)) {
+        rockInsts.push({
+          x: rx,
+          y: sampleTerrainMeshHeight(rx, rz) + 0.42,
+          z: rz,
+          sx: 1.8 + (i % 3) * 0.6,
+          sy: 1.1 + (i % 2) * 0.5,
+          sz: 1.6,
+          ry: a,
+        });
+      }
     }
     for (let i = 0; i < 110; i++) {
       const a = (i / 110) * Math.PI * 2;
@@ -4428,6 +4496,7 @@ export function buildWorld(): WorldData {
     // Eichen (oak_tree.glb, gedämpfte warme Grüntöne) rund um Dorf Aschenbach, Flusswiese & Südtor
     const warmOakTints = [0xd4c9aa, 0xc8c0a0, 0xded3b2, 0xc2b998];
     const addOak = (x: number, z: number, scale: number, seed: number) => {
+      if (isNearVillageStructure(x, z, 3.5)) return;
       const ty = sampleTerrainMeshHeight(x, z);
       const ry = (seed * 1.91) % (Math.PI * 2);
       const rx = Math.sin(seed * 2.3) * 0.035;
