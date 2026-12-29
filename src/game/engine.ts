@@ -1737,7 +1737,11 @@ export class SchattenritterEngine {
   private getCurrentObjectiveWorldPos(): THREE.Vector3 | null {
     switch (this.storyStep) {
       case 'prologue_leave_hut':
-        return this.tmpObjectivePos.set(0, 0.1, this.world.kaelHut.center.z - 6.5);
+        return this.tmpObjectivePos.set(
+          this.world.kaelHut.center.x,
+          0.1,
+          this.world.kaelHut.center.z - 6.5
+        );
       case 'prologue_read_poster':
         return this.tmpObjectivePos.copy(this.world.recruitmentPoster.position);
       case 'prologue_forest_journey': {
@@ -2580,7 +2584,11 @@ export class SchattenritterEngine {
 
   private updateStoryExplorationTriggers(): void {
     // Prolog Schritt 1: Hütte verlassen -> Poster am Dorfplatz finden
-    if (this.storyStep === 'prologue_leave_hut' && this.playerPos.z < 1372.5) {
+    const hutC = this.world.kaelHut.center;
+    const leftHut =
+      this.playerPos.z < hutC.z - 4.6 ||
+      Math.hypot(this.playerPos.x - hutC.x, this.playerPos.z - hutC.z) > 6.5;
+    if (this.storyStep === 'prologue_leave_hut' && leftHut) {
       this.storyStep = 'prologue_read_poster';
       this.persistAutoSave();
       this.showTutorial(

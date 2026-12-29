@@ -275,6 +275,7 @@ export class CutsceneDirector {
   }
 
   private ensureIntroLightsAndFx(): void {
+    const hx = this.world.kaelHut.center.x;
     const hz = this.world.kaelHut.center.z;
 
     if (!this.hearthLight) {
@@ -284,7 +285,7 @@ export class CutsceneDirector {
     }
     if (!this.stormDoorLight) {
       this.stormDoorLight = new THREE.PointLight(0x9cc4ff, 0, 16.0, 1.3);
-      this.stormDoorLight.position.set(0, 2.35, hz - 4.8);
+      this.stormDoorLight.position.set(hx, 2.35, hz - 4.8);
       this.scene.add(this.stormDoorLight);
     }
     if (!this.lanternLight) {
@@ -664,9 +665,10 @@ export class CutsceneDirector {
   public updateIntro(dt: number, camera: THREE.PerspectiveCamera): { done: boolean; hud: CutsceneHUDState } {
     if (!this.introActorsReady && this.introLoadingStarted) {
       this.setAtmosphereMood('daylight', dt);
+      const hutX = this.world.kaelHut.center.x;
       const hutZ = this.world.kaelHut.center.z;
-      camera.position.set(-4.2, 2.2, hutZ - 14.0);
-      camera.lookAt(0, 1.2, hutZ - 4.0);
+      camera.position.set(hutX - 4.2, 2.2, hutZ - 14.0);
+      camera.lookAt(hutX, 1.2, hutZ - 4.0);
       return {
         done: false,
         hud: {
@@ -694,7 +696,8 @@ export class CutsceneDirector {
     this.updateBladeBurst(dt);
 
     const hutCenter = this.world.kaelHut.center;
-    const hz = hutCenter.z; // 1378
+    const hx = hutCenter.x;
+    const hz = hutCenter.z;
     const { childKael, mother, father, intruderA, intruderB } = this.introActors;
 
     let subtitleSpeaker = '';
@@ -735,23 +738,23 @@ export class CutsceneDirector {
       }
 
       const playAngle = t * 1.28;
-      const kx = Math.sin(playAngle) * 2.15;
+      const kx = hx + Math.sin(playAngle) * 2.15;
       const kz = hz - 7.6 + Math.cos(playAngle * 1.35) * 1.25;
-      const nextKx = Math.sin(playAngle + 0.08) * 2.15;
+      const nextKx = hx + Math.sin(playAngle + 0.08) * 2.15;
       const nextKz = hz - 7.6 + Math.cos((playAngle + 0.08) * 1.35) * 1.25;
       const ky = this.world.getGroundHeight(kx, kz);
       const kYaw = Math.atan2(nextKx - kx, nextKz - kz);
       this.poseActor(childKael, kx, ky, kz, kYaw, 2.7, dt, t, true);
 
-      this.poseActor(mother, -1.7, 0.04, hz - 4.4, Math.PI - 0.15, 0, dt, t, true);
-      this.poseActor(father, 1.55, 0.04, hz - 4.35, Math.PI + 0.2, 0, dt, t, true);
-      this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
-      this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
+      this.poseActor(mother, hx - 1.7, 0.04, hz - 4.4, Math.PI - 0.15, 0, dt, t, true);
+      this.poseActor(father, hx + 1.55, 0.04, hz - 4.35, Math.PI + 0.2, 0, dt, t, true);
+      this.poseActor(intruderA, hx, -20, hz, 0, 0, dt, t, false);
+      this.poseActor(intruderB, hx, -20, hz, 0, 0, dt, t, false);
 
       const camP = easeInOutCubic(beatP);
       const camAngle = THREE.MathUtils.lerp(-0.42, 0.38, camP);
-      this.camDesiredPos.set(Math.sin(camAngle) * 6.8, 1.92, hz - 13.8 + Math.cos(camAngle) * 1.4);
-      this.camDesiredLook.set(kx * 0.4, 0.98, hz - 6.6);
+      this.camDesiredPos.set(hx + Math.sin(camAngle) * 6.8, 1.92, hz - 13.8 + Math.cos(camAngle) * 1.4);
+      this.camDesiredLook.set(hx + (kx - hx) * 0.4, 0.98, hz - 6.6);
       this.applySmoothCamera('act1', dt, camera, 5.5);
     } else if (beat.index === 1 || beat.index === 2) {
       // AKT 2: Plötzliches Unwetter, Flucht ins Haus & Verstecken im Holzkasten an der Südwand
@@ -781,13 +784,13 @@ export class CutsceneDirector {
         const doorOpen = easeOutCubic(Math.min(1, localT / 0.8));
         this.world.kaelHut.setDoorAngle(-1.46 * doorOpen);
 
-        const kx = THREE.MathUtils.lerp(0.5, -0.35, p);
+        const kx = THREE.MathUtils.lerp(hx + 0.5, hx - 0.35, p);
         const kz = THREE.MathUtils.lerp(hz - 7.2, hz + 0.55, p);
         this.poseActor(childKael, kx, 0.08, kz, 0, 4.1, dt, t, true);
         this.poseActor(mother, kx - 0.85, 0.08, kz - 0.25, 0.15, 4.1, dt, t, true);
         this.poseActor(father, kx + 0.85, 0.08, kz - 0.15, -0.15, 4.0, dt, t, true);
 
-        this.camDesiredPos.set(THREE.MathUtils.lerp(2.4, 2.2, p), 1.82, THREE.MathUtils.lerp(hz - 6.6, hz - 3.9, p));
+        this.camDesiredPos.set(hx + THREE.MathUtils.lerp(2.4, 2.2, p), 1.82, THREE.MathUtils.lerp(hz - 6.6, hz - 3.9, p));
         this.camDesiredLook.set(kx, 1.02, kz);
         this.applySmoothCamera('act2_run', dt, camera, 6.0);
       } else {
@@ -802,11 +805,11 @@ export class CutsceneDirector {
         const p = beatP;
         const cab = this.world.kaelHut.cabinetPos;
         const stepInP = easeInOutCubic(Math.min(1, p / 0.65));
-        const kx = THREE.MathUtils.lerp(-0.35, cab.x, stepInP);
+        const kx = THREE.MathUtils.lerp(hx - 0.35, cab.x, stepInP);
         const kz = THREE.MathUtils.lerp(hz + 0.55, cab.z - 0.08, stepInP);
         this.poseActor(childKael, kx, cab.y, kz, p > 0.58 ? Math.PI : 0, p < 0.62 ? 2.4 : 0, dt, t, p < 0.9);
-        this.poseActor(mother, -0.85, 0.08, hz - 0.1, 0.25, 0, dt, t, true);
-        this.poseActor(father, 0.78, 0.08, hz + 1.05, 0.6, 0, dt, t, true);
+        this.poseActor(mother, hx - 0.85, 0.08, hz - 0.1, 0.25, 0, dt, t, true);
+        this.poseActor(father, hx + 0.78, 0.08, hz + 1.05, 0.6, 0, dt, t, true);
 
         if (p < 0.55) {
           this.world.kaelHut.setCabinetOpen(1.42, -1.42);
@@ -820,7 +823,7 @@ export class CutsceneDirector {
         const doorCloseP = THREE.MathUtils.clamp((p - 0.68) / 0.28, 0, 1);
         this.world.kaelHut.setDoorAngle(THREE.MathUtils.lerp(-1.46, 0, easeInOutCubic(doorCloseP)));
 
-        this.camDesiredPos.set(1.45, 1.56, hz + 0.35);
+        this.camDesiredPos.set(hx + 1.45, 1.56, hz + 0.35);
         this.camDesiredLook.set(cab.x, 1.06, cab.z - 0.35);
         this.applySmoothCamera('act2_hide', dt, camera, 6.5);
       }
@@ -830,7 +833,7 @@ export class CutsceneDirector {
       this.rainGroup.visible = true;
       this.world.kaelHut.setEra('parents');
       this.world.kaelHut.setCabinetOpen(0.22, -0.22);
-      this.poseActor(childKael, 0, -20, 0, 0, 0, dt, t, false);
+      this.poseActor(childKael, hx, -20, hz, 0, 0, dt, t, false);
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
       if (this.hearthLight) {
@@ -844,7 +847,7 @@ export class CutsceneDirector {
       const swayX = Math.sin(t * 1.45) * 0.015;
       const swayY = Math.cos(t * 1.1) * 0.01;
       this.camDesiredPos.set(cab.x + swayX, cab.y + 0.98 + swayY, cab.z + 0.24);
-      this.camDesiredLook.set(0.0, 1.14, hz - 1.6);
+      this.camDesiredLook.set(hx, 1.14, hz - 1.6);
 
       if (beat.index === 3) {
         // Anspannende Stille vor dem Türtritt
@@ -854,10 +857,10 @@ export class CutsceneDirector {
           this.startBeatVoice(subtitleText, spec, beat.index, false);
         }
         this.world.kaelHut.setDoorAngle(0);
-        this.poseActor(mother, -0.58, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
-        this.poseActor(father, 0.62, 0.08, hz - 0.95, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
-        this.poseActor(intruderA, 0, -20, 0, 0, 0, dt, t, false);
-        this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
+        this.poseActor(mother, hx - 0.58, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+        this.poseActor(father, hx + 0.62, 0.08, hz - 0.95, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+        this.poseActor(intruderA, hx, -20, hz, 0, 0, dt, t, false);
+        this.poseActor(intruderB, hx, -20, hz, 0, 0, dt, t, false);
       } else if (beat.index === 4) {
         // Türtritt + wuchtige, flüssige Ermordung in der Raummitte
         subtitleSpeaker = tr('speaker_intruder');
@@ -888,7 +891,7 @@ export class CutsceneDirector {
           const rushP = easeInOutCubic(THREE.MathUtils.clamp((localT - 0.7) / 0.7, 0, 1));
           this.poseActor(
             intruderA,
-            THREE.MathUtils.lerp(-0.15, -0.35, rushP),
+            hx + THREE.MathUtils.lerp(-0.15, -0.35, rushP),
             0.08,
             THREE.MathUtils.lerp(hz - 4.05, hz - 3.05, rushP),
             0,
@@ -903,7 +906,7 @@ export class CutsceneDirector {
           );
           this.poseActor(
             intruderB,
-            THREE.MathUtils.lerp(0.45, 0.62, rushP),
+            hx + THREE.MathUtils.lerp(0.45, 0.62, rushP),
             0.08,
             THREE.MathUtils.lerp(hz - 4.85, hz - 3.65, rushP),
             0,
@@ -916,15 +919,15 @@ export class CutsceneDirector {
             0,
             true
           );
-          this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
-          this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+          this.poseActor(mother, hx - 0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
+          this.poseActor(father, hx + 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
         } else {
           this.world.kaelHut.setDoorAngle(-1.48);
 
           const advanceP = easeInOutCubic(THREE.MathUtils.clamp((localT - 1.4) / 1.15, 0, 1));
-          const ax = THREE.MathUtils.lerp(-0.35, 0.12, advanceP);
+          const ax = hx + THREE.MathUtils.lerp(-0.35, 0.12, advanceP);
           const az = THREE.MathUtils.lerp(hz - 3.05, hz - 1.55, advanceP);
-          const bx = THREE.MathUtils.lerp(0.62, -0.24, advanceP);
+          const bx = hx + THREE.MathUtils.lerp(0.62, -0.24, advanceP);
           const bz = THREE.MathUtils.lerp(hz - 3.65, hz - 1.48, advanceP);
 
           const strikeA = THREE.MathUtils.clamp((localT - 2.55) / 1.05, 0, 1);
@@ -935,7 +938,7 @@ export class CutsceneDirector {
               this.lightningFlash = 1.15;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
-              this.triggerBladeBurst(new THREE.Vector3(0.45, 1.18, hz - 0.9), 0.45);
+              this.triggerBladeBurst(new THREE.Vector3(hx + 0.45, 1.18, hz - 0.9), 0.45);
             });
           }
           if (localT >= 4.12) {
@@ -943,7 +946,7 @@ export class CutsceneDirector {
               this.lightningFlash = 1.05;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
-              this.triggerBladeBurst(new THREE.Vector3(-0.48, 1.14, hz - 0.8), -0.52);
+              this.triggerBladeBurst(new THREE.Vector3(hx - 0.48, 1.14, hz - 0.8), -0.52);
             });
           }
 
@@ -983,7 +986,7 @@ export class CutsceneDirector {
 
           this.poseActor(
             father,
-            0.62,
+            hx + 0.62,
             0.08,
             hz - 0.85,
             Math.PI,
@@ -997,7 +1000,7 @@ export class CutsceneDirector {
           );
           this.poseActor(
             mother,
-            -0.62,
+            hx - 0.62,
             0.08,
             hz - 0.75,
             Math.PI,
@@ -1017,8 +1020,8 @@ export class CutsceneDirector {
         this.world.kaelHut.setDoorAngle(-1.48);
 
         // Eltern bleiben dramatisch niedergestreckt am Boden liegen
-        this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
-        this.poseActor(mother, -0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
+        this.poseActor(father, hx + 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
+        this.poseActor(mother, hx - 0.62, 0.08, hz - 0.75, Math.PI, 0, dt, t, true, 0, 'fall_down', 1);
 
         this.fireCue('act3_approach', () => {
           this.audio.playHeavyBootStep();
@@ -1029,7 +1032,7 @@ export class CutsceneDirector {
 
         if (localT < 3.0) {
           const pScan = easeInOutCubic(THREE.MathUtils.clamp(localT / 1.55, 0, 1));
-          const ax = THREE.MathUtils.lerp(0.12, -0.22, pScan);
+          const ax = hx + THREE.MathUtils.lerp(0.12, -0.22, pScan);
           const az = THREE.MathUtils.lerp(hz - 1.55, hz + 1.05, pScan);
           const lookScanP = THREE.MathUtils.clamp((localT - 1.2) / 1.8, 0, 1);
           this.poseActor(
@@ -1047,7 +1050,7 @@ export class CutsceneDirector {
             lookScanP,
             true
           );
-          this.poseActor(intruderB, 0.55, 0.08, hz - 1.8, -0.35, 0, dt, t, true, 0, 'look_around', lookScanP, true);
+          this.poseActor(intruderB, hx + 0.55, 0.08, hz - 1.8, -0.35, 0, dt, t, true, 0, 'look_around', lookScanP, true);
         } else {
           this.fireCue('act3_leave', () => {
             this.audio.playHeavyBootStep();
@@ -1055,7 +1058,7 @@ export class CutsceneDirector {
           const pOut = easeInOutCubic(THREE.MathUtils.clamp((localT - 3.0) / 2.4, 0, 1));
           this.poseActor(
             intruderA,
-            THREE.MathUtils.lerp(-0.22, -0.28, pOut),
+            hx + THREE.MathUtils.lerp(-0.22, -0.28, pOut),
             0.08,
             THREE.MathUtils.lerp(hz + 1.05, hz - 5.2, pOut),
             Math.PI,
@@ -1070,7 +1073,7 @@ export class CutsceneDirector {
           );
           this.poseActor(
             intruderB,
-            THREE.MathUtils.lerp(0.55, 0.25, pOut),
+            hx + THREE.MathUtils.lerp(0.55, 0.25, pOut),
             0.08,
             THREE.MathUtils.lerp(hz - 1.8, hz - 5.9, pOut),
             Math.PI,
@@ -1108,7 +1111,7 @@ export class CutsceneDirector {
 
         // Erwachsenen Kael bereitstellen — streng mit dem Rücken zur Kamera vor dem Helm-Tisch!
         this.player.setHelmVisible(false);
-        this.player.root.position.set(1.56, 0.08, hz - 0.58);
+        this.player.root.position.set(hx + 1.56, 0.08, hz - 0.58);
         this.player.root.rotation.set(0, Math.PI, 0);
         this.player.root.visible = true;
       });
@@ -1128,7 +1131,7 @@ export class CutsceneDirector {
       }
 
       this.player.root.visible = true;
-      this.player.root.position.set(1.56, 0.08, hz - 0.58);
+      this.player.root.position.set(hx + 1.56, 0.08, hz - 0.58);
       this.player.root.rotation.set(0, Math.PI, 0);
 
       this.fireCue('act5_wake', () => {
@@ -1218,11 +1221,11 @@ export class CutsceneDirector {
       const act5CamP = isHelmBeat ? 0.57 + beatP * 0.43 : beatP * 0.57;
       const pCam = easeInOutCubic(THREE.MathUtils.clamp(act5CamP, 0, 1));
       this.camDesiredPos.set(
-        THREE.MathUtils.lerp(2.18, 1.96, pCam),
+        hx + THREE.MathUtils.lerp(2.18, 1.96, pCam),
         THREE.MathUtils.lerp(1.56, 1.5, pCam),
         THREE.MathUtils.lerp(hz + 1.05, hz + 0.55, pCam)
       );
-      this.camDesiredLook.set(1.56, THREE.MathUtils.lerp(1.28, 1.36, pCam), hz - 1.15);
+      this.camDesiredLook.set(hx + 1.56, THREE.MathUtils.lerp(1.28, 1.36, pCam), hz - 1.15);
       this.applySmoothCamera('act5_equip', dt, camera, 6.0);
     }
 

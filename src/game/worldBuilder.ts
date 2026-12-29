@@ -630,10 +630,10 @@ export function buildWorld(): WorldData {
   const forestSmallPropMeshes: THREE.InstancedMesh[] = [];
   const citySmallPropMeshes: THREE.InstancedMesh[] = [];
   const grassWindUniform = { value: 0 };
-  const grassPlayerUniform = { value: new THREE.Vector2(0.4, 1378.2) };
+  const grassPlayerUniform = { value: new THREE.Vector2(-19.6, 1378.2) };
   const campfireFlamePlanes: THREE.Mesh[] = [];
   let campfirePointLight: THREE.PointLight | null = null;
-  let campfirePos = new THREE.Vector3(-3.8, 0.95, 1368.5);
+  let campfirePos = new THREE.Vector3(-3.8, 0.95, 1361.5);
   let campfireEmbers: THREE.Points | null = null;
   let campfireEmberSeeds: Float32Array | null = null;
   const addCompactSmallPropMesh = (
@@ -707,6 +707,8 @@ export function buildWorld(): WorldData {
 
   // Start-Dorf "Aschenbach" weit draußen im Süden (~1.35 km vom Schloss!)
   const VILLAGE_Z = 1350.0;
+  const KAEL_HUT_X = -20.0;
+  const KAEL_HUT_Z = VILLAGE_Z + 28.0; // 1378 (abseits am SW-Rand, Tür nach Norden)
   const LAKE_CX = -48.0;
   const LAKE_CZ = 1362.0;
   const LAKE_R = 28.0;
@@ -755,7 +757,7 @@ export function buildWorld(): WorldData {
   const riverBridgeX = getRoadCenterX(RIVER_Z);
   const riverBridgeYaw = Math.atan2(getRoadCenterX(RIVER_Z + 4) - getRoadCenterX(RIVER_Z - 4), 8);
 
-  const playerSpawn = new THREE.Vector3(0.4, 0.08, VILLAGE_Z + 28.2);
+  const playerSpawn = new THREE.Vector3(KAEL_HUT_X + 0.4, 0.08, KAEL_HUT_Z + 0.2);
   const citadelCourtyardCenter = new THREE.Vector3(0, CASTLE_TIER2_Y, 58.0);
 
   // 4 Schnellreise-Wegschreine (Explorer-TP-Spots!)
@@ -764,7 +766,7 @@ export function buildWorld(): WorldData {
       id: 'village',
       name: t('ws_village_name'),
       subtitle: t('ws_village_sub'),
-      position: new THREE.Vector3(10.5, 0.0, VILLAGE_Z + 4.0),
+      position: new THREE.Vector3(8.5, 0.0, VILLAGE_Z + 2.0),
       spawnYaw: Math.PI,
     },
     {
@@ -885,9 +887,25 @@ export function buildWorld(): WorldData {
 
       // Dorf Aschenbach: organisches Dorfplatz-Pflaster + ausgetretener Erdring um das Lagerfeuer
       float dVillage = length( wpXZ - vec2( 0.0, 1352.0 ) ) + nEdge * 1.45;
-      float dCampfire = length( wpXZ - vec2( -3.8, 1368.5 ) ) + nEdge * 0.9;
+      float dCampfire = length( wpXZ - vec2( -3.8, 1361.5 ) ) + nEdge * 0.9;
       float villagePlazaMask = ( 1.0 - smoothstep( 7.5, 19.5, dVillage ) ) * 0.68;
-      float campfireDirtMask = ( 1.0 - smoothstep( 2.0, 7.2, dCampfire ) ) * 0.88;
+      float campfireDirtMask = ( 1.0 - smoothstep( 2.0, 6.2, dCampfire ) ) * 0.88;
+
+      // Schmaler Trampelpfad von Kaels Randhütte (-20, 1373.5) zur Dorfkreuzung (-4, 1356)
+      vec2 fpA = vec2( -20.0, 1373.5 );
+      vec2 fpB = vec2( -4.0, 1356.0 );
+      vec2 fpAB = fpB - fpA;
+      float fpT = clamp( dot( wpXZ - fpA, fpAB ) / dot( fpAB, fpAB ), 0.0, 1.0 );
+      float dFootpath = length( wpXZ - ( fpA + fpAB * fpT ) ) + nEdge * 0.42;
+      float footpathMask = ( 1.0 - smoothstep( 1.0, 2.5, dFootpath ) ) * 0.78;
+
+      // Kurzer Querweg über die Dorfkreuzung (Ost-West-Achse bei z = 1352)
+      vec2 crA = vec2( -22.0, 1352.0 );
+      vec2 crB = vec2( 24.0, 1352.0 );
+      vec2 crAB = crB - crA;
+      float crT = clamp( dot( wpXZ - crA, crAB ) / dot( crAB, crAB ), 0.0, 1.0 );
+      float dCrossLane = length( wpXZ - ( crA + crAB * crT ) ) + nEdge * 0.50;
+      float crossLaneMask = ( 1.0 - smoothstep( 1.8, 3.8, dCrossLane ) ) * 0.65;
 
       // Ufer-Sand/Erde rund um den Waldsee
       float dLake = length( wpXZ - vec2( -48.0, 1362.0 ) ) + nEdge * 0.9;
@@ -896,7 +914,7 @@ export function buildWorld(): WorldData {
       vec3 dirtTex = texture2D( uDirtMap, wpXZ * 0.14 ).rgb * vec3( 0.90, 0.85, 0.78 );
       vec3 stoneTex = texture2D( uStoneMap, wpXZ * 0.16 ).rgb * vec3( 0.92, 0.89, 0.84 );
 
-      float dirtBlend = clamp( max( max( dirtRoadMask * 0.82, campfireDirtMask ), lakeBankMask ), 0.0, 1.0 );
+      float dirtBlend = clamp( max( max( max( dirtRoadMask * 0.82, campfireDirtMask ), max( footpathMask, crossLaneMask ) ), lakeBankMask ), 0.0, 1.0 );
       diffuseColor.rgb = mix( diffuseColor.rgb, dirtTex, dirtBlend );
       diffuseColor.rgb = mix( diffuseColor.rgb, stoneTex, villagePlazaMask * ( 1.0 - campfireDirtMask * 0.65 ) );
       `
@@ -2424,17 +2442,19 @@ export function buildWorld(): WorldData {
     // 6. START-DORF "ASCHENBACH" (1.35 KM SÜDLICH) + KAELS HÜTTE + POSTER + PROLOG-HINDERNISSE
     // =========================================================================
     const villageHuts: [number, number, number, number, number][] = [
-      [-15.5, VILLAGE_Z + 12.0, 1.35, 5.4, 4.8],
-      [-17.5, VILLAGE_Z - 4.0, 1.55, 5.8, 5.0],
-      [-14.5, VILLAGE_Z - 20.0, 1.15, 5.2, 4.5],
-      [16.5, VILLAGE_Z + 16.0, -1.45, 5.6, 4.8],
-      [18.5, VILLAGE_Z - 2.0, -1.65, 6.2, 5.2],
-      [16.0, VILLAGE_Z - 18.0, -1.3, 5.0, 4.4],
-      [-28.0, VILLAGE_Z - 16.0, 0.75, 5.4, 4.6],
-      [30.0, VILLAGE_Z + 8.0, -0.9, 5.2, 4.6],
-      [29.0, VILLAGE_Z - 12.0, -2.1, 4.8, 4.4],
-      [-14.5, VILLAGE_Z + 30.0, 2.7, 5.5, 4.8],
-      [15.5, VILLAGE_Z + 31.0, -2.6, 5.2, 4.6],
+      // Innerer Dorfkern (größere Fachwerkhäuser rund um die lebendige Dorfkreuzung)
+      [-13.5, VILLAGE_Z + 8.5, 1.15, 5.8, 5.0],
+      [-14.5, VILLAGE_Z - 8.5, 1.85, 6.0, 5.1],
+      [13.8, VILLAGE_Z + 9.0, -1.15, 6.0, 5.1],
+      [14.8, VILLAGE_Z - 7.5, -1.95, 6.4, 5.3],
+      [-11.5, VILLAGE_Z - 21.5, 0.78, 5.4, 4.7],
+      [12.5, VILLAGE_Z - 20.5, -0.82, 5.4, 4.7],
+      // Äußerer Rand (kleinere Hütten; Südwest-Rand bleibt offen für Kaels heruntergekommene Hütte!)
+      [-26.5, VILLAGE_Z - 14.5, 0.65, 5.0, 4.4],
+      [27.5, VILLAGE_Z + 6.5, -1.35, 5.0, 4.5],
+      [26.5, VILLAGE_Z - 12.5, -2.05, 4.8, 4.4],
+      [14.5, VILLAGE_Z + 25.0, -2.55, 5.0, 4.5],
+      [26.0, VILLAGE_Z + 20.5, -2.25, 4.7, 4.2],
     ];
 
     // OBB-Collider + GPU-Gras-Aussparung sofort synchron für alle 11 neuen Dorf-Häuser (Haus A & Haus B) anlegen!
@@ -2557,10 +2577,10 @@ export function buildWorld(): WorldData {
     };
     mountVillageHouseBatch('assets/models/medieval_house_a.glb', villageHouseSlotsA);
     mountVillageHouseBatch('assets/models/medieval_house_b.glb', villageHouseSlotsB);
-    // Kaels Hütte, Lagerfeuer & Spawn ebenfalls für das GPU-Grasfeld aussparen
-    grassExclusions.push(new THREE.Vector4(0, VILLAGE_Z + 28.0, 5.4 * 5.4, 0));
-    grassExclusions.push(new THREE.Vector4(-3.8, VILLAGE_Z + 18.5, 3.1 * 3.1, 0));
-    grassExclusions.push(new THREE.Vector4(0.4, VILLAGE_Z + 28.2, 2.4 * 2.4, 0));
+    // Kaels Randhütte, kleiner Acker/Eingang & Lagerfeuer ebenfalls für das GPU-Grasfeld aussparen
+    grassExclusions.push(new THREE.Vector4(KAEL_HUT_X, KAEL_HUT_Z, 6.2 * 6.2, 0));
+    grassExclusions.push(new THREE.Vector4(KAEL_HUT_X + 6.8, KAEL_HUT_Z + 1.0, 3.2 * 3.2, 0));
+    grassExclusions.push(new THREE.Vector4(-3.8, VILLAGE_Z + 11.5, 3.1 * 3.1, 0));
 
     let kaelHutBarrelPlaceholder: THREE.Mesh | null = null;
     let kaelHutChestPlaceholder: THREE.Mesh | null = null;
@@ -2575,21 +2595,32 @@ export function buildWorld(): WorldData {
     let kaelLanternPlaceholderGroup: THREE.Group | null = null;
     let kaelLanternPos: THREE.Vector3 | null = null;
 
-    // 6B. BEGEHBARE HÜTTE AM SÜDRAND VON ASCHENBACH (x=0, z=1378 — Eltern-Ära & Kaels Ära)
+    // 6B. BEGEHBARE HERUNTERGEKOMMENE RANDHÜTTE AM SÜDWESTRAND VON ASCHENBACH (Eltern-Ära & Kaels Ära)
     {
-      const hutX = 0;
-      const hutZ = VILLAGE_Z + 28.0; // 1378
+      const hutX = KAEL_HUT_X;
+      const hutZ = KAEL_HUT_Z;
       const hutGroup = new THREE.Group();
       worldGroup.add(hutGroup);
 
-      // Holzdielen-Boden (Top y = 0.08) + Eingangsschwelle
+      // Verwitterte, matte Materialien für Kaels flickschustermäßige Randhütte
+      const weatheredPlasterMat = createAnimeToonMaterial({ color: 0xbab09e, roughness: 0.96, metalness: 0.0 });
+      const dampPlinthMat = createAnimeToonMaterial({ color: 0x55594c, roughness: 0.96, metalness: 0.0 });
+      const patchBoardMat = createAnimeToonMaterial({ color: 0x5c4632, roughness: 0.94, metalness: 0.0 });
+      const oldShingleMat = createAnimeToonMaterial({ color: 0x5f4d3b, roughness: 0.95, metalness: 0.0 });
+      const shutterMat = createAnimeToonMaterial({ color: 0x4b3b2c, roughness: 0.94, metalness: 0.0 });
+      const darkWindowMat = createAnimeToonMaterial({ color: 0x1b1d24, roughness: 0.90, metalness: 0.0 });
+      const soilPatchMat = createAnimeToonMaterial({ color: 0x4c3a28, roughness: 0.98, metalness: 0.0 });
+      const stalkMat = createAnimeToonMaterial({ color: 0x766c3e, roughness: 0.94, metalness: 0.0 });
+
+      // Holzdielen-Boden (Top y = 0.08) + leicht schiefe Eingangsschwelle
       const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
       hutFloor.position.set(hutX, 0.0, hutZ);
       hutGroup.add(hutFloor);
       walkableMeshes.push(hutFloor);
 
-      const stoop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.6), woodMat);
+      const stoop = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.08, 1.55), patchBoardMat);
       stoop.position.set(hutX, 0.04, hutZ - 4.2);
+      stoop.rotation.y = 0.025;
       hutGroup.add(stoop);
 
       heightZones.push({
@@ -2600,9 +2631,9 @@ export function buildWorld(): WorldData {
         getHeight: (_x, z) => (z < hutZ - 3.6 ? 0.04 : 0.08),
       });
 
-      // Solide Fachwerkwände + Türpfosten + saubere Türöffnung im Norden (z = 1374.45)
+      // Solide verwitterte Wände + Türpfosten + saubere Türöffnung im Norden (z = hutZ - 3.55)
       const addHutWall = (wx: number, wy: number, wz: number, ww: number, wh: number, wd: number, addCol = true) => {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), plasterCreamMat);
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), weatheredPlasterMat);
         wall.position.set(wx, wy, wz);
         hutGroup.add(wall);
         cameraObstacleMeshes.push(wall);
@@ -2611,29 +2642,81 @@ export function buildWorld(): WorldData {
       addHutWall(hutX - 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Westwand
       addHutWall(hutX + 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Ostwand
       addHutWall(hutX, 1.85, hutZ + 3.55, 8.4, 3.6, 0.28); // Südwand
-      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West (bis x=-1.275)
-      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost (ab x=+1.275)
+      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West
+      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost
       addHutWall(hutX, 3.18, hutZ - 3.55, 2.6, 0.96, 0.28, false); // Türsturz (Unterkante y=2.70)
 
+      // Feuchter, moosiger Steinsockel rund um alle 4 Außenwände (Nord-Türöffnung frei!)
+      const addPlinth = (px: number, pz: number, pw: number, pd: number) => {
+        const pl = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.48, pd), dampPlinthMat);
+        pl.position.set(px, 0.24, pz);
+        hutGroup.add(pl);
+      };
+      addPlinth(hutX - 4.12, hutZ, 0.36, 7.36);
+      addPlinth(hutX + 4.12, hutZ, 0.36, 7.36);
+      addPlinth(hutX, hutZ + 3.57, 8.56, 0.36);
+      addPlinth(hutX - 2.76, hutZ - 3.57, 3.04, 0.36);
+      addPlinth(hutX + 2.76, hutZ - 3.57, 3.04, 0.36);
+
+      // Türpfosten & verwitterte Eckbalken
       for (const jSide of [-1, 1]) {
         const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.13, 2.64, 0.34), darkTimberMat);
         jamb.position.set(hutX + jSide * 1.21, 1.4, hutZ - 3.55);
         hutGroup.add(jamb);
       }
-
-      // Eckbalken
       for (const sx of [-4.08, 4.08]) {
-        for (const sz of [hutZ - 3.52, hutZ + 3.52]) {
+        for (const sz of [-3.52, 3.52]) {
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.65, 0.32), darkTimberMat);
-          post.position.set(sx, 1.85, sz);
+          post.position.set(hutX + sx, 1.85, hutZ + sz);
           hutGroup.add(post);
         }
       }
 
+      // Ungleiche Flick-Bretter an den Außenwänden (heruntergekommener Look!)
+      const addPatchBoard = (x: number, y: number, z: number, w: number, h: number, ry: number, rz: number) => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), patchBoardMat);
+        b.position.set(x, y, z);
+        b.rotation.set(0, ry, rz);
+        hutGroup.add(b);
+      };
+      addPatchBoard(hutX + 2.45, 1.15, hutZ - 3.71, 1.35, 0.34, 0, -0.06);
+      addPatchBoard(hutX + 2.65, 0.84, hutZ - 3.72, 1.15, 0.24, 0, 0.04);
+      addPatchBoard(hutX - 3.15, 0.92, hutZ - 3.71, 0.95, 0.28, 0, 0.07);
+      addPatchBoard(hutX - 4.26, 2.25, hutZ - 1.45, 1.55, 0.30, Math.PI / 2, 0.05);
+      addPatchBoard(hutX - 4.26, 1.15, hutZ + 1.85, 1.80, 0.34, Math.PI / 2, -0.04);
+      addPatchBoard(hutX + 4.26, 1.05, hutZ - 1.85, 1.35, 0.28, Math.PI / 2, 0.08);
+      addPatchBoard(hutX - 1.65, 1.35, hutZ + 3.71, 1.70, 0.32, 0, 0.05);
+      addPatchBoard(hutX + 1.85, 2.35, hutZ + 3.71, 1.45, 0.26, 0, -0.07);
+
+      // Zwei kleine dunkle Fenster mit Rahmen & je einem schief hängenden Holz-Fensterladen
+      const addCrookedWindow = (wx: number, wy: number, wz: number, ry: number, sagSide: -1 | 1) => {
+        const wg = new THREE.Group();
+        wg.position.set(wx, wy, wz);
+        wg.rotation.y = ry;
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.84, 0.06), darkWindowMat);
+        wg.add(pane);
+        const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.12), darkTimberMat);
+        frameTop.position.set(0, 0.45, 0.02);
+        const frameBot = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.12, 0.16), darkTimberMat);
+        frameBot.position.set(0, -0.46, 0.03);
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.86, 0.1), darkTimberMat);
+        wg.add(frameTop, frameBot, mullion);
+        // Intakter Laden + gegenüberliegender schief hängender Laden
+        const goodShutter = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.84, 0.06), shutterMat);
+        goodShutter.position.set(-sagSide * 0.56, 0, 0.05);
+        const sagShutter = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.84, 0.06), shutterMat);
+        sagShutter.position.set(sagSide * 0.58, -0.05, 0.06);
+        sagShutter.rotation.z = sagSide * -0.18;
+        wg.add(goodShutter, sagShutter);
+        hutGroup.add(wg);
+      };
+      addCrookedWindow(hutX - 2.65, 1.88, hutZ - 3.70, Math.PI, 1);
+      addCrookedWindow(hutX + 4.25, 1.88, hutZ + 0.65, Math.PI / 2, -1);
+
       // Echte Scharnier-Haustür: Drehpunkt exakt am Innen-Westpfosten, schwingt nach innen (+Z) ohne Wand-Clipping!
       const doorPivot = new THREE.Group();
       doorPivot.userData.noMerge = true;
-      doorPivot.position.set(-1.14, 0.08, hutZ - 3.4);
+      doorPivot.position.set(hutX - 1.14, 0.08, hutZ - 3.4);
       const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.26, 2.55, 0.1), woodMat);
       doorLeaf.position.set(1.13, 1.275, -0.05);
       doorPivot.add(doorLeaf);
@@ -2648,15 +2731,125 @@ export function buildWorld(): WorldData {
       doorPivot.rotation.y = -1.48;
       hutGroup.add(doorPivot);
 
-      // Stroh-Giebeldach über der Hütte
-      const hutRoofL = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
-      hutRoofL.position.set(hutX, 4.45, hutZ - 1.9);
-      hutRoofL.rotation.x = 0.44;
-      hutGroup.add(hutRoofL);
-      const hutRoofR = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.8), thatchRoofMat);
-      hutRoofR.position.set(hutX, 4.45, hutZ + 1.9);
-      hutRoofR.rotation.x = -0.44;
-      hutGroup.add(hutRoofR);
+      // 100 % dichtes Satteldach (/\) — Vorzeichen korrigiert!
+      // Rechte-Hand-Regel um +X: y' = -z * sin(rx)
+      // Nord-Fläche (-z) mit rx = -roofPitch -> Innenkante (+z) steigt zum First auf y = 5.63!
+      // Süd-Fläche (+z) mit rx = +roofPitch -> Innenkante (-z) steigt zum First auf y = 5.63!
+      const roofPitch = 0.48;
+      const hutRoofN = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.78), oldShingleMat);
+      hutRoofN.position.set(hutX, 4.54, hutZ - 2.10);
+      hutRoofN.rotation.x = -roofPitch;
+      hutGroup.add(hutRoofN);
+
+      const hutRoofS = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.78), oldShingleMat);
+      hutRoofS.position.set(hutX, 4.54, hutZ + 2.10);
+      hutRoofS.rotation.x = roofPitch;
+      hutGroup.add(hutRoofS);
+
+      // Durchgehender Firstbalken schließt die Dachspitze vollständig
+      const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(9.65, 0.28, 0.30), darkTimberMat);
+      ridgeBeam.position.set(hutX, 5.62, hutZ);
+      hutGroup.add(ridgeBeam);
+
+      // Überstehende Sparren unter beiden Dachflächen
+      for (const rxOff of [-3.8, -1.9, 0.0, 1.9, 3.8]) {
+        const rafterN = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.86), darkTimberMat);
+        rafterN.position.set(hutX + rxOff, 4.41, hutZ - 2.10);
+        rafterN.rotation.x = -roofPitch;
+        const rafterS = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.86), darkTimberMat);
+        rafterS.position.set(hutX + rxOff, 4.41, hutZ + 2.10);
+        rafterS.rotation.x = roofPitch;
+        hutGroup.add(rafterN, rafterS);
+      }
+
+      // Geschlossene Giebeldreiecke (West & Ost) + Windbrett-Balken
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-3.65, 0);
+      gableShape.lineTo(3.65, 0);
+      gableShape.lineTo(0, 2.02);
+      gableShape.closePath();
+      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.28, bevelEnabled: false });
+      gableGeo.translate(0, 0, -0.14);
+      gableGeo.rotateY(Math.PI / 2);
+
+      for (const gSide of [-1, 1]) {
+        const gable = new THREE.Mesh(gableGeo, weatheredPlasterMat);
+        gable.position.set(hutX + gSide * 4.10, 3.60, hutZ);
+        hutGroup.add(gable);
+        // Windbrett-Balken an beiden Giebelschrägen
+        const vergeN = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 4.88), darkTimberMat);
+        vergeN.position.set(hutX + gSide * 4.62, 4.50, hutZ - 2.10);
+        vergeN.rotation.x = -roofPitch;
+        const vergeS = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 4.88), darkTimberMat);
+        vergeS.position.set(hutX + gSide * 4.62, 4.50, hutZ + 2.10);
+        vergeS.rotation.x = roofPitch;
+        hutGroup.add(vergeN, vergeS);
+      }
+
+      // Kleiner Flick-Schornstein an der Ostseite
+      const chimneyBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 2.45, 0.78), castleMossyMat);
+      chimneyBody.position.set(hutX + 3.45, 5.15, hutZ - 0.35);
+      const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.16, 0.96), dampPlinthMat);
+      chimneyCap.position.set(hutX + 3.45, 6.40, hutZ - 0.35);
+      hutGroup.add(chimneyBody, chimneyCap);
+
+      // Krummer Rand-Zaun (West, Süd, Ost — nach Norden zum Trampelpfad komplett offen!)
+      const addCrookedFenceRun = (x1: number, z1: number, x2: number, z2: number, posts: number) => {
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const len = Math.hypot(dx, dz);
+        const yaw = Math.atan2(dx, dz);
+        for (let i = 0; i <= posts; i++) {
+          const u = i / posts;
+          const px = x1 + dx * u + Math.sin(i * 2.1 + x1) * 0.08;
+          const pz = z1 + dz * u + Math.cos(i * 1.7 + z1) * 0.08;
+          const py = sampleTerrainMeshHeight(px, pz);
+          const pH = 0.88 + (i % 3) * 0.10;
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, pH, 0.16), patchBoardMat);
+          post.position.set(px, py + pH * 0.5 - 0.04, pz);
+          post.rotation.set(Math.sin(i * 1.3) * 0.08, yaw + 0.1, Math.cos(i * 1.9) * 0.09);
+          hutGroup.add(post);
+        }
+        const mx = (x1 + x2) * 0.5;
+        const mz = (z1 + z2) * 0.5;
+        const my = sampleTerrainMeshHeight(mx, mz);
+        for (const rY of [0.34, 0.68]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, len), patchBoardMat);
+          rail.position.set(mx, my + rY, mz);
+          rail.rotation.set(Math.sin(rY * 8 + x1) * 0.025, yaw, 0);
+          hutGroup.add(rail);
+        }
+        orientedColliders.push({
+          cx: mx,
+          cz: mz,
+          halfW: 0.22,
+          halfD: len * 0.5 + 0.1,
+          rotY: yaw,
+          minY: -0.2,
+          maxY: 1.15,
+        });
+      };
+      addCrookedFenceRun(hutX - 6.6, hutZ - 4.8, hutX - 6.6, hutZ + 5.8, 4); // West
+      addCrookedFenceRun(hutX - 6.6, hutZ + 5.8, hutX + 9.2, hutZ + 5.8, 6); // Süd
+      addCrookedFenceRun(hutX + 9.2, hutZ + 5.8, hutX + 9.2, hutZ - 3.6, 4); // Ost
+
+      // Kleines ärmliches Ackerfeld direkt östlich neben Kaels Hütte
+      const cropBaseX = hutX + 6.9;
+      const cropBaseZ = hutZ + 1.2;
+      for (let r = 0; r < 4; r++) {
+        const rx = cropBaseX - 1.35 + r * 0.90;
+        const ry = sampleTerrainMeshHeight(rx, cropBaseZ);
+        const furrow = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 4.4), soilPatchMat);
+        furrow.position.set(rx, ry + 0.03, cropBaseZ);
+        hutGroup.add(furrow);
+        for (let s = 0; s < 5; s++) {
+          const sz = cropBaseZ - 1.7 + s * 0.85 + Math.sin(r * 3 + s) * 0.12;
+          const stalk = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34 + (s % 2) * 0.12, 4), stalkMat);
+          stalk.position.set(rx + Math.cos(s * 2 + r) * 0.08, ry + 0.22, sz);
+          stalk.rotation.z = Math.sin(r + s * 1.7) * 0.18;
+          hutGroup.add(stalk);
+        }
+      }
 
       // -----------------------------------------------------------------------
       // ÄRA A: ELTERN-HÜTTE (für Intro Akte 1-3: Schrank an Südwand, Kamin an Ostwand!)
@@ -2666,7 +2859,7 @@ export function buildWorld(): WorldData {
       hutGroup.add(parentsInteriorGroup);
 
       // Großer Doppeltür-Holzkasten mittig an der Südwand -> direkte, freie Sichtlinie auf Raummitte & Haustür!
-      const wardrobePos = new THREE.Vector3(-0.2, 0.08, hutZ + 2.74);
+      const wardrobePos = new THREE.Vector3(hutX - 0.2, 0.08, hutZ + 2.74);
       const cabW = 1.48;
       const cabH = 2.1;
       const cabD = 0.9;
@@ -2708,66 +2901,66 @@ export function buildWorld(): WorldData {
       parentsInteriorGroup.add(cabinetRightDoorPivot);
 
       // Gemauerter Steinkamin an der Ostwand für klares warmes Licht in Raummitte
-      const hearthPos = new THREE.Vector3(2.95, 1.15, hutZ - 0.35);
+      const hearthPos = new THREE.Vector3(hutX + 2.95, 1.15, hutZ - 0.35);
       const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.24, 1.95), castleRockMat);
-      hearthBase.position.set(3.48, 0.2, hutZ - 0.35);
+      hearthBase.position.set(hutX + 3.48, 0.2, hutZ - 0.35);
       const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.5, 1.65), castleMossyMat);
-      hearthHood.position.set(3.58, 2.45, hutZ - 0.35);
+      hearthHood.position.set(hutX + 3.58, 2.45, hutZ - 0.35);
       for (const zSide of [-0.68, 0.68]) {
         const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.36), castleRockMat);
-        pillar.position.set(3.55, 0.82, hutZ - 0.35 + zSide);
+        pillar.position.set(hutX + 3.55, 0.82, hutZ - 0.35 + zSide);
         parentsInteriorGroup.add(pillar);
       }
       const fireOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.65, 6), flameOuterMat);
-      fireOuter.position.set(3.38, 0.62, hutZ - 0.35);
+      fireOuter.position.set(hutX + 3.38, 0.62, hutZ - 0.35);
       const fireInner = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), flameInnerMat);
-      fireInner.position.set(3.36, 0.56, hutZ - 0.35);
+      fireInner.position.set(hutX + 3.36, 0.56, hutZ - 0.35);
       parentsInteriorGroup.add(hearthBase, hearthHood, fireOuter, fireInner);
 
       // Gewebter Teppich in der Raummitte
       const rugMat = createAnimeToonMaterial({ color: 0x6b2c2a, roughness: 0.94 });
       const centerRug = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.025, 2.6), rugMat);
-      centerRug.position.set(0, 0.095, hutZ - 0.25);
+      centerRug.position.set(hutX, 0.095, hutZ - 0.25);
       parentsInteriorGroup.add(centerRug);
 
       // Elterntisch + Kerze an der Westwand (komplett aus der Tür- & Kastensichtlinie)
       const pTableGroup = new THREE.Group();
       const pTable = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 1.75), woodMat);
-      pTable.position.set(-2.95, 0.86, hutZ - 0.45);
+      pTable.position.set(hutX - 2.95, 0.86, hutZ - 0.45);
       pTableGroup.add(pTable);
       for (const lx of [-0.4, 0.4]) {
         for (const lz of [-0.72, 0.72]) {
           const pLeg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.09), darkTimberMat);
-          pLeg.position.set(-2.95 + lx, 0.46, hutZ - 0.45 + lz);
+          pLeg.position.set(hutX - 2.95 + lx, 0.46, hutZ - 0.45 + lz);
           pTableGroup.add(pLeg);
         }
       }
       parentsInteriorGroup.add(pTableGroup);
       parentsInteriorRef = parentsInteriorGroup;
       parentsTablePlaceholderGroup = pTableGroup;
-      parentsTablePos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.45);
+      parentsTablePos = new THREE.Vector3(hutX - 2.95, 0.08, hutZ - 0.45);
       const pCandle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 7), plasterCreamMat);
-      pCandle.position.set(-2.85, 1.0, hutZ - 0.4);
+      pCandle.position.set(hutX - 2.85, 1.0, hutZ - 0.4);
       const pFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), flameInnerMat);
-      pFlame.position.set(-2.85, 1.13, hutZ - 0.4);
+      pFlame.position.set(hutX - 2.85, 1.13, hutZ - 0.4);
       parentsInteriorGroup.add(pCandle, pFlame);
 
       // Elternbett in der Südost-Ecke
       const pBed = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.36, 2.1), darkTimberMat);
-      pBed.position.set(2.65, 0.26, hutZ + 2.2);
+      pBed.position.set(hutX + 2.65, 0.26, hutZ + 2.2);
       const pQuilt = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.14, 1.9), rugMat);
-      pQuilt.position.set(2.65, 0.48, hutZ + 2.2);
+      pQuilt.position.set(hutX + 2.65, 0.48, hutZ + 2.2);
       parentsInteriorGroup.add(pBed, pQuilt);
 
       // -----------------------------------------------------------------------
-      // ÄRA B: KAELS EIGENE WANDERER-HÜTTE (10.000 Jahre später, eigener Grundriss!)
+      // ÄRA B: KAELS EIGENE KARGE WANDERER-HÜTTE (10.000 Jahre später, eigener Grundriss!)
       // -----------------------------------------------------------------------
       const kaelInteriorGroup = new THREE.Group();
       kaelInteriorGroup.userData.noMerge = true;
       hutGroup.add(kaelInteriorGroup);
 
-      // Rüstungs- & Helm-Tisch im Nordosten (x=+1.72, z=hutZ-1.55, Tischplatte Top y = 0.92)
-      const helmetTablePos = new THREE.Vector3(1.72, 0.08, hutZ - 1.55);
+      // Rüstungs- & Helm-Tisch im Nordosten (relativ zu hutX/hutZ, Tischplatte Top y = 0.92)
+      const helmetTablePos = new THREE.Vector3(hutX + 1.72, 0.08, hutZ - 1.55);
       const kTableGroup = new THREE.Group();
       const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.12, 0.96), woodMat);
       tableTop.position.set(helmetTablePos.x, helmetTablePos.y + 0.78, helmetTablePos.z);
@@ -2785,7 +2978,7 @@ export function buildWorld(): WorldData {
       colliders.push(createBoxCollider(helmetTablePos.x, helmetTablePos.y + 0.42, helmetTablePos.z, 1.58, 0.84, 0.90));
 
       // Helm exakt bündig auf dem Tisch (Skala 1.12 * 0.109 = 0.122m über Hals-Kettenabschluss)
-      const tableHelmHomePos = new THREE.Vector3(1.56, 0.92 + 0.122, hutZ - 1.32);
+      const tableHelmHomePos = new THREE.Vector3(hutX + 1.56, 0.92 + 0.122, hutZ - 1.32);
       const tableHelmHomeRotY = 0.28;
       const tableHelmetProp = createTableHelmetProp();
       tableHelmetProp.userData.noMerge = true;
@@ -2795,52 +2988,52 @@ export function buildWorld(): WorldData {
       kaelInteriorGroup.add(tableHelmetProp);
 
       // Warme Eisen-Laterne neben dem Helm auf dem Tisch
-      const lanternPos = new THREE.Vector3(2.24, 1.32, hutZ - 1.7);
+      const lanternPos = new THREE.Vector3(hutX + 2.24, 1.32, hutZ - 1.7);
       const kLanternGroup = new THREE.Group();
       const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), ironMat);
-      lanternBase.position.set(2.24, 1.03, hutZ - 1.72);
+      lanternBase.position.set(hutX + 2.24, 1.03, hutZ - 1.72);
       const lanternGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), flameInnerMat);
-      lanternGlow.position.set(2.24, 1.07, hutZ - 1.72);
+      lanternGlow.position.set(hutX + 2.24, 1.07, hutZ - 1.72);
       const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.1, 6), ironMat);
-      lanternCap.position.set(2.24, 1.24, hutZ - 1.72);
+      lanternCap.position.set(hutX + 2.24, 1.24, hutZ - 1.72);
       kLanternGroup.add(lanternBase, lanternCap);
       kaelInteriorGroup.add(kLanternGroup, lanternGlow);
       kaelLanternPlaceholderGroup = kLanternGroup;
-      kaelLanternPos = new THREE.Vector3(2.24, 0.92, hutZ - 1.72);
+      kaelLanternPos = new THREE.Vector3(hutX + 2.24, 0.92, hutZ - 1.72);
 
       // Schlichte Pritsche an der Südost-Wand
       const kCot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.32, 2.15), darkTimberMat);
-      kCot.position.set(2.85, 0.24, hutZ + 1.55);
+      kCot.position.set(hutX + 2.85, 0.24, hutZ + 1.55);
       const kBlanket = new THREE.Mesh(
         new THREE.BoxGeometry(1.2, 0.12, 1.95),
         createAnimeToonMaterial({ color: 0x2c323d, roughness: 0.92 })
       );
-      kBlanket.position.set(2.85, 0.44, hutZ + 1.55);
+      kBlanket.position.set(hutX + 2.85, 0.44, hutZ + 1.55);
       kaelInteriorGroup.add(kCot, kBlanket);
-      colliders.push(createBoxCollider(2.85, 0.35, hutZ + 1.55, 1.28, 0.55, 2.10));
+      colliders.push(createBoxCollider(hutX + 2.85, 0.35, hutZ + 1.55, 1.28, 0.55, 2.10));
 
       // Waffenständer, Fass & Reise-Truhe entlang der Westwand (exakte Einzel-Collider statt großer Sammel-Box!)
       const rackStand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.65, 1.25), darkTimberMat);
-      rackStand.position.set(-3.15, 0.9, hutZ + 0.85);
+      rackStand.position.set(hutX - 3.15, 0.9, hutZ + 0.85);
       const kChest = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.56, 1.3), woodMat);
-      kChest.position.set(-2.95, 0.36, hutZ + 2.45);
+      kChest.position.set(hutX - 2.95, 0.36, hutZ + 2.45);
       const kBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.88, 9), darkTimberMat);
-      kBarrel.position.set(-2.95, 0.52, hutZ - 0.65);
+      kBarrel.position.set(hutX - 2.95, 0.52, hutZ - 0.65);
       kaelInteriorGroup.add(rackStand, kChest, kBarrel);
       kaelHutBarrelPlaceholder = kBarrel;
       kaelHutChestPlaceholder = kChest;
       kaelHutInteriorRef = kaelInteriorGroup;
-      kaelHutBarrelPos = new THREE.Vector3(-2.95, 0.08, hutZ - 0.65);
-      kaelHutChestPos = new THREE.Vector3(-2.95, 0.08, hutZ + 2.45);
-      trunkColliders.push({ x: -2.95, z: hutZ - 0.65, radius: 0.36, minY: 0.08, maxY: 0.96 });
-      colliders.push(createBoxCollider(-3.15, 0.9, hutZ + 0.85, 0.42, 1.65, 1.20));
-      colliders.push(createBoxCollider(-2.95, 0.41, hutZ + 2.45, 0.80, 0.66, 1.20));
+      kaelHutBarrelPos = new THREE.Vector3(hutX - 2.95, 0.08, hutZ - 0.65);
+      kaelHutChestPos = new THREE.Vector3(hutX - 2.95, 0.08, hutZ + 2.45);
+      trunkColliders.push({ x: hutX - 2.95, z: hutZ - 0.65, radius: 0.36, minY: 0.08, maxY: 0.96 });
+      colliders.push(createBoxCollider(hutX - 3.15, 0.9, hutZ + 0.85, 0.42, 1.65, 1.20));
+      colliders.push(createBoxCollider(hutX - 2.95, 0.41, hutZ + 2.45, 0.80, 0.66, 1.20));
 
       const kMat = new THREE.Mesh(
         new THREE.CylinderGeometry(1.35, 1.35, 0.024, 14),
         createAnimeToonMaterial({ color: 0x3b3530, roughness: 0.95 })
       );
-      kMat.position.set(0.2, 0.092, hutZ + 0.45);
+      kMat.position.set(hutX + 0.2, 0.092, hutZ + 0.45);
       kaelInteriorGroup.add(kMat);
 
       const setEra = (era: 'parents' | 'kael') => {
@@ -2851,7 +3044,7 @@ export function buildWorld(): WorldData {
 
       kaelHut = {
         center: new THREE.Vector3(hutX, 0.08, hutZ),
-        interiorSpawn: new THREE.Vector3(0.35, 0.08, hutZ + 0.45),
+        interiorSpawn: new THREE.Vector3(hutX + 0.35, 0.08, hutZ + 0.45),
         doorPivot,
         cabinetDoorPivot,
         cabinetRightDoorPivot,
@@ -2916,7 +3109,7 @@ export function buildWorld(): WorldData {
       const posterTex = new THREE.CanvasTexture(pCanvas);
       posterTex.colorSpace = THREE.SRGBColorSpace;
       const posterGroup = new THREE.Group();
-      const posterPos = new THREE.Vector3(-2.9, 0.0, VILLAGE_Z + 4.2);
+      const posterPos = new THREE.Vector3(-3.2, 0.0, VILLAGE_Z + 2.5);
       posterGroup.position.copy(posterPos);
       posterGroup.rotation.y = Math.PI * 0.18;
 
@@ -3095,11 +3288,11 @@ export function buildWorld(): WorldData {
       return pickup;
     };
 
-    // Start-Items in Hütte, Dorf & Gruselwald verteilen
-    spawnWorldPickup('health_potion', 1, new THREE.Vector3(2.2, 0.08, VILLAGE_Z + 26.8));
+    // Start-Items in Kaels Randhütte, Dorf & Gruselwald verteilen
+    spawnWorldPickup('health_potion', 1, new THREE.Vector3(KAEL_HUT_X + 2.2, 0.08, KAEL_HUT_Z - 1.2));
     spawnWorldPickup('shadow_elixir', 1, new THREE.Vector3(LAKE_CX + LAKE_R - 1.5, 0.28, LAKE_CZ));
-    spawnWorldPickup('gold', 15, new THREE.Vector3(-8.5, sampleTerrainMeshHeight(-8.5, VILLAGE_Z + 8), VILLAGE_Z + 8));
-    spawnWorldPickup('gold', 20, new THREE.Vector3(9.0, sampleTerrainMeshHeight(9.0, VILLAGE_Z - 14), VILLAGE_Z - 14));
+    spawnWorldPickup('gold', 15, new THREE.Vector3(-8.5, sampleTerrainMeshHeight(-8.5, VILLAGE_Z + 6.5), VILLAGE_Z + 6.5));
+    spawnWorldPickup('gold', 20, new THREE.Vector3(9.5, sampleTerrainMeshHeight(9.5, VILLAGE_Z - 13.5), VILLAGE_Z - 13.5));
     for (const [iId, amt, pz, offX] of [
       ['health_potion', 1, 1225, 2.2],
       ['shadow_elixir', 1, 1135, -2.5],
@@ -3310,26 +3503,10 @@ export function buildWorld(): WorldData {
       };
     }
 
-    // Saubere Pfosten-und-Riegel-Holzzäune entlang des Dorfangers (mit schlankem Collider, Schwebemodus frei!)
-    const vb = buckets[6];
-    for (const side of [-1, 1]) {
-      const fx = side * 10.6;
-      for (let i = 0; i < 8; i++) {
-        const fz = VILLAGE_Z - 22.0 + i * 5.2;
-        vb.timbers.push({ x: fx, y: 0.54, z: fz, sx: 0.22, sy: 1.08, sz: 0.22, ry: 0 });
-        if (i < 7) {
-          vb.props.push({ x: fx, y: 0.78, z: fz + 2.6, sx: 0.12, sy: 0.12, sz: 5.2, ry: 0 });
-          vb.props.push({ x: fx, y: 0.42, z: fz + 2.6, sx: 0.12, sy: 0.12, sz: 5.2, ry: 0 });
-        }
-      }
-      // Durchgehender Zaun von z=1328.0..1364.4 (ohne Tor-Öffnungen); Nord/Süd komplett offen!
-      colliders.push(createBoxCollider(fx, 0.52, VILLAGE_Z - 3.8, 0.36, 1.24, 36.6));
-    }
-
-    // Gemütliches Dorf-Lagerfeuer mit Steinring, Scheiten, animierten Flammen, Funken & Holzbänken (-3.8, z = 1368.5)
+    // Gemütliches Dorf-Lagerfeuer an der offenen Dorfkreuzung mit Steinring, Scheiten, animierten Flammen, Funken & Holzbänken
     {
       const fireX = -3.8;
-      const fireZ = VILLAGE_Z + 18.5;
+      const fireZ = VILLAGE_Z + 11.5;
       const fireY = sampleTerrainMeshHeight(fireX, fireZ);
       campfirePos.set(fireX, fireY + 0.98, fireZ);
 
@@ -4295,10 +4472,11 @@ export function buildWorld(): WorldData {
       const oz = VILLAGE_Z + Math.sin(a) * r;
       if (Math.abs(ox) < 13.5) continue;
       if (Math.hypot(ox - LAKE_CX, oz - LAKE_CZ) < LAKE_R + 6.5) continue;
+      if (Math.hypot(ox - KAEL_HUT_X, oz - KAEL_HUT_Z) < 11.0) continue;
       addOak(ox, oz, 1.08 + (i % 4) * 0.14, 200 + i);
     }
     for (const [ox, oz, sc] of [
-      [-16, VILLAGE_Z + 33, 1.18],
+      [-31, VILLAGE_Z + 35, 1.18],
       [18, VILLAGE_Z + 30, 1.12],
       [21, VILLAGE_Z - 24, 1.24],
       [-23, VILLAGE_Z - 25, 1.15],
@@ -4340,11 +4518,20 @@ export function buildWorld(): WorldData {
         color: warmBushTints[seed % warmBushTints.length],
       });
     };
-    // Entlang der Dorfanger-Zäune & rund um Dorf Aschenbach
-    for (let i = 0; i < 16; i++) {
-      const fz = VILLAGE_Z - 21 + i * 2.55;
-      addBush(-11.8 - (i % 2) * 0.7, fz, 0.85 + (i % 3) * 0.14, 300 + i);
-      addBush(11.8 + (i % 2) * 0.7, fz, 0.85 + ((i + 1) % 3) * 0.14, 340 + i);
+    // Organische Büsche an Kaels Zaunecken, Häuserecken & rund um Dorf Aschenbach
+    for (const [bx, bz, sc, sd] of [
+      [KAEL_HUT_X - 7.3, KAEL_HUT_Z - 3.8, 0.92, 301],
+      [KAEL_HUT_X - 7.4, KAEL_HUT_Z + 4.9, 1.05, 302],
+      [KAEL_HUT_X + 9.8, KAEL_HUT_Z + 5.6, 0.95, 303],
+      [KAEL_HUT_X + 1.8, KAEL_HUT_Z + 6.5, 0.88, 304],
+      [-10.2, VILLAGE_Z + 11.2, 0.86, 305],
+      [10.8, VILLAGE_Z + 12.2, 0.90, 306],
+      [-11.2, VILLAGE_Z - 12.0, 0.92, 307],
+      [11.4, VILLAGE_Z - 11.5, 0.88, 308],
+      [-9.5, VILLAGE_Z - 24.8, 0.95, 309],
+      [10.2, VILLAGE_Z - 23.6, 0.92, 310],
+    ] as [number, number, number, number][]) {
+      addBush(bx, bz, sc, sd);
     }
     for (let i = 0; i < 42; i++) {
       const a = (i / 42) * Math.PI * 2;
@@ -4353,6 +4540,7 @@ export function buildWorld(): WorldData {
       const bz = VILLAGE_Z + Math.sin(a) * r;
       if (Math.abs(bx) < 9.5) continue;
       if (Math.hypot(bx - LAKE_CX, bz - LAKE_CZ) < LAKE_R + 2.2) continue;
+      if (Math.hypot(bx - KAEL_HUT_X, bz - KAEL_HUT_Z) < 11.0) continue;
       addBush(bx, bz, 0.90 + (i % 4) * 0.14, 400 + i);
     }
     // Waldsee-Ufer & Waldallee-Ränder
@@ -4914,7 +5102,7 @@ export function buildWorld(): WorldData {
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_male.vrm',
     x: -5.2,
-    z: VILLAGE_Z + 5.5,
+    z: VILLAGE_Z + 4.5,
     baseYaw: 0.6,
     poseStyle: 'idle_relaxed',
     targetHeight: 1.74,
@@ -4966,8 +5154,8 @@ export function buildWorld(): WorldData {
     role: t('npc_woodcutter_jost_role'),
     accentColor: '#a3e635',
     modelUrl: 'models/npc_male.vrm',
-    x: 8.2,
-    z: VILLAGE_Z - 9.5,
+    x: 7.5,
+    z: VILLAGE_Z - 9.0,
     baseYaw: -0.7,
     poseStyle: 'arms_crossed',
     targetHeight: 1.94,
@@ -4979,7 +5167,7 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x4e3b2b,
     hairTintHex: 0x462f20,
     skinTintHex: 0xebd3bd,
-    patrolPoints: [[8.2, VILLAGE_Z - 9.5], [8.2, VILLAGE_Z + 12.0]],
+    patrolPoints: [[7.5, VILLAGE_Z - 9.0], [7.5, VILLAGE_Z + 10.5]],
     dialogue: [
       { speaker: t('npc_woodcutter_jost_name'), role: t('npc_woodcutter_jost_role'), text: t('npc_woodcutter_jost_l1') },
     ],
@@ -4990,8 +5178,8 @@ export function buildWorld(): WorldData {
     role: t('npc_baker_greta_role'),
     accentColor: '#fb923c',
     modelUrl: 'models/npc_female.vrm',
-    x: -10.5,
-    z: VILLAGE_Z - 5.2,
+    x: -9.5,
+    z: VILLAGE_Z - 5.5,
     baseYaw: 1.25,
     poseStyle: 'merchant_gesture',
     targetHeight: 1.60,
@@ -5012,8 +5200,8 @@ export function buildWorld(): WorldData {
     role: t('npc_trader_matz_role'),
     accentColor: '#facc15',
     modelUrl: 'models/npc_male.vrm',
-    x: -5.8,
-    z: VILLAGE_Z + 18.2,
+    x: -7.2,
+    z: VILLAGE_Z + 12.2,
     baseYaw: 0.9,
     poseStyle: 'idle_relaxed',
     targetHeight: 1.79,
@@ -5034,8 +5222,8 @@ export function buildWorld(): WorldData {
     role: t('npc_shepherd_tobi_role'),
     accentColor: '#4ade80',
     modelUrl: 'models/npc_male.vrm',
-    x: 4.8,
-    z: VILLAGE_Z + 22.0,
+    x: 4.5,
+    z: VILLAGE_Z + 16.0,
     baseYaw: -0.4,
     poseStyle: 'stroll',
     targetHeight: 1.24,
@@ -5046,7 +5234,7 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x9b8668,
     clothingTintHex: 0x4b5c3e,
     hairTintHex: 0x7d5c38,
-    patrolPoints: [[4.8, VILLAGE_Z + 22.0], [-5.2, VILLAGE_Z + 25.5], [3.5, VILLAGE_Z + 12.0]],
+    patrolPoints: [[4.5, VILLAGE_Z + 16.0], [-4.5, VILLAGE_Z + 18.0], [3.5, VILLAGE_Z + 8.0]],
     dialogue: [
       { speaker: t('npc_shepherd_tobi_name'), role: t('npc_shepherd_tobi_role'), text: t('npc_shepherd_tobi_l1') },
     ],
@@ -5057,7 +5245,7 @@ export function buildWorld(): WorldData {
     role: t('npc_child_mira_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_female.vrm',
-    x: -3.2,
+    x: -1.5,
     z: VILLAGE_Z + 14.5,
     baseYaw: 0.35,
     poseStyle: 'stroll',
@@ -5069,7 +5257,7 @@ export function buildWorld(): WorldData {
     accentColorHex: 0xa89476,
     clothingTintHex: 0x73493c,
     hairTintHex: 0x623b25,
-    patrolPoints: [[-3.2, VILLAGE_Z + 14.5], [2.4, VILLAGE_Z + 17.5], [-2.5, VILLAGE_Z + 20.5]],
+    patrolPoints: [[-1.5, VILLAGE_Z + 14.5], [3.2, VILLAGE_Z + 12.5], [-2.0, VILLAGE_Z + 8.0]],
     dialogue: [
       { speaker: t('npc_child_mira_name'), role: t('npc_child_mira_role'), text: t('npc_child_mira_l1') },
     ],
@@ -5104,7 +5292,7 @@ export function buildWorld(): WorldData {
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -3.2,
-    z: VILLAGE_Z - 31.0,
+    z: VILLAGE_Z - 29.0,
     baseYaw: 0.25,
     poseStyle: 'guard_ready',
     targetHeight: 1.89,
@@ -5862,7 +6050,7 @@ export function buildWorld(): WorldData {
   };
 
   const isInsideKaelHut = (x: number, z: number): boolean => {
-    return x >= -4.4 && x <= 4.4 && z >= VILLAGE_Z + 24.0 && z <= VILLAGE_Z + 32.0;
+    return x >= KAEL_HUT_X - 4.4 && x <= KAEL_HUT_X + 4.4 && z >= KAEL_HUT_Z - 4.0 && z <= KAEL_HUT_Z + 4.0;
   };
 
   const getSurfaceType = (x: number, z: number): SurfaceType => {
