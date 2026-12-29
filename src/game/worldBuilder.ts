@@ -2749,13 +2749,8 @@ export function buildWorld(): WorldData {
       const hutGroup = new THREE.Group();
       worldGroup.add(hutGroup);
 
-      // Verwitterte, matte Materialien für Kaels flickschustermäßige Randhütte
-      const weatheredPlasterMat = createAnimeToonMaterial({ color: 0xbab09e, roughness: 0.96 });
-      const dampPlinthMat = createAnimeToonMaterial({ color: 0x55594c, roughness: 0.96 });
+      // Verwitterte, matte Materialien für Schwelle, Zaun & Acker (Außenhülle kommt aus kael_hut.glb)
       const patchBoardMat = createAnimeToonMaterial({ color: 0x5c4632, roughness: 0.94 });
-      const oldShingleMat = createAnimeToonMaterial({ color: 0x5f4d3b, roughness: 0.95 });
-      const shutterMat = createAnimeToonMaterial({ color: 0x4b3b2c, roughness: 0.94 });
-      const darkWindowMat = createAnimeToonMaterial({ color: 0x1b1d24, roughness: 0.90 });
       const soilPatchMat = createAnimeToonMaterial({ color: 0x4c3a28, roughness: 0.98 });
       const stalkMat = createAnimeToonMaterial({ color: 0x766c3e, roughness: 0.94 });
 
@@ -2778,87 +2773,44 @@ export function buildWorld(): WorldData {
         getHeight: (_x, z) => (z < hutZ - 3.6 ? 0.04 : 0.08),
       });
 
-      // Solide verwitterte Wände + Türpfosten + saubere Türöffnung im Norden (z = hutZ - 3.55)
-      const addHutWall = (wx: number, wy: number, wz: number, ww: number, wh: number, wd: number, addCol = true) => {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), weatheredPlasterMat);
-        wall.position.set(wx, wy, wz);
-        hutGroup.add(wall);
-        cameraObstacleMeshes.push(wall);
-        if (addCol) colliders.push(createBoxCollider(wx, wy, wz, ww, wh, wd));
-      };
-      addHutWall(hutX - 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Westwand
-      addHutWall(hutX + 4.1, 1.85, hutZ, 0.28, 3.6, 7.2); // Ostwand
-      addHutWall(hutX, 1.85, hutZ + 3.55, 8.4, 3.6, 0.28); // Südwand
-      addHutWall(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand West
-      addHutWall(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28); // Nordwand Ost
-      addHutWall(hutX, 3.18, hutZ - 3.55, 2.6, 0.96, 0.28, false); // Türsturz (Unterkante y=2.70)
+      // Unsichtbare Wand-Collider exakt um die Nord-Türöffnung (z = hutZ - 3.55)
+      colliders.push(createBoxCollider(hutX - 4.1, 1.85, hutZ, 0.28, 3.6, 7.2)); // Westwand
+      colliders.push(createBoxCollider(hutX + 4.1, 1.85, hutZ, 0.28, 3.6, 7.2)); // Ostwand
+      colliders.push(createBoxCollider(hutX, 1.85, hutZ + 3.55, 8.4, 3.6, 0.28)); // Südwand
+      colliders.push(createBoxCollider(hutX - 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28)); // Nordwand West
+      colliders.push(createBoxCollider(hutX + 2.75, 1.85, hutZ - 3.55, 2.95, 3.6, 0.28)); // Nordwand Ost
 
-      // Feuchter, moosiger Steinsockel rund um alle 4 Außenwände (Nord-Türöffnung frei!)
-      const addPlinth = (px: number, pz: number, pw: number, pd: number) => {
-        const pl = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.48, pd), dampPlinthMat);
-        pl.position.set(px, 0.24, pz);
-        hutGroup.add(pl);
-      };
-      addPlinth(hutX - 4.12, hutZ, 0.36, 7.36);
-      addPlinth(hutX + 4.12, hutZ, 0.36, 7.36);
-      addPlinth(hutX, hutZ + 3.57, 8.56, 0.36);
-      addPlinth(hutX - 2.76, hutZ - 3.57, 3.04, 0.36);
-      addPlinth(hutX + 2.76, hutZ - 3.57, 3.04, 0.36);
-
-      // Türpfosten & verwitterte Eckbalken
-      for (const jSide of [-1, 1]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.13, 2.64, 0.34), darkTimberMat);
-        jamb.position.set(hutX + jSide * 1.21, 1.4, hutZ - 3.55);
-        hutGroup.add(jamb);
-      }
-      for (const sx of [-4.08, 4.08]) {
-        for (const sz of [-3.52, 3.52]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.65, 0.32), darkTimberMat);
-          post.position.set(hutX + sx, 1.85, hutZ + sz);
-          hutGroup.add(post);
+      // Neue Modly-Außenhülle inkl. ausgeschnittener Nord-Türöffnung & dichter Innenraum-Schale
+      houseLoader.load(
+        resolveAssetUrl('assets/models/kael_hut.glb'),
+        (gltf: GLTF) => {
+          const hutModel = gltf.scene;
+          hutModel.userData.noMerge = true;
+          hutModel.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            const tuneMat = (orig: THREE.Material): THREE.Material => {
+              const mat = orig.clone() as THREE.MeshStandardMaterial;
+              mat.metalness = 0.0;
+              mat.roughness = Math.max(0.85, mat.roughness ?? 0.9);
+              mat.side = THREE.FrontSide;
+              mat.needsUpdate = true;
+              return mat;
+            };
+            mesh.material = Array.isArray(mesh.material)
+              ? mesh.material.map(tuneMat)
+              : tuneMat(mesh.material);
+          });
+          hutModel.position.set(hutX, 0.0, hutZ);
+          hutGroup.add(hutModel);
+        },
+        undefined,
+        (err) => {
+          console.warn('[KaelHut] Konnte "assets/models/kael_hut.glb" nicht laden:', err);
         }
-      }
-
-      // Ungleiche Flick-Bretter an den Außenwänden (heruntergekommener Look!)
-      const addPatchBoard = (x: number, y: number, z: number, w: number, h: number, ry: number, rz: number) => {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), patchBoardMat);
-        b.position.set(x, y, z);
-        b.rotation.set(0, ry, rz);
-        hutGroup.add(b);
-      };
-      addPatchBoard(hutX + 2.45, 1.15, hutZ - 3.71, 1.35, 0.34, 0, -0.06);
-      addPatchBoard(hutX + 2.65, 0.84, hutZ - 3.72, 1.15, 0.24, 0, 0.04);
-      addPatchBoard(hutX - 3.15, 0.92, hutZ - 3.71, 0.95, 0.28, 0, 0.07);
-      addPatchBoard(hutX - 4.26, 2.25, hutZ - 1.45, 1.55, 0.30, Math.PI / 2, 0.05);
-      addPatchBoard(hutX - 4.26, 1.15, hutZ + 1.85, 1.80, 0.34, Math.PI / 2, -0.04);
-      addPatchBoard(hutX + 4.26, 1.05, hutZ - 1.85, 1.35, 0.28, Math.PI / 2, 0.08);
-      addPatchBoard(hutX - 1.65, 1.35, hutZ + 3.71, 1.70, 0.32, 0, 0.05);
-      addPatchBoard(hutX + 1.85, 2.35, hutZ + 3.71, 1.45, 0.26, 0, -0.07);
-
-      // Zwei kleine dunkle Fenster mit Rahmen & je einem schief hängenden Holz-Fensterladen
-      const addCrookedWindow = (wx: number, wy: number, wz: number, ry: number, sagSide: -1 | 1) => {
-        const wg = new THREE.Group();
-        wg.position.set(wx, wy, wz);
-        wg.rotation.y = ry;
-        const pane = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.84, 0.06), darkWindowMat);
-        wg.add(pane);
-        const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.1, 0.12), darkTimberMat);
-        frameTop.position.set(0, 0.45, 0.02);
-        const frameBot = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.12, 0.16), darkTimberMat);
-        frameBot.position.set(0, -0.46, 0.03);
-        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.86, 0.1), darkTimberMat);
-        wg.add(frameTop, frameBot, mullion);
-        // Intakter Laden + gegenüberliegender schief hängender Laden
-        const goodShutter = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.84, 0.06), shutterMat);
-        goodShutter.position.set(-sagSide * 0.56, 0, 0.05);
-        const sagShutter = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.84, 0.06), shutterMat);
-        sagShutter.position.set(sagSide * 0.58, -0.05, 0.06);
-        sagShutter.rotation.z = sagSide * -0.18;
-        wg.add(goodShutter, sagShutter);
-        hutGroup.add(wg);
-      };
-      addCrookedWindow(hutX - 2.65, 1.88, hutZ - 3.70, Math.PI, 1);
-      addCrookedWindow(hutX + 4.25, 1.88, hutZ + 0.65, Math.PI / 2, -1);
+      );
 
       // Echte Scharnier-Haustür: Drehpunkt exakt am Innen-Westpfosten, schwingt nach innen (+Z) ohne Wand-Clipping!
       const doorPivot = new THREE.Group();
@@ -2878,102 +2830,7 @@ export function buildWorld(): WorldData {
       doorPivot.rotation.y = -1.48;
       hutGroup.add(doorPivot);
 
-      // 100 % dichtes Satteldach (/\) — Vorzeichen korrigiert!
-      // Rechte-Hand-Regel um +X: y' = -z * sin(rx)
-      // Nord-Fläche (-z) mit rx = -roofPitch -> Innenkante (+z) steigt zum First auf y = 5.63!
-      // Süd-Fläche (+z) mit rx = +roofPitch -> Innenkante (-z) steigt zum First auf y = 5.63!
-      const roofPitch = 0.48;
-      const hutRoofN = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.78), oldShingleMat);
-      hutRoofN.position.set(hutX, 4.54, hutZ - 2.10);
-      hutRoofN.rotation.x = -roofPitch;
-      hutGroup.add(hutRoofN);
-
-      const hutRoofS = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.22, 4.78), oldShingleMat);
-      hutRoofS.position.set(hutX, 4.54, hutZ + 2.10);
-      hutRoofS.rotation.x = roofPitch;
-      hutGroup.add(hutRoofS);
-
-      // Durchgehender Firstbalken schließt die Dachspitze vollständig
-      const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(9.65, 0.28, 0.30), darkTimberMat);
-      ridgeBeam.position.set(hutX, 5.62, hutZ);
-      hutGroup.add(ridgeBeam);
-
-      // Subtile Quer-Latten & verwitterte Flicken auf beiden Dachflächen (ohne Z-Fighting)
-      const roofPatchDarkMat = createAnimeToonMaterial({ color: 0x4c3d2f, roughness: 0.96 });
-      const roofPatchLightMat = createAnimeToonMaterial({ color: 0x6d5a45, roughness: 0.96 });
-      const addRoofSlopeDetail = (
-        side: -1 | 1,
-        xOff: number,
-        slopeDist: number,
-        w: number,
-        len: number,
-        thick: number,
-        mat: THREE.Material,
-        yawJitter = 0
-      ) => {
-        const rx = side * roofPitch;
-        const sOff = (slopeDist - 2.39) * side;
-        const normOff = 0.11 + thick * 0.5 + 0.005;
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, thick, len), mat);
-        m.position.set(
-          hutX + xOff,
-          4.54 - Math.sin(rx) * sOff + Math.cos(rx) * normOff,
-          hutZ + side * 2.10 + Math.cos(rx) * sOff + Math.sin(rx) * normOff
-        );
-        m.rotation.set(rx, yawJitter, 0);
-        hutGroup.add(m);
-      };
-      for (const side of [-1, 1] as const) {
-        for (const sd of [0.9, 2.1, 3.3]) {
-          addRoofSlopeDetail(side, 0, sd, 9.3, 0.14, 0.05, darkTimberMat);
-        }
-      }
-      addRoofSlopeDetail(-1, -2.1, 1.55, 1.85, 1.05, 0.06, roofPatchDarkMat, 0.02);
-      addRoofSlopeDetail(-1, 1.7, 2.85, 2.25, 0.95, 0.06, roofPatchLightMat, -0.02);
-      addRoofSlopeDetail(1, -1.4, 2.65, 2.05, 1.0, 0.06, roofPatchLightMat, 0.025);
-      addRoofSlopeDetail(1, 2.25, 1.45, 1.55, 0.9, 0.06, roofPatchDarkMat, -0.02);
-
-      // Überstehende Sparren unter beiden Dachflächen
-      for (const rxOff of [-3.8, -1.9, 0.0, 1.9, 3.8]) {
-        const rafterN = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.86), darkTimberMat);
-        rafterN.position.set(hutX + rxOff, 4.41, hutZ - 2.10);
-        rafterN.rotation.x = -roofPitch;
-        const rafterS = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 4.86), darkTimberMat);
-        rafterS.position.set(hutX + rxOff, 4.41, hutZ + 2.10);
-        rafterS.rotation.x = roofPitch;
-        hutGroup.add(rafterN, rafterS);
-      }
-
-      // Geschlossene Giebeldreiecke (West & Ost) + Windbrett-Balken
-      const gableShape = new THREE.Shape();
-      gableShape.moveTo(-3.65, 0);
-      gableShape.lineTo(3.65, 0);
-      gableShape.lineTo(0, 2.02);
-      gableShape.closePath();
-      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.28, bevelEnabled: false });
-      gableGeo.translate(0, 0, -0.14);
-      gableGeo.rotateY(Math.PI / 2);
-
-      for (const gSide of [-1, 1]) {
-        const gable = new THREE.Mesh(gableGeo, weatheredPlasterMat);
-        gable.position.set(hutX + gSide * 4.10, 3.60, hutZ);
-        hutGroup.add(gable);
-        // Windbrett-Balken an beiden Giebelschrägen
-        const vergeN = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 4.88), darkTimberMat);
-        vergeN.position.set(hutX + gSide * 4.62, 4.50, hutZ - 2.10);
-        vergeN.rotation.x = -roofPitch;
-        const vergeS = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 4.88), darkTimberMat);
-        vergeS.position.set(hutX + gSide * 4.62, 4.50, hutZ + 2.10);
-        vergeS.rotation.x = roofPitch;
-        hutGroup.add(vergeN, vergeS);
-      }
-
-      // Kleiner Flick-Schornstein an der Ostseite
-      const chimneyBody = new THREE.Mesh(new THREE.BoxGeometry(0.76, 2.45, 0.78), castleMossyMat);
-      chimneyBody.position.set(hutX + 3.45, 5.15, hutZ - 0.35);
-      const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.16, 0.96), dampPlinthMat);
-      chimneyCap.position.set(hutX + 3.45, 6.40, hutZ - 0.35);
-      hutGroup.add(chimneyBody, chimneyCap);
+      // (Dach, Giebel, Sparren & Schornstein sind Teil von kael_hut.glb)
 
       // Krummer Rand-Zaun (West, Süd, Ost — nach Norden zum Trampelpfad komplett offen!)
       const addCrookedFenceRun = (x1: number, z1: number, x2: number, z2: number, posts: number) => {
