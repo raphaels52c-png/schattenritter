@@ -4213,36 +4213,66 @@ export function buildWorld(): WorldData {
       rimStrength: 0.28,
     });
 
-    const isNearVillageStructure = (x: number, z: number, margin: number): boolean => {
-      // Kaels Randhütte + krummer Zaun + Ackerfeld
+    const isNearVillageStructure = (
+      x: number,
+      z: number,
+      margin: number,
+      includeFenceYard = true
+    ): boolean => {
+      // Kaels Randhütte + nördlicher Tür-Vorplatz + östliches Ackerfeld
       if (
-        x >= KAEL_HUT_X - 7.5 - margin &&
-        x <= KAEL_HUT_X + 10.0 + margin &&
-        z >= KAEL_HUT_Z - 5.5 - margin &&
-        z <= KAEL_HUT_Z + 6.5 + margin
+        x >= KAEL_HUT_X - 5.2 - margin &&
+        x <= KAEL_HUT_X + 9.4 + margin &&
+        z >= KAEL_HUT_Z - 8.5 - margin &&
+        z <= KAEL_HUT_Z + 5.2 + margin
       ) {
         return true;
+      }
+      // Voller Sicherheitsradius (~9 m) + krummer Zaunbereich (für alle zufälligen Bäume, Felsen & Büsche)
+      if (includeFenceYard) {
+        if (Math.hypot(x - KAEL_HUT_X, z - KAEL_HUT_Z) < 9.0 + margin) {
+          return true;
+        }
+        if (
+          x >= KAEL_HUT_X - 7.5 - margin &&
+          x <= KAEL_HUT_X + 10.2 + margin &&
+          z >= KAEL_HUT_Z - 8.5 - margin &&
+          z <= KAEL_HUT_Z + 7.0 + margin
+        ) {
+          return true;
+        }
       }
       // Alle 11 Dorf-Häuser (inkl. Dachüberstand)
       for (const [hx, hz, hr] of villageHouseClearances) {
         if (Math.hypot(x - hx, z - hz) < hr + margin) return true;
       }
       // Trampelpfad von Kaels Tür (-20, 1373.5) zur Dorfkreuzung (-4, 1356)
-      const ax = -20.0;
-      const az = 1373.5;
-      const bx = -4.0;
-      const bz = 1356.0;
-      const abx = bx - ax;
-      const abz = bz - az;
-      const tSeg = THREE.MathUtils.clamp(((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz), 0, 1);
-      if (Math.hypot(x - (ax + abx * tSeg), z - (az + abz * tSeg)) < 2.6 + margin * 0.5) {
-        return true;
+      {
+        const ax = -20.0;
+        const az = 1373.5;
+        const bx = -4.0;
+        const bz = 1356.0;
+        const abx = bx - ax;
+        const abz = bz - az;
+        const tSeg = THREE.MathUtils.clamp(((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz), 0, 1);
+        if (Math.hypot(x - (ax + abx * tSeg), z - (az + abz * tSeg)) < 2.6 + margin * 0.5) {
+          return true;
+        }
+      }
+      // Querweg über die Dorfkreuzung (z = 1352)
+      {
+        const cxA = -22.0;
+        const cxB = 24.0;
+        const cSeg = THREE.MathUtils.clamp(x, cxA, cxB);
+        if (Math.hypot(x - cSeg, z - 1352.0) < 2.6 + margin * 0.5) {
+          return true;
+        }
       }
       return false;
     };
 
     const addPine = (x: number, z: number, scale: number, seed: number) => {
-      if (isNearVillageStructure(x, z, 3.2)) return;
+      if (isNearVillageStructure(x, z, 3.5)) return;
       const ty = sampleTerrainMeshHeight(x, z);
       const isAlley = z >= 460 && z <= 1330;
       const effScale = isAlley ? scale : scale * 0.92;
@@ -4442,13 +4472,13 @@ export function buildWorld(): WorldData {
     // Tannen & Felsen rund um den Waldsee & außerhalb der Ringstadt
     for (let i = 0; i < 32; i++) {
       const a = (i / 32) * Math.PI * 2;
-      if (Math.abs(a) < 0.35) continue; // Fischersteg frei lassen
+      if (a < 0.35 || a > Math.PI * 2 - 0.35) continue; // Fischersteg frei lassen
       const tx = LAKE_CX + Math.cos(a) * (LAKE_R + 4.8 + (i % 3) * 2.5);
       const tz = LAKE_CZ + Math.sin(a) * (LAKE_R + 4.8 + (i % 3) * 2.5);
       addPine(tx, tz, 0.98 + (i % 4) * 0.18, 500 + i);
       const rx = LAKE_CX + Math.cos(a + 0.12) * (LAKE_R + 1.2);
       const rz = LAKE_CZ + Math.sin(a + 0.12) * (LAKE_R + 1.2);
-      if (!isNearVillageStructure(rx, rz, 1.5)) {
+      if (!isNearVillageStructure(rx, rz, 2.8)) {
         rockInsts.push({
           x: rx,
           y: sampleTerrainMeshHeight(rx, rz) + 0.42,
@@ -4571,7 +4601,8 @@ export function buildWorld(): WorldData {
 
     // Büsche (forest_bush.glb, 10-15 cm im Boden versenkt, gedeckte warme Grüntöne)
     const warmBushTints = [0xcfc5a4, 0xc3bc9a, 0xd8cea9, 0xbab490];
-    const addBush = (x: number, z: number, scale: number, seed: number) => {
+    const addBush = (x: number, z: number, scale: number, seed: number, isFenceDecor = false) => {
+      if (isNearVillageStructure(x, z, isFenceDecor ? 0.5 : 1.5, !isFenceDecor)) return;
       const ty = sampleTerrainMeshHeight(x, z);
       const sink = 0.10 + (seed % 6) * 0.01; // 10-15 cm Bodenhaftung
       bushInsts.push({
@@ -4600,7 +4631,7 @@ export function buildWorld(): WorldData {
       [-9.5, VILLAGE_Z - 24.8, 0.95, 309],
       [10.2, VILLAGE_Z - 23.6, 0.92, 310],
     ] as [number, number, number, number][]) {
-      addBush(bx, bz, sc, sd);
+      addBush(bx, bz, sc, sd, true);
     }
     for (let i = 0; i < 42; i++) {
       const a = (i / 42) * Math.PI * 2;
@@ -4609,13 +4640,12 @@ export function buildWorld(): WorldData {
       const bz = VILLAGE_Z + Math.sin(a) * r;
       if (Math.abs(bx) < 9.5) continue;
       if (Math.hypot(bx - LAKE_CX, bz - LAKE_CZ) < LAKE_R + 2.2) continue;
-      if (Math.hypot(bx - KAEL_HUT_X, bz - KAEL_HUT_Z) < 11.0) continue;
       addBush(bx, bz, 0.90 + (i % 4) * 0.14, 400 + i);
     }
     // Waldsee-Ufer & Waldallee-Ränder
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2;
-      if (Math.abs(a) < 0.38) continue;
+      if (a < 0.38 || a > Math.PI * 2 - 0.38) continue;
       const bx = LAKE_CX + Math.cos(a) * (LAKE_R + 2.4 + (i % 2) * 1.2);
       const bz = LAKE_CZ + Math.sin(a) * (LAKE_R + 2.4 + (i % 2) * 1.2);
       addBush(bx, bz, 0.92 + (i % 3) * 0.16, 460 + i);
@@ -4893,6 +4923,17 @@ export function buildWorld(): WorldData {
       if ( abs( gWp.y - 840.0 ) < 14.5 ) gMask = 0.0;
       if ( length( gWp - vec2( -48.0, 1362.0 ) ) < 29.2 ) gMask = 0.0;
       if ( gWp.x > -28.5 && gWp.x < -16.5 && abs( gWp.y - 1362.0 ) < 2.6 ) gMask = 0.0;
+      // Kaels Hütte + nördlicher Vorplatz + Ackerfeld + Trampelpfad + Querweg grasfrei halten
+      if ( gWp.x > -25.2 && gWp.x < -15.0 && gWp.y > 1372.0 && gWp.y < 1382.6 ) gMask = 0.0;
+      if ( gWp.x > -15.2 && gWp.x < -10.8 && gWp.y > 1376.0 && gWp.y < 1382.4 ) gMask = 0.0;
+      {
+        vec2 gFpA = vec2( -20.0, 1373.5 );
+        vec2 gFpB = vec2( -4.0, 1356.0 );
+        vec2 gFpAB = gFpB - gFpA;
+        float gFpT = clamp( dot( gWp - gFpA, gFpAB ) / dot( gFpAB, gFpAB ), 0.0, 1.0 );
+        if ( length( gWp - ( gFpA + gFpAB * gFpT ) ) < 1.9 ) gMask = 0.0;
+      }
+      if ( gWp.x > -22.0 && gWp.x < 24.0 && abs( gWp.y - 1352.0 ) < 2.5 ) gMask = 0.0;
       for ( int ei = 0; ei < 14; ei++ ) {
         vec2 ed = gWp - uGrassExcl[ei].xy;
         if ( dot( ed, ed ) < uGrassExcl[ei].z ) gMask = 0.0;
