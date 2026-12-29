@@ -2603,14 +2603,14 @@ export function buildWorld(): WorldData {
       worldGroup.add(hutGroup);
 
       // Verwitterte, matte Materialien für Kaels flickschustermäßige Randhütte
-      const weatheredPlasterMat = createAnimeToonMaterial({ color: 0xbab09e, roughness: 0.96, metalness: 0.0 });
-      const dampPlinthMat = createAnimeToonMaterial({ color: 0x55594c, roughness: 0.96, metalness: 0.0 });
-      const patchBoardMat = createAnimeToonMaterial({ color: 0x5c4632, roughness: 0.94, metalness: 0.0 });
-      const oldShingleMat = createAnimeToonMaterial({ color: 0x5f4d3b, roughness: 0.95, metalness: 0.0 });
-      const shutterMat = createAnimeToonMaterial({ color: 0x4b3b2c, roughness: 0.94, metalness: 0.0 });
-      const darkWindowMat = createAnimeToonMaterial({ color: 0x1b1d24, roughness: 0.90, metalness: 0.0 });
-      const soilPatchMat = createAnimeToonMaterial({ color: 0x4c3a28, roughness: 0.98, metalness: 0.0 });
-      const stalkMat = createAnimeToonMaterial({ color: 0x766c3e, roughness: 0.94, metalness: 0.0 });
+      const weatheredPlasterMat = createAnimeToonMaterial({ color: 0xbab09e, roughness: 0.96 });
+      const dampPlinthMat = createAnimeToonMaterial({ color: 0x55594c, roughness: 0.96 });
+      const patchBoardMat = createAnimeToonMaterial({ color: 0x5c4632, roughness: 0.94 });
+      const oldShingleMat = createAnimeToonMaterial({ color: 0x5f4d3b, roughness: 0.95 });
+      const shutterMat = createAnimeToonMaterial({ color: 0x4b3b2c, roughness: 0.94 });
+      const darkWindowMat = createAnimeToonMaterial({ color: 0x1b1d24, roughness: 0.90 });
+      const soilPatchMat = createAnimeToonMaterial({ color: 0x4c3a28, roughness: 0.98 });
+      const stalkMat = createAnimeToonMaterial({ color: 0x766c3e, roughness: 0.94 });
 
       // Holzdielen-Boden (Top y = 0.08) + leicht schiefe Eingangsschwelle
       const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
