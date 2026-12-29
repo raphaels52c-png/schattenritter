@@ -16,6 +16,7 @@ import {
   resolveAssetUrl,
   type MedievalOutfitStyle,
 } from './characterSystem';
+import { t } from './i18n';
 import type {
   BanditArchetype,
   BannerRef,
@@ -761,29 +762,29 @@ export function buildWorld(): WorldData {
   const wayshrines: FastTravelPoint[] = [
     {
       id: 'village',
-      name: 'Dorf Aschenbach',
-      subtitle: 'Kaels ärmliches Heimatdorf am Waldsee (1,35 km südlich)',
+      name: t('ws_village_name'),
+      subtitle: t('ws_village_sub'),
       position: new THREE.Vector3(10.5, 0.0, VILLAGE_Z + 4.0),
       spawnYaw: Math.PI,
     },
     {
       id: 'south_gate',
-      name: 'Äußeres Südtor',
-      subtitle: 'Kolossale Festungsmauer & Späher-Felder',
+      name: t('ws_south_gate_name'),
+      subtitle: t('ws_south_gate_sub'),
       position: new THREE.Vector3(14.0, 0.0, 405.5),
       spawnYaw: Math.PI,
     },
     {
       id: 'grand_market',
-      name: 'Großer Marktplatz',
-      subtitle: 'Gildenhaus, Meisterschmied Torben & Kanalviertel',
+      name: t('ws_grand_market_name'),
+      subtitle: t('ws_grand_market_sub'),
       position: new THREE.Vector3(13.5, ISLAND_Y, 224.0),
       spawnYaw: Math.PI,
     },
     {
       id: 'royal_castle',
-      name: 'Königliches Feuerschloss',
-      subtitle: 'Äußerer Burghof vor der Großen Treppe & Thronhalle',
+      name: t('ws_royal_castle_name'),
+      subtitle: t('ws_royal_castle_sub'),
       position: new THREE.Vector3(14.5, CASTLE_TIER1_Y, 95.5),
       spawnYaw: Math.PI,
     },
@@ -1739,26 +1740,26 @@ export function buildWorld(): WorldData {
     };
 
     // 4 Gigantische Königsbrücken über den Burggraben (r = 139 -> 106, steigen von 0.2m auf 10.5m!)
-    addRadialBridge('royal_bridge_s', 'Südliche Königsbrücke', Math.PI / 2, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
-    addRadialBridge('royal_bridge_n', 'Nördliche Königsbrücke', -Math.PI / 2, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
-    addRadialBridge('royal_bridge_e', 'Östliche Königsbrücke', 0, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
-    addRadialBridge('royal_bridge_w', 'Westliche Königsbrücke', Math.PI, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
+    addRadialBridge('royal_bridge_s', t('bridge_royal_s'), Math.PI / 2, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
+    addRadialBridge('royal_bridge_n', t('bridge_royal_n'), -Math.PI / 2, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
+    addRadialBridge('royal_bridge_e', t('bridge_royal_e'), 0, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
+    addRadialBridge('royal_bridge_w', t('bridge_royal_w'), Math.PI, 139.0, 106.0, ISLAND_Y, CASTLE_TIER1_Y, 0.9, 14.0, true);
 
     // 8 Brücken über Stadtkanal 1 (r = 179..195m)
     canal1Angles.forEach((ang, idx) => {
       const isMain = idx < 4;
-      addRadialBridge(`canal1_b_${idx}`, isMain ? 'Innere Kanalbrücke' : 'Diagonal-Kanalbrücke', ang, CANAL1_INNER_R - 1.2, CANAL1_OUTER_R + 1.2, ISLAND_Y, ISLAND_Y, 1.35, isMain ? 12.0 : 8.4, isMain);
+      addRadialBridge(`canal1_b_${idx}`, isMain ? t('bridge_canal1_main') : t('bridge_canal1_diag'), ang, CANAL1_INNER_R - 1.2, CANAL1_OUTER_R + 1.2, ISLAND_Y, ISLAND_Y, 1.35, isMain ? 12.0 : 8.4, isMain);
     });
 
     // 8 Brücken über Stadtkanal 2 (r = 291..307m)
     canal2Angles.forEach((ang, idx) => {
       const isMain = idx < 4;
-      addRadialBridge(`canal2_b_${idx}`, isMain ? 'Äußere Handelsbrücke' : 'Gassen-Kanalbrücke', ang, CANAL2_INNER_R - 1.2, CANAL2_OUTER_R + 1.2, ISLAND_Y, ISLAND_Y, 1.35, isMain ? 12.0 : 8.4, false);
+      addRadialBridge(`canal2_b_${idx}`, isMain ? t('bridge_canal2_main') : t('bridge_canal2_diag'), ang, CANAL2_INNER_R - 1.2, CANAL2_OUTER_R + 1.2, ISLAND_Y, ISLAND_Y, 1.35, isMain ? 12.0 : 8.4, false);
     });
 
     // 4 Brücken über den Äußeren Festungsgraben (r = 386..402m)
     for (const [idx, ang] of [Math.PI / 2, -Math.PI / 2, 0, Math.PI].entries()) {
-      addRadialBridge(`outer_gate_b_${idx}`, 'Festungstor-Brücke', ang, OUTER_MOAT_INNER_R - 2.0, OUTER_MOAT_OUTER_R + 2.0, ISLAND_Y, 0, 0.8, 13.5, false);
+      addRadialBridge(`outer_gate_b_${idx}`, t('bridge_outer_gate'), ang, OUTER_MOAT_INNER_R - 2.0, OUTER_MOAT_OUTER_R + 2.0, ISLAND_Y, 0, 0.8, 13.5, false);
     }
 
     // Alte Steinbrücke & felsige Flussfurt über den Aschenfluss (Hindernis 3: Sprint-Sprung oder Shift-Teleport!)
@@ -1900,7 +1901,7 @@ export function buildWorld(): WorldData {
       clueGroup.add(shard);
     }
     worldGroup.add(clueGroup);
-    harborClue = { id: 'harbor_shadow_clue', label: 'Schatten-Kristallspuren am Hafensteg', position: cluePos, group: clueGroup };
+    harborClue = { id: 'harbor_shadow_clue', label: t('harbor_clue_label'), position: cluePos, group: clueGroup };
   }
 
   // Wahrzeichen am Großen Marktplatz (z = 214..224): Königsbrunnen, Gildenhaus, Schmiede & West-Abtei!
@@ -2898,15 +2899,15 @@ export function buildWorld(): WorldData {
       pCtx.fillStyle = '#29170b';
       pCtx.font = 'bold 20px serif';
       pCtx.textAlign = 'center';
-      pCtx.fillText('BEKANNTMACHUNG', 128, 128);
+      pCtx.fillText(t('poster_canvas_heading'), 128, 128);
       pCtx.font = 'bold 16px serif';
       pCtx.fillStyle = '#7f1d1d';
-      pCtx.fillText('FEUER-DYNASTIE', 128, 156);
+      pCtx.fillText(t('poster_canvas_dynasty'), 128, 156);
       pCtx.fillStyle = '#1f1610';
       pCtx.font = '14px serif';
-      pCtx.fillText('Qualifikation für die', 128, 196);
-      pCtx.fillText('KÖNIGLICHE LEIBWACHE', 128, 218);
-      pCtx.fillText('Prüfung am Südtor', 128, 246);
+      pCtx.fillText(t('poster_canvas_line1'), 128, 196);
+      pCtx.fillText(t('poster_canvas_line2'), 128, 218);
+      pCtx.fillText(t('poster_canvas_line3'), 128, 246);
       pCtx.fillStyle = '#991b1b';
       pCtx.beginPath();
       pCtx.arc(198, 272, 20, 0, Math.PI * 2);
@@ -3008,15 +3009,15 @@ export function buildWorld(): WorldData {
     const getPickupDisplayName = (itemId: InventoryItemId | 'gold', amount: number): string => {
       switch (itemId) {
         case 'health_potion':
-          return 'Heiltrank';
+          return t('pickup_health_potion');
         case 'shadow_elixir':
-          return 'Schatten-Elixier';
+          return t('pickup_shadow_elixir');
         case 'rusty_whetstone':
-          return 'Rostiger Wetzstein';
+          return t('pickup_rusty_whetstone');
         case 'recruitment_poster':
-          return 'Königlicher Aushang';
+          return t('pickup_recruitment_poster');
         case 'gold':
-          return `${amount} Goldmünzen`;
+          return t('pickup_gold', { amount });
       }
     };
 
@@ -4908,8 +4909,8 @@ export function buildWorld(): WorldData {
   // --- A. START-DORF ASCHENBACH (9 PERMANENTE VRM-ANIME-BEWOHNER & KINDER!) ---
   spawnNPC({
     id: 'village_elder_bram',
-    name: 'Dorfältester Bram',
-    role: 'Ältester von Aschenbach',
+    name: t('npc_elder_bram_name'),
+    role: t('npc_elder_bram_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_male.vrm',
     x: -5.2,
@@ -4926,21 +4927,21 @@ export function buildWorld(): WorldData {
     hairTintHex: 0xa8a298,
     dialogue: [
       {
-        speaker: 'Dorfältester Bram',
-        role: 'Ältester von Aschenbach',
-        text: 'Deine Reise beginnt heute, Kael! Folge der Alten Königsstraße nach Norden bis zur Riesenstadt Sonnenfeste — oder nutze den blauen Wegschrein [T] direkt drüben für die Schnellreise!',
+        speaker: t('npc_elder_bram_name'),
+        role: t('npc_elder_bram_role'),
+        text: t('npc_elder_bram_l1'),
       },
       {
-        speaker: 'Dorfältester Bram',
-        role: 'Ältester von Aschenbach',
-        text: 'Am Großen Marktplatz wartet Gildenführer Aldric auf dich. Und vergiss nicht: Mit [V] kannst du dich in die Lüfte erheben und das ganze Königreich überblicken!',
+        speaker: t('npc_elder_bram_name'),
+        role: t('npc_elder_bram_role'),
+        text: t('npc_elder_bram_l2'),
       },
     ],
   });
   spawnNPC({
     id: 'village_fisher_marta',
-    name: 'Fischerin Marta',
-    role: 'Waldsee-Bewohnerin',
+    name: t('npc_fisher_marta_name'),
+    role: t('npc_fisher_marta_role'),
     accentColor: '#38bdf8',
     modelUrl: 'models/npc_female.vrm',
     x: LAKE_CX + LAKE_R + 3.2,
@@ -4956,13 +4957,13 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x3e5248,
     hairTintHex: 0x5e3e29,
     dialogue: [
-      { speaker: 'Fischerin Marta', role: 'Waldsee-Bewohnerin', text: 'Hier draußen am Waldsee ist es ruhig... doch weit im Norden leuchten die Feuer des Königsschlosses über der Metropole.' },
+      { speaker: t('npc_fisher_marta_name'), role: t('npc_fisher_marta_role'), text: t('npc_fisher_marta_l1') },
     ],
   });
   spawnNPC({
     id: 'village_woodcutter',
-    name: 'Holzfäller Jost',
-    role: 'Dorfbewohner',
+    name: t('npc_woodcutter_jost_name'),
+    role: t('npc_woodcutter_jost_role'),
     accentColor: '#a3e635',
     modelUrl: 'models/npc_male.vrm',
     x: 8.2,
@@ -4980,13 +4981,13 @@ export function buildWorld(): WorldData {
     skinTintHex: 0xebd3bd,
     patrolPoints: [[8.2, VILLAGE_Z - 9.5], [8.2, VILLAGE_Z + 12.0]],
     dialogue: [
-      { speaker: 'Holzfäller Jost', role: 'Dorfbewohner', text: 'Über die Felsenfurt am Aschenfluss dauert der Fußmarsch durch den nebligen Tannenwald eine Weile — drück [T], wenn du schneller ankommen willst!' },
+      { speaker: t('npc_woodcutter_jost_name'), role: t('npc_woodcutter_jost_role'), text: t('npc_woodcutter_jost_l1') },
     ],
   });
   spawnNPC({
     id: 'village_baker_greta',
-    name: 'Bäckerin Greta',
-    role: 'Dorfbewohnerin',
+    name: t('npc_baker_greta_name'),
+    role: t('npc_baker_greta_role'),
     accentColor: '#fb923c',
     modelUrl: 'models/npc_female.vrm',
     x: -10.5,
@@ -5002,13 +5003,13 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x6d4534,
     hairTintHex: 0x784a2a,
     dialogue: [
-      { speaker: 'Bäckerin Greta', role: 'Dorfbewohnerin', text: 'Nimm dir warmes Brot mit auf die lange Wanderung die Königsstraße hinauf, Kael!' },
+      { speaker: t('npc_baker_greta_name'), role: t('npc_baker_greta_role'), text: t('npc_baker_greta_l1') },
     ],
   });
   spawnNPC({
     id: 'village_trader_matz',
-    name: 'Dorfhändler Matz',
-    role: 'Fahrender Händler am Lagerfeuer',
+    name: t('npc_trader_matz_name'),
+    role: t('npc_trader_matz_role'),
     accentColor: '#facc15',
     modelUrl: 'models/npc_male.vrm',
     x: -5.8,
@@ -5024,13 +5025,13 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x4f4638,
     hairTintHex: 0x2c221b,
     dialogue: [
-      { speaker: 'Dorfhändler Matz', role: 'Fahrender Händler', text: 'Wärm dich ruhig am Lagerfeuer auf. Draußen im Tannenwald und vor Sonnenfeste wimmelt es schon von Wegelagerern und Spähern!' },
+      { speaker: t('npc_trader_matz_name'), role: t('npc_trader_matz_role_short'), text: t('npc_trader_matz_l1') },
     ],
   });
   spawnNPC({
     id: 'village_shepherd_tobi',
-    name: 'Hirte Tobi',
-    role: 'Dorfjunge',
+    name: t('npc_shepherd_tobi_name'),
+    role: t('npc_shepherd_tobi_role'),
     accentColor: '#4ade80',
     modelUrl: 'models/npc_male.vrm',
     x: 4.8,
@@ -5047,13 +5048,13 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x7d5c38,
     patrolPoints: [[4.8, VILLAGE_Z + 22.0], [-5.2, VILLAGE_Z + 25.5], [3.5, VILLAGE_Z + 12.0]],
     dialogue: [
-      { speaker: 'Hirte Tobi', role: 'Dorfjunge', text: 'Ich habe die riesigen Türme des Königsschlosses weit hinter dem Tannenwald funkeln sehen!' },
+      { speaker: t('npc_shepherd_tobi_name'), role: t('npc_shepherd_tobi_role'), text: t('npc_shepherd_tobi_l1') },
     ],
   });
   spawnNPC({
     id: 'village_child_mira',
-    name: 'Klein Mira',
-    role: 'Dorfkind',
+    name: t('npc_child_mira_name'),
+    role: t('npc_child_mira_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_female.vrm',
     x: -3.2,
@@ -5070,13 +5071,13 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x623b25,
     patrolPoints: [[-3.2, VILLAGE_Z + 14.5], [2.4, VILLAGE_Z + 17.5], [-2.5, VILLAGE_Z + 20.5]],
     dialogue: [
-      { speaker: 'Klein Mira', role: 'Dorfkind', text: 'Dein dunkler Eisenhelm macht dich richtig groß! Passt du im Tannenwald auf die Banditen auf?' },
+      { speaker: t('npc_child_mira_name'), role: t('npc_child_mira_role'), text: t('npc_child_mira_l1') },
     ],
   });
   spawnNPC({
     id: 'village_herbalist_lin',
-    name: 'Kräuterkundige Lin',
-    role: 'Heilerin am See',
+    name: t('npc_herbalist_lin_name'),
+    role: t('npc_herbalist_lin_role'),
     accentColor: '#f472b6',
     modelUrl: 'models/npc_female.vrm',
     x: LAKE_CX + LAKE_R + 6.5,
@@ -5093,13 +5094,13 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x241c1a,
     patrolPoints: [[LAKE_CX + LAKE_R + 6.5, LAKE_CZ - 8.5], [LAKE_CX + LAKE_R + 7.5, LAKE_CZ + 9.0]],
     dialogue: [
-      { speaker: 'Kräuterkundige Lin', role: 'Heilerin am See', text: 'Am Ufer des Waldsees wachsen heilende Kräuter im sanften Nachmittagslicht.' },
+      { speaker: t('npc_herbalist_lin_name'), role: t('npc_herbalist_lin_role'), text: t('npc_herbalist_lin_l1') },
     ],
   });
   spawnNPC({
     id: 'village_watch_kuno',
-    name: 'Dorfwächter Kuno',
-    role: 'Wachtposten Nordpfad',
+    name: t('npc_watch_kuno_name'),
+    role: t('npc_watch_kuno_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -3.2,
@@ -5116,15 +5117,15 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x3e2a1e,
     hasHalberd: true,
     dialogue: [
-      { speaker: 'Dorfwächter Kuno', role: 'Wachtposten Nordpfad', text: 'Folge der Tannen-Allee nach Norden über die umgestürzten Stämme und die Felsenfurt bis nach Sonnenfeste.' },
+      { speaker: t('npc_watch_kuno_name'), role: t('npc_watch_kuno_role'), text: t('npc_watch_kuno_l1') },
     ],
   });
 
   // --- B. GROSSER MARKTPLATZ, GILDENVIERTEL & STADTRINGE (12 VRM-NPCs!) ---
   spawnNPC({
     id: 'quest_guide',
-    name: 'Gildenführer Aldric',
-    role: 'Gildenmeister',
+    name: t('npc_aldric_name'),
+    role: t('npc_aldric_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_male.vrm',
     x: -6.8,
@@ -5140,12 +5141,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x6b2427,
     hairTintHex: 0x523a28,
     isQuestGiver: true,
-    dialogue: [{ speaker: 'Gildenführer Aldric', role: 'Gildenmeister', text: 'Willkommen am Großen Marktplatz von Sonnenfeste, Kael!' }],
+    dialogue: [{ speaker: t('npc_aldric_name'), role: t('npc_aldric_role'), text: t('npc_aldric_default_l1') }],
   });
   spawnNPC({
     id: 'blacksmith_torben',
-    name: 'Meisterschmied Torben',
-    role: 'Waffenschmied',
+    name: t('npc_torben_name'),
+    role: t('npc_torben_role'),
     accentColor: '#f97316',
     modelUrl: 'models/npc_male.vrm',
     x: 18.8,
@@ -5163,13 +5164,13 @@ export function buildWorld(): WorldData {
     skinTintHex: 0xe6c8b2,
     hasHammer: true,
     dialogue: [
-      { speaker: 'Meisterschmied Torben', role: 'Waffenschmied', text: 'Die Glut brennt heiß! Schließ Kapitel 2 ab, dann schmiede ich dir eine echte Schattenstahl-Klinge!' },
+      { speaker: t('npc_torben_name'), role: t('npc_torben_role'), text: t('npc_torben_default_l1') },
     ],
   });
   spawnNPC({
     id: 'merch_spice',
-    name: 'Gewürzhändler Oskar',
-    role: 'Marktstand',
+    name: t('npc_oskar_name'),
+    role: t('npc_oskar_role'),
     accentColor: '#f59e0b',
     modelUrl: 'models/npc_male.vrm',
     x: -11.5,
@@ -5184,12 +5185,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x99703c,
     clothingTintHex: 0x6d4729,
     hairTintHex: 0x4f3a29,
-    dialogue: [{ speaker: 'Gewürzhändler Oskar', role: 'Marktstand', text: 'Frische Waren aus allen 5 Ringen der Metropole!' }],
+    dialogue: [{ speaker: t('npc_oskar_name'), role: t('npc_oskar_role'), text: t('npc_oskar_l1') }],
   });
   spawnNPC({
     id: 'merch_silk',
-    name: 'Seidenhändlerin Mira',
-    role: 'Marktstand',
+    name: t('npc_mira_silk_name'),
+    role: t('npc_mira_silk_role'),
     accentColor: '#f472b6',
     modelUrl: 'models/npc_female.vrm',
     x: 11.5,
@@ -5204,12 +5205,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0xa28b65,
     clothingTintHex: 0x6c2836,
     hairTintHex: 0x38241d,
-    dialogue: [{ speaker: 'Seidenhändlerin Mira', role: 'Marktstand', text: 'Schau dir das gigantische Königsschloss da oben an — der Thronsaal steht heute offen!' }],
+    dialogue: [{ speaker: t('npc_mira_silk_name'), role: t('npc_mira_silk_role'), text: t('npc_mira_silk_l1') }],
   });
   spawnNPC({
     id: 'cit_market_stroll',
-    name: 'Bürgerin Elena',
-    role: 'Stadtbewohnerin',
+    name: t('npc_elena_name'),
+    role: t('npc_elena_role'),
     accentColor: '#38bdf8',
     modelUrl: 'models/npc_female.vrm',
     x: -6.0,
@@ -5225,12 +5226,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x495747,
     hairTintHex: 0x6b4b32,
     patrolPoints: [[-6.0, 226.0], [-6.0, 202.0], [6.0, 202.0], [6.0, 226.0]],
-    dialogue: [{ speaker: 'Bürgerin Elena', role: 'Stadtbewohnerin', text: 'Die Straßen sind so belebt heute! Überall strömen Bürger über die offenen Kanalbrücken.' }],
+    dialogue: [{ speaker: t('npc_elena_name'), role: t('npc_elena_role'), text: t('npc_elena_l1') }],
   });
   spawnNPC({
     id: 'guard_market',
-    name: 'Marktwache Dieter',
-    role: 'Stadtwache',
+    name: t('npc_dieter_name'),
+    role: t('npc_dieter_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: 8.5,
@@ -5246,12 +5247,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x602728,
     hairTintHex: 0x443427,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Marktwache Dieter', role: 'Stadtwache', text: 'Nördlich hinter der Kanalbrücke liegt das Adelsviertel und die große Königsbrücke zum Schloss.' }],
+    dialogue: [{ speaker: t('npc_dieter_name'), role: t('npc_dieter_role'), text: t('npc_dieter_l1') }],
   });
   spawnNPC({
     id: 'merch_armor_klara',
-    name: 'Rüstungshändlerin Klara',
-    role: 'Marktstand',
+    name: t('npc_klara_name'),
+    role: t('npc_klara_role'),
     accentColor: '#fb7185',
     modelUrl: 'models/npc_female.vrm',
     x: -10.5,
@@ -5266,12 +5267,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x73523b,
     clothingTintHex: 0x524139,
     hairTintHex: 0x5b3224,
-    dialogue: [{ speaker: 'Rüstungshändlerin Klara', role: 'Marktstand', text: 'Feuergehärteter Stahl hält selbst Schattenklingen stand!' }],
+    dialogue: [{ speaker: t('npc_klara_name'), role: t('npc_klara_role'), text: t('npc_klara_l1') }],
   });
   spawnNPC({
     id: 'cit_ring1_noble',
-    name: 'Edelfrau Vivien',
-    role: 'Adelsviertel',
+    name: t('npc_vivien_name'),
+    role: t('npc_vivien_role'),
     accentColor: '#c084fc',
     modelUrl: 'models/npc_female.vrm',
     x: -18.0,
@@ -5287,12 +5288,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x582c44,
     hairTintHex: 0x2a1d21,
     patrolPoints: [[-18.0, 158.0], [18.0, 158.0]],
-    dialogue: [{ speaker: 'Edelfrau Vivien', role: 'Adelsviertel', text: 'Im Adelsviertel vor den Königsbrücken herrscht festlicher Glanz.' }],
+    dialogue: [{ speaker: t('npc_vivien_name'), role: t('npc_vivien_role'), text: t('npc_vivien_l1') }],
   });
   spawnNPC({
     id: 'cit_ring2_scholar',
-    name: 'Chronist Aurel',
-    role: 'Gelehrter',
+    name: t('npc_aurel_name'),
+    role: t('npc_aurel_role'),
     accentColor: '#60a5fa',
     modelUrl: 'models/npc_male.vrm',
     x: 5.5,
@@ -5307,12 +5308,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x806640,
     clothingTintHex: 0x454852,
     hairTintHex: 0x8e867c,
-    dialogue: [{ speaker: 'Chronist Aurel', role: 'Gelehrter', text: 'Jede Welle deiner Schattenkraft stammt aus einer vergessenen Dynastie.' }],
+    dialogue: [{ speaker: t('npc_aurel_name'), role: t('npc_aurel_role'), text: t('npc_aurel_l1') }],
   });
   spawnNPC({
     id: 'cit_ring3_carpenter',
-    name: 'Zimmermann Hannes',
-    role: 'Handwerker',
+    name: t('npc_hannes_name'),
+    role: t('npc_hannes_role'),
     accentColor: '#d97706',
     modelUrl: 'models/npc_male.vrm',
     x: -24.0,
@@ -5328,12 +5329,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x5c412b,
     hairTintHex: 0x5a402b,
     patrolPoints: [[-24.0, 266.0], [24.0, 266.0]],
-    dialogue: [{ speaker: 'Zimmermann Hannes', role: 'Handwerker', text: 'Alle Fachwerkhäuser zwischen dem ersten und zweiten Kanal werden ständig gepflegt.' }],
+    dialogue: [{ speaker: t('npc_hannes_name'), role: t('npc_hannes_role'), text: t('npc_hannes_l1') }],
   });
   spawnNPC({
     id: 'cit_ring3_florist',
-    name: 'Blumenhändlerin Ida',
-    role: 'Marktstand',
+    name: t('npc_ida_name'),
+    role: t('npc_ida_role'),
     accentColor: '#34d399',
     modelUrl: 'models/npc_female.vrm',
     x: 10.5,
@@ -5348,12 +5349,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0xab9779,
     clothingTintHex: 0x4b5c43,
     hairTintHex: 0x7e5a34,
-    dialogue: [{ speaker: 'Blumenhändlerin Ida', role: 'Marktstand', text: 'Frische Sonnenblumen direkt vor dem Brunnenplatz!' }],
+    dialogue: [{ speaker: t('npc_ida_name'), role: t('npc_ida_role'), text: t('npc_ida_l1') }],
   });
   spawnNPC({
     id: 'cit_ring4_courier',
-    name: 'Eilbote Jonas',
-    role: 'Bote der Unterstadt',
+    name: t('npc_jonas_name'),
+    role: t('npc_jonas_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_male.vrm',
     x: -4.2,
@@ -5369,14 +5370,14 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x4b4844,
     hairTintHex: 0x3d2a20,
     patrolPoints: [[-4.2, 325.0], [-4.2, 265.0]],
-    dialogue: [{ speaker: 'Eilbote Jonas', role: 'Bote der Unterstadt', text: 'Alle großen Stadttore stehen offen — freie Durchfahrt bis zum Schloss!' }],
+    dialogue: [{ speaker: t('npc_jonas_name'), role: t('npc_jonas_role'), text: t('npc_jonas_l1') }],
   });
 
   // --- C. ÄUSSERES SÜDTOR, BRÜCKEN & HAFENSTEG (6 VRM-NPCs!) ---
   spawnNPC({
     id: 'guard_captain_henrik',
-    name: 'Hauptmann Henrik',
-    role: 'Kommandant am Südtor',
+    name: t('npc_henrik_name'),
+    role: t('npc_henrik_role'),
     accentColor: '#ef4444',
     modelUrl: 'models/npc_male.vrm',
     x: 7.5,
@@ -5392,12 +5393,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x5c272b,
     hairTintHex: 0x3b2a1e,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Hauptmann Henrik', role: 'Kommandant am Südtor', text: 'Halte die Augen offen, Ritter! Draußen vor der äußeren Festungsmauer treiben sich Schatten-Späher herum.' }],
+    dialogue: [{ speaker: t('npc_henrik_name'), role: t('npc_henrik_role'), text: t('npc_henrik_default_l1') }],
   });
   spawnNPC({
     id: 'guard_south_west',
-    name: 'Torwache Konrad',
-    role: 'Stadtwache',
+    name: t('npc_konrad_name'),
+    role: t('npc_konrad_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -7.5,
@@ -5413,12 +5414,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x5b2b2b,
     hairTintHex: 0x25201e,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Torwache Konrad', role: 'Stadtwache', text: 'Willkommen in Sonnenfeste! Direkt vor dem offenen Tor steht der blaue Schnellreise-Wegschrein.' }],
+    dialogue: [{ speaker: t('npc_konrad_name'), role: t('npc_konrad_role'), text: t('npc_konrad_l1') }],
   });
   spawnNPC({
     id: 'harbor_master_finn',
-    name: 'Hafenmeister Finn',
-    role: 'Hafenmeister am Kanal',
+    name: t('npc_finn_name'),
+    role: t('npc_finn_role'),
     accentColor: '#38bdf8',
     modelUrl: 'models/npc_male.vrm',
     x: Math.cos(harborClueAngle) * (CANAL1_OUTER_R + 3.8),
@@ -5433,12 +5434,12 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x6b5136,
     clothingTintHex: 0x3d4850,
     hairTintHex: 0x6b533b,
-    dialogue: [{ speaker: 'Hafenmeister Finn', role: 'Hafenmeister', text: 'Draußen auf dem Holzsteg glitzern unheimliche violette Schatten-Kristalle!' }],
+    dialogue: [{ speaker: t('npc_finn_name'), role: t('npc_finn_role_short'), text: t('npc_finn_l1') }],
   });
   spawnNPC({
     id: 'guard_north_gate',
-    name: 'Nordtor-Wache Bodo',
-    role: 'Stadtwache',
+    name: t('npc_bodo_name'),
+    role: t('npc_bodo_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: 7.5,
@@ -5454,12 +5455,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x5c2626,
     hairTintHex: 0x4a3525,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Nordtor-Wache Bodo', role: 'Stadtwache', text: 'Das Nordtor liegt genau vor dem großen Souverän-Bergfried des Feuer-Schlosses!' }],
+    dialogue: [{ speaker: t('npc_bodo_name'), role: t('npc_bodo_role'), text: t('npc_bodo_l1') }],
   });
   spawnNPC({
     id: 'guard_east_bridge',
-    name: 'Brückenwache Kaspar',
-    role: 'Brückengarde',
+    name: t('npc_kaspar_name'),
+    role: t('npc_kaspar_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: 146.0,
@@ -5475,12 +5476,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x62252e,
     hairTintHex: 0x2c221d,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Brückenwache Kaspar', role: 'Brückengarde', text: 'Die östliche Königsbrücke führt direkt hinauf in den Äußeren Burghof.' }],
+    dialogue: [{ speaker: t('npc_kaspar_name'), role: t('npc_kaspar_role'), text: t('npc_kaspar_l1') }],
   });
   spawnNPC({
     id: 'cit_canal_walker',
-    name: 'Spaziergängerin Nora',
-    role: 'Stadtbewohnerin',
+    name: t('npc_nora_name'),
+    role: t('npc_nora_role'),
     accentColor: '#38bdf8',
     modelUrl: 'models/npc_female.vrm',
     x: 4.5,
@@ -5496,14 +5497,14 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x4a554c,
     hairTintHex: 0x5c3c28,
     patrolPoints: [[4.5, 198.0], [4.5, 162.0]],
-    dialogue: [{ speaker: 'Spaziergängerin Nora', role: 'Stadtbewohnerin', text: 'Der Blick von den Kanalbrücken auf die Boote und Türme ist unvergleichlich.' }],
+    dialogue: [{ speaker: t('npc_nora_name'), role: t('npc_nora_role'), text: t('npc_nora_l1') }],
   });
 
   // --- D. KÖNIGLICHES FEUERSCHLOSS & BEGEHBARER THRONSAAL (10 VRM-NPCs!) ---
   spawnNPC({
     id: 'guard_castle_s1',
-    name: 'Königsgardist Bram',
-    role: 'Königsgarde',
+    name: t('npc_castle_bram_name'),
+    role: t('npc_castle_bram_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -13.2,
@@ -5519,12 +5520,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x6a242c,
     hairTintHex: 0x362820,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Königsgardist Bram', role: 'Königsgarde', text: 'Steig die Große Treppe direkt hinauf! Das Hauptportal der Großen Thronhalle steht weit offen.' }],
+    dialogue: [{ speaker: t('npc_castle_bram_name'), role: t('npc_castle_bram_role'), text: t('npc_castle_bram_l1') }],
   });
   spawnNPC({
     id: 'guard_castle_s2',
-    name: 'Königsgardist Erik',
-    role: 'Königsgarde',
+    name: t('npc_castle_erik_name'),
+    role: t('npc_castle_erik_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: 13.2,
@@ -5540,12 +5541,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x6a242c,
     hairTintHex: 0x73563a,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Königsgardist Erik', role: 'Königsgarde', text: 'Sei gewarnt: Auf dem Vorplatz der Thronhalle lauert Schatten-Kommandant Vael!' }],
+    dialogue: [{ speaker: t('npc_castle_erik_name'), role: t('npc_castle_erik_role'), text: t('npc_castle_erik_l1') }],
   });
   spawnNPC({
     id: 'king_ignis',
-    name: 'König Ignis IV.',
-    role: 'Herrscher der Feuer-Dynastie',
+    name: t('npc_king_ignis_name'),
+    role: t('npc_king_ignis_role'),
     accentColor: '#f59e0b',
     modelUrl: 'models/npc_male.vrm',
     x: -5.5,
@@ -5562,21 +5563,21 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x8e8880,
     dialogue: [
       {
-        speaker: 'König Ignis IV.',
-        role: 'Herrscher der Feuer-Dynastie',
-        text: 'Willkommen in der Großen Thronhalle der Feuer-Dynastie, junger Schattenritter! Seit tausend Jahren wachen unsere Flammen über alle fünf Ringe von Sonnenfeste.',
+        speaker: t('npc_king_ignis_name'),
+        role: t('npc_king_ignis_role'),
+        text: t('npc_king_ignis_l1'),
       },
       {
-        speaker: 'König Ignis IV.',
-        role: 'Herrscher der Feuer-Dynastie',
-        text: 'Bezwinge Schatten-Kommandant Vael auf dem Palast-Vorplatz und sichere den Frieden unseres Reiches!',
+        speaker: t('npc_king_ignis_name'),
+        role: t('npc_king_ignis_role'),
+        text: t('npc_king_ignis_l2'),
       },
     ],
   });
   spawnNPC({
     id: 'priestess_lyra',
-    name: 'Hohepriesterin Lyra',
-    role: 'Hüterin der Ewigen Flamme',
+    name: t('npc_lyra_name'),
+    role: t('npc_lyra_role'),
     accentColor: '#fda4af',
     modelUrl: 'models/npc_priestess.vrm',
     x: 5.5,
@@ -5593,16 +5594,16 @@ export function buildWorld(): WorldData {
     hairTintHex: 0x4b3329,
     dialogue: [
       {
-        speaker: 'Hohepriesterin Lyra',
-        role: 'Hüterin der Ewigen Flamme',
-        text: 'Möge das Licht der Buntglas-Rosette deine Klinge segnen. Selbst im Schatten ruht die Kraft, das Königreich zu bewahren.',
+        speaker: t('npc_lyra_name'),
+        role: t('npc_lyra_role'),
+        text: t('npc_lyra_l1'),
       },
     ],
   });
   spawnNPC({
     id: 'throne_guard_w',
-    name: 'Thronwache Gregor',
-    role: 'Leibgarde',
+    name: t('npc_gregor_name'),
+    role: t('npc_gregor_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -11.5,
@@ -5618,12 +5619,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x68242c,
     hairTintHex: 0x2b211c,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Thronwache Gregor', role: 'Leibgarde', text: 'Du stehst im Allerheiligsten des Königsschlosses. Zeig dem König gebührenden Respekt!' }],
+    dialogue: [{ speaker: t('npc_gregor_name'), role: t('npc_gregor_role'), text: t('npc_gregor_l1') }],
   });
   spawnNPC({
     id: 'throne_guard_e',
-    name: 'Thronwache Lukas',
-    role: 'Leibgarde',
+    name: t('npc_lukas_name'),
+    role: t('npc_lukas_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: 11.5,
@@ -5639,12 +5640,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x68242c,
     hairTintHex: 0x5c422c,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Thronwache Lukas', role: 'Leibgarde', text: 'Die Säulen dieser Großen Halle tragen die Krone des Feuerkönigreichs seit einem Jahrtausend.' }],
+    dialogue: [{ speaker: t('npc_lukas_name'), role: t('npc_lukas_role'), text: t('npc_lukas_l1') }],
   });
   spawnNPC({
     id: 'castle_courtier_selene',
-    name: 'Hofdame Selene',
-    role: 'Königlicher Hof',
+    name: t('npc_selene_name'),
+    role: t('npc_selene_role'),
     accentColor: '#f472b6',
     modelUrl: 'models/npc_female.vrm',
     x: -9.0,
@@ -5660,12 +5661,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x612b38,
     hairTintHex: 0x7a4830,
     patrolPoints: [[-9.0, 8.0], [-9.0, 26.0]],
-    dialogue: [{ speaker: 'Hofdame Selene', role: 'Königlicher Hof', text: 'Goldene Sonnenstrahlen fluten durch die hohen Buntglasfenster der Thronhalle.' }],
+    dialogue: [{ speaker: t('npc_selene_name'), role: t('npc_selene_role'), text: t('npc_selene_l1') }],
   });
   spawnNPC({
     id: 'castle_knight_roderic',
-    name: 'Palastritter Roderic',
-    role: 'Orden der Flamme',
+    name: t('npc_roderic_name'),
+    role: t('npc_roderic_role'),
     accentColor: '#ef4444',
     modelUrl: 'models/npc_male.vrm',
     x: 9.0,
@@ -5681,12 +5682,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x642424,
     hairTintHex: 0x262124,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Palastritter Roderic', role: 'Orden der Flamme', text: 'Nur ein wahrer Ritter bezwingt die Stufen zur oberen Zitadelle.' }],
+    dialogue: [{ speaker: t('npc_roderic_name'), role: t('npc_roderic_role'), text: t('npc_roderic_l1') }],
   });
   spawnNPC({
     id: 'castle_guard_courtyard_w',
-    name: 'Burghof-Wache Timo',
-    role: 'Königsgarde',
+    name: t('npc_timo_name'),
+    role: t('npc_timo_role'),
     accentColor: '#dc2626',
     modelUrl: 'models/npc_male.vrm',
     x: -9.5,
@@ -5702,12 +5703,12 @@ export function buildWorld(): WorldData {
     clothingTintHex: 0x66252b,
     hairTintHex: 0x4b3828,
     hasHalberd: true,
-    dialogue: [{ speaker: 'Burghof-Wache Timo', role: 'Königsgarde', text: 'Die Königsbrücke verbindet die innere Metropole direkt mit diesem Burghof.' }],
+    dialogue: [{ speaker: t('npc_timo_name'), role: t('npc_timo_role'), text: t('npc_timo_l1') }],
   });
   spawnNPC({
     id: 'castle_scribe_otto',
-    name: 'Hofgelehrter Otto',
-    role: 'Königlicher Chronist',
+    name: t('npc_otto_name'),
+    role: t('npc_otto_role'),
     accentColor: '#fbbf24',
     modelUrl: 'models/npc_male.vrm',
     x: 8.8,
@@ -5722,7 +5723,7 @@ export function buildWorld(): WorldData {
     accentColorHex: 0x8d6e3f,
     clothingTintHex: 0x454652,
     hairTintHex: 0x9b968e,
-    dialogue: [{ speaker: 'Hofgelehrter Otto', role: 'Königlicher Chronist', text: 'Deine Taten am Hafensteg und am Südtor werden bereits in den Annalen verzeichnet.' }],
+    dialogue: [{ speaker: t('npc_otto_name'), role: t('npc_otto_role'), text: t('npc_otto_l1') }],
   });
 
 
@@ -5730,13 +5731,13 @@ export function buildWorld(): WorldData {
   // 12. GEGNER-SPAWNS (KAPITEL 2: SPÄHER VOR DEM SÜDTOR · KAPITEL 3: SCHLOSS-BOSS VAEL)
   // =========================================================================
   const scoutCoords: [number, number, string][] = [
-    [-16, 434, 'Schatten-Späher'],
-    [18, 438, 'Schatten-Späher'],
-    [-26, 456, 'Schatten-Wächter'],
-    [24, 460, 'Schatten-Späher'],
-    [0, 470, 'Schatten-Anführer'],
-    [-14, 482, 'Schatten-Wächter'],
-    [16, 484, 'Schatten-Späher'],
+    [-16, 434, t('enemy_shadow_scout')],
+    [18, 438, t('enemy_shadow_scout')],
+    [-26, 456, t('enemy_shadow_guard')],
+    [24, 460, t('enemy_shadow_scout')],
+    [0, 470, t('enemy_shadow_leader')],
+    [-14, 482, t('enemy_shadow_guard')],
+    [16, 484, t('enemy_shadow_scout')],
   ];
   for (const [ex, ez, ename] of scoutCoords) {
     enemySpawns.push({ position: new THREE.Vector3(ex, 0, ez), patrolRadius: 7.5, name: ename, zone: 'scouts' });
@@ -5745,19 +5746,19 @@ export function buildWorld(): WorldData {
   // Prolog-Hinterhalte im nebligen Tannenwald (4 Gruppen, 10 echte VRM-Banditen mit 4 Archetypen!)
   const banditSpecs: [number, number, string, BanditArchetype][] = [
     // Hinterhalt 1 (nach den umgestürzten Baumstämmen, z ≈ 1094)
-    [-4.0, 1094, 'Knochenbrecher-Bandit', 'axe_brute'],
-    [4.4, 1089, 'Schatten-Messermann', 'dagger_skirmisher'],
+    [-4.0, 1094, t('enemy_bonebreaker_bandit'), 'axe_brute'],
+    [4.4, 1089, t('enemy_shadow_knife'), 'dagger_skirmisher'],
     // Hinterhalt 2 (nach dem Wald- & Felsverhau, z ≈ 924)
-    [-5.0, 926, 'Tannenwald-Späher', 'spear_scout'],
-    [4.8, 922, 'Wegelagerer-Klinge', 'dagger_skirmisher'],
-    [0.2, 916, 'Räuber-Rädelsführer', 'armored_captain'],
+    [-5.0, 926, t('enemy_pinewood_scout'), 'spear_scout'],
+    [4.8, 922, t('enemy_highway_blade'), 'dagger_skirmisher'],
+    [0.2, 916, t('enemy_raider_ringleader'), 'armored_captain'],
     // Hinterhalt 3 (nördlich der Aschenfluss-Felsenfurt, z ≈ 765)
-    [-4.6, 767, 'Ufer-Schläger', 'axe_brute'],
-    [4.6, 762, 'Dickicht-Speerträger', 'spear_scout'],
+    [-4.6, 767, t('enemy_bank_brawler'), 'axe_brute'],
+    [4.6, 762, t('enemy_thicket_spearman'), 'spear_scout'],
     // Hinterhalt 4 (im tiefen Tannenwald vor der Stadt, z ≈ 630)
-    [-5.4, 634, 'Finsterwald-Meuchler', 'dagger_skirmisher'],
-    [5.2, 629, 'Banditen-Scharfrichter', 'axe_brute'],
-    [0.0, 622, 'Banditen-Hauptmann', 'armored_captain'],
+    [-5.4, 634, t('enemy_duskwood_assassin'), 'dagger_skirmisher'],
+    [5.2, 629, t('enemy_bandit_executioner'), 'axe_brute'],
+    [0.0, 622, t('enemy_bandit_captain'), 'armored_captain'],
   ];
   for (const [offX, bz, bname, archetype] of banditSpecs) {
     const bx = getRoadCenterX(bz) + offX;
@@ -5773,9 +5774,9 @@ export function buildWorld(): WorldData {
 
   // Kapitel 3: Königlicher Palast-Vorplatz vor dem offenen Thronsaal-Portal (y = 20.0m, z = 54..66)!
   enemySpawns.push(
-    { position: new THREE.Vector3(-12, CASTLE_TIER2_Y, 63), patrolRadius: 4.5, name: 'Zitadellen-Schattenwächter', zone: 'citadel' },
-    { position: new THREE.Vector3(12, CASTLE_TIER2_Y, 63), patrolRadius: 4.5, name: 'Zitadellen-Schattenwächter', zone: 'citadel' },
-    { position: new THREE.Vector3(0, CASTLE_TIER2_Y, 56), patrolRadius: 5.5, name: 'Schatten-Kommandant Vael', zone: 'citadel', isBoss: true }
+    { position: new THREE.Vector3(-12, CASTLE_TIER2_Y, 63), patrolRadius: 4.5, name: t('enemy_citadel_guard'), zone: 'citadel' },
+    { position: new THREE.Vector3(12, CASTLE_TIER2_Y, 63), patrolRadius: 4.5, name: t('enemy_citadel_guard'), zone: 'citadel' },
+    { position: new THREE.Vector3(0, CASTLE_TIER2_Y, 56), patrolRadius: 5.5, name: t('enemy_boss_vael'), zone: 'citadel', isBoss: true }
   );
 
   // =========================================================================
@@ -5875,24 +5876,24 @@ export function buildWorld(): WorldData {
   };
 
   const getRegionName = (x: number, z: number): string => {
-    if (isInsideKaelHut(x, z)) return 'Kaels Hütte · Dorf Aschenbach';
-    if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 18) return 'Waldsee von Aschenbach';
-    if (Math.hypot(x, z - VILLAGE_Z) < 78) return 'Dorf Aschenbach';
-    if (Math.abs(z - RIVER_Z) < 42) return 'Aschenfluss · Felsenfurt';
+    if (isInsideKaelHut(x, z)) return t('reg_kael_hut');
+    if (Math.hypot(x - LAKE_CX, z - LAKE_CZ) < LAKE_R + 18) return t('reg_forest_lake');
+    if (Math.hypot(x, z - VILLAGE_Z) < 78) return t('reg_village');
+    if (Math.abs(z - RIVER_Z) < 42) return t('reg_river_ford');
     if (z > 495) {
-      return getRoadElevation(z) > 4.2 ? 'Düsterwald · Serpentinen-Pass' : 'Düsterwald · Alte Königsstraße';
+      return getRoadElevation(z) > 4.2 ? t('reg_duskwood_pass') : t('reg_duskwood_road');
     }
     const r = Math.hypot(x, z);
-    if (Math.abs(x) <= 26 && z >= -44 && z <= 46) return 'Großer Thronsaal · Königsschloss';
-    if (r <= 76) return 'Königliches Feuerschloss · Palasthof';
-    if (r <= 112) return 'Königliches Feuerschloss · Äußerer Burghof';
-    if (r <= 180) return 'Sonnenfeste · Ring I (Adelsviertel)';
-    if (Math.hypot(x, z - 218) < 42) return 'Sonnenfeste · Großer Marktplatz';
-    if (r <= 242) return 'Sonnenfeste · Ring II (Gilden- & Marktviertel)';
-    if (r <= 292) return 'Sonnenfeste · Ring III (Handwerkerviertel)';
-    if (r <= 346) return 'Sonnenfeste · Ring IV (Unterstadt)';
-    if (r <= 388) return 'Sonnenfeste · Ring V (Äußere Festungsmauer)';
-    return 'Mühlenfelder vor dem Südtor';
+    if (Math.abs(x) <= 26 && z >= -44 && z <= 46) return t('reg_throne_hall');
+    if (r <= 76) return t('reg_palace_courtyard');
+    if (r <= 112) return t('reg_outer_courtyard');
+    if (r <= 180) return t('reg_ring1');
+    if (Math.hypot(x, z - 218) < 42) return t('reg_market');
+    if (r <= 242) return t('reg_ring2');
+    if (r <= 292) return t('reg_ring3');
+    if (r <= 346) return t('reg_ring4');
+    if (r <= 388) return t('reg_ring5');
+    return t('reg_millfields');
   };
 
   // Alle permanenten 36 VRM-NPCs exakt auf Bodenhöhe setzen!

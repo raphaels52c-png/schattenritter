@@ -10,6 +10,7 @@ import { AudioManager, type BgmZone } from './audioManager';
 import { beginNewVRMGeneration, PlayerCharacterController } from './characterSystem';
 import { CombatAndVFXSystem, type PlayerHitEvent } from './combatSystem';
 import { CutsceneDirector } from './cutsceneSystem';
+import { localizeRegionName, subscribeLang, t } from './i18n';
 import { clearGameState, loadGameState, saveGameState } from './saveSystem';
 import { buildWorld } from './worldBuilder';
 import type {
@@ -281,6 +282,7 @@ export class SchattenritterEngine {
   private readonly camFrustum = new THREE.Frustum();
   private readonly camProjScreenMatrix = new THREE.Matrix4();
   private readonly tmpNPCSphere = new THREE.Sphere(new THREE.Vector3(), 1.5);
+  private readonly unsubscribeLang: () => void;
 
   constructor(container: HTMLElement, onHUDUpdate: (state: HUDState) => void) {
     this.container = container;
@@ -330,11 +332,11 @@ export class SchattenritterEngine {
         destroyed,
         false,
         false,
-        destroyed ? 'VERHAU ZERSCHMETTERT!' : undefined,
+        destroyed ? t('dmg_barricade_smashed') : undefined,
         destroyed
       );
       if (destroyed) {
-        this.showToast('Waldverhau zerschmettert! Der Weg durch den Tannenwald ist frei!');
+        this.showToast(t('toast_barricade_smashed'));
         this.persistAutoSave();
         this.emitHUD();
       }
@@ -382,13 +384,17 @@ export class SchattenritterEngine {
     this.setGraphicsQuality('medium', true);
     this.refreshSaveSummary();
 
+    this.unsubscribeLang = subscribeLang(() => {
+      if (!this.disposed) this.emitHUD();
+    });
+
     this.bindEvents();
     this.start();
 
     void this.player.initialize().then((source) => {
       if (!this.disposed) {
         if (source === 'glb') {
-          this.showToast('Eigenes 3D-Modell (/player.glb) geladen!');
+          this.showToast(t('toast_custom_glb_loaded'));
         }
         this.emitHUD();
       }
@@ -450,7 +456,7 @@ export class SchattenritterEngine {
     const save = loadGameState(STORY_STEP_ORDER);
     if (!save) {
       this.saveSummary = null;
-      this.showToast('Kein gültiger Speicherstand gefunden — neues Spiel startet.');
+      this.showToast(t('toast_save_invalid'));
       this.startPrologue();
       return;
     }
@@ -514,7 +520,7 @@ export class SchattenritterEngine {
     this.currentMood = mood;
     this.audio.setMusicZone(mood as BgmZone);
     this.saveSummary = { level: save.level, region: save.regionName, savedAt: save.savedAt };
-    this.showToast(`Spielstand geladen: Lv. ${save.level} · ${save.regionName}`);
+    this.showToast(t('toast_save_loaded', { level: save.level, region: localizeRegionName(save.regionName) }));
     this.requestPointerLock();
     this.emitHUD();
   }
@@ -557,7 +563,7 @@ export class SchattenritterEngine {
     this.skyRig.setAtmosphereMood('village', 0);
     this.currentMood = 'village';
     this.audio.setMusicZone('village');
-    this.showToast('Freier Modus: Reise nach Norden zur Metropole Sonnenfeste!');
+    this.showToast(t('toast_free_mode'));
     this.requestPointerLock();
     this.emitHUD();
   }
@@ -626,7 +632,7 @@ export class SchattenritterEngine {
     this.skyRig.setAtmosphereMood('city', 0);
     this.currentMood = 'city';
     this.audio.setMusicZone('city');
-    this.showToast('Willkommen in Sonnenfeste! Kapitel 1 erwartet dich am Großen Marktplatz.');
+    this.showToast(t('toast_welcome_sunhold'));
     this.requestPointerLock();
     this.emitHUD();
   }
@@ -715,9 +721,9 @@ export class SchattenritterEngine {
     this.audio.setMusicZone('village');
     this.showTutorial(
       'hut_awakening',
-      'Erwachen in Kaels Hütte',
-      'WASD Bewegen · Maus Umschauen · [I] Inventar',
-      'Tritt durch die offene Tür nach draußen auf den Dorfplatz von Aschenbach!'
+      t('tut_hut_title'),
+      t('tut_hut_keys'),
+      t('tut_hut_desc')
     );
     this.requestPointerLock();
     this.emitHUD();
@@ -768,7 +774,7 @@ export class SchattenritterEngine {
 
     if (itemId === 'health_potion') {
       if (this.hp >= this.maxHp) {
-        this.showToast('Deine Lebenspunkte sind bereits voll!');
+        this.showToast(t('toast_hp_full'));
         this.emitHUD();
         return;
       }
@@ -776,10 +782,10 @@ export class SchattenritterEngine {
       this.hp = Math.min(this.maxHp, this.hp + 60);
       this.audio.playPotionDrink();
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.14), 2.2, 0xef4444);
-      this.showToast('Heiltrank getrunken (+60 HP)!');
+      this.showToast(t('toast_potion_used'));
     } else if (itemId === 'shadow_elixir') {
       if (this.shadowEnergy >= this.maxShadowEnergy) {
-        this.showToast('Schatten-Energie ist bereits vollständig aufgeladen!');
+        this.showToast(t('toast_energy_full'));
         this.emitHUD();
         return;
       }
@@ -787,13 +793,13 @@ export class SchattenritterEngine {
       this.shadowEnergy = Math.min(this.maxShadowEnergy, this.shadowEnergy + 50);
       this.audio.playPotionDrink();
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.14), 2.4, 0xa855f7);
-      this.showToast('Schatten-Elixier konsumiert (+50 Schatten-Energie)!');
+      this.showToast(t('toast_elixir_used'));
     } else if (itemId === 'rusty_whetstone') {
       slot.count -= 1;
       this.attackPower += 4;
       this.audio.playWhetstoneUse();
       this.combat.spawnSlashSparks(this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 18, true);
-      this.showToast('Rostiger Wetzstein angewendet (+4 Angriffskraft dauerhaft!)');
+      this.showToast(t('toast_whetstone_used'));
     } else if (itemId === 'recruitment_poster') {
       this.inventoryOpen = false;
       this.posterModalOpen = true;
@@ -833,34 +839,34 @@ export class SchattenritterEngine {
     const meta: Record<InventoryItemId, Omit<InventoryItem, 'count'>> = {
       health_potion: {
         id: 'health_potion',
-        name: 'Heiltrank',
+        name: t('pickup_health_potion'),
         category: 'consumable',
-        description: 'Kräuter-Tinktur aus Aschenbach. Lindert selbst tiefe Schnittwunden im Kampf.',
-        effectText: 'Stellt sofort +60 HP wieder her.',
+        description: t('item_potion_desc'),
+        effectText: t('item_potion_effect'),
         icon: 'potion',
       },
       shadow_elixir: {
         id: 'shadow_elixir',
-        name: 'Schatten-Elixier',
+        name: t('pickup_shadow_elixir'),
         category: 'consumable',
-        description: 'Kristallisierte Schattenessenz in einer dunklen Phiole.',
-        effectText: 'Regeneriert +50 Schatten-Energie.',
+        description: t('item_elixir_desc'),
+        effectText: t('item_elixir_effect'),
         icon: 'elixir',
       },
       rusty_whetstone: {
         id: 'rusty_whetstone',
-        name: 'Rostiger Wetzstein',
+        name: t('pickup_rusty_whetstone'),
         category: 'upgrade',
-        description: 'Ein grober Schleifstein. Verleiht Kaels schartigem Ritterschwert tödliche Schärfe.',
-        effectText: 'Steigert Angriffskraft dauerhaft um +4.',
+        description: t('item_whetstone_desc'),
+        effectText: t('item_whetstone_effect'),
         icon: 'whetstone',
       },
       recruitment_poster: {
         id: 'recruitment_poster',
-        name: 'Königlicher Rekrutierungs-Aushang',
+        name: t('item_poster_name'),
         category: 'quest',
-        description: 'Bekanntmachung der Feuer-Dynastie: Qualifikation für die Königliche Leibwache am Südtor!',
-        effectText: 'Kann jederzeit erneut gelesen werden.',
+        description: t('item_poster_desc'),
+        effectText: t('item_poster_effect'),
         icon: 'poster',
       },
     };
@@ -882,10 +888,10 @@ export class SchattenritterEngine {
     if (pickup.itemId === 'gold') {
       this.gold += pickup.amount;
       this.prologueStats.goldEarned += pickup.amount;
-      this.showToast(`+${pickup.amount} Goldmünzen erhalten`);
+      this.showToast(t('toast_gold_received', { amount: pickup.amount }));
     } else {
       this.addInventoryItem(pickup.itemId, pickup.amount);
-      this.showToast(`Item erhalten: ${pickup.name} [I]`);
+      this.showToast(t('toast_item_received', { name: pickup.name }));
     }
     this.combat.spawnShadowBurst(pickup.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 10, true, false);
     this.persistAutoSave();
@@ -903,7 +909,7 @@ export class SchattenritterEngine {
       this.storyStep = 'prologue_forest_journey';
       this.persistAutoSave();
       this.grantXP(35);
-      this.audio.speak('Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.', 'kael', 'voice_poster');
+      this.audio.speak(t('voice_poster_line'), 'kael', 'voice_poster');
     }
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
@@ -923,11 +929,11 @@ export class SchattenritterEngine {
     if (!silent) {
       const label =
         quality === 'low'
-          ? 'Niedrig (0.75× · Max FPS)'
+          ? t('gfx_low')
           : quality === 'high'
-            ? 'Hoch (1.0× · Alle Details)'
-            : 'Mittel (0.85× · Laptop-60FPS)';
-      this.showToast(`Grafik-Qualität: ${label}`);
+            ? t('gfx_high')
+            : t('gfx_med');
+      this.showToast(t('toast_gfx_quality', { label }));
       this.emitHUD();
     }
   }
@@ -1000,7 +1006,7 @@ export class SchattenritterEngine {
     this.lastSafeYaw = this.playerYaw;
     this.persistAutoSave();
     this.world.animatedObjects.updateEnvironment(this.worldElapsed, 0.016, this.playerPos);
-    this.showToast(`Schnellreise: ${shrine.name}!`);
+    this.showToast(t('toast_fast_travel', { name: shrine.name }));
     this.emitHUD();
   }
 
@@ -1014,7 +1020,7 @@ export class SchattenritterEngine {
   }
 
   public async loadCustomModelFile(file: File): Promise<void> {
-    this.showToast(`Lade 3D-Charakter "${file.name}"...`);
+    this.showToast(t('toast_loading_char', { name: file.name }));
     this.emitHUD();
     const res = await this.player.loadCustomFile(file);
     this.showToast(res.message);
@@ -1262,7 +1268,7 @@ export class SchattenritterEngine {
     if (this.isHoverMode) {
       this.isHoverMode = false;
       this.hoverWispAccum = 0;
-      this.showToast('Schwebemodus beendet — Kael kehrt zu Boden zurück.');
+      this.showToast(t('toast_hover_off'));
     } else {
       this.isHoverMode = true;
       this.isGrounded = false;
@@ -1274,7 +1280,7 @@ export class SchattenritterEngine {
         this.playerVel.y = 7.4;
       }
       this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.25, 0)), 12, true, true);
-      this.showToast('Schwebemodus [V] aktiv — [WASD] Schnellflug · [Leertaste] Hoch · [C/Strg] Runter');
+      this.showToast(t('toast_hover_on'));
     }
     this.emitHUD();
   }
@@ -1378,11 +1384,11 @@ export class SchattenritterEngine {
   private tryTriggerSkillQ(): void {
     if (this.activeSkill) return;
     if (this.skillQCooldown > 0) {
-      this.showToast(`Schattenwelle [Q] lädt noch (${this.skillQCooldown.toFixed(1)}s)`);
+      this.showToast(t('toast_skill_q_cd', { sec: this.skillQCooldown.toFixed(1) }));
       return;
     }
     if (this.shadowEnergy < this.skillQCost) {
-      this.showToast('Nicht genug Schatten-Energie für Schattenwelle!');
+      this.showToast(t('toast_skill_q_energy'));
       return;
     }
 
@@ -1414,11 +1420,11 @@ export class SchattenritterEngine {
   private tryTriggerSkillE(): void {
     if (this.activeSkill) return;
     if (this.skillECooldown > 0) {
-      this.showToast(`Schattenvorstoß [E] lädt noch (${this.skillECooldown.toFixed(1)}s)`);
+      this.showToast(t('toast_skill_e_cd', { sec: this.skillECooldown.toFixed(1) }));
       return;
     }
     if (this.shadowEnergy < this.skillECost) {
-      this.showToast('Nicht genug Schatten-Energie für Schattenvorstoß!');
+      this.showToast(t('toast_skill_e_energy'));
       return;
     }
 
@@ -1473,7 +1479,7 @@ export class SchattenritterEngine {
       this.attackPower,
       hadAmbush
     );
-    this.processHitEvents(hits, hadAmbush, true, 'SCHATTENVORSTOSS!');
+    this.processHitEvents(hits, hadAmbush, true, t('dmg_skill_e'));
     this.currentFov = 64.5;
     this.cameraShake = Math.max(this.cameraShake, 0.16);
     this.emitHUD();
@@ -1482,11 +1488,11 @@ export class SchattenritterEngine {
   private tryTriggerSkillR(): void {
     if (this.activeSkill) return;
     if (this.skillRCooldown > 0) {
-      this.showToast(`Domäne der Schatten [R] lädt noch (${this.skillRCooldown.toFixed(1)}s)`);
+      this.showToast(t('toast_skill_r_cd', { sec: this.skillRCooldown.toFixed(1) }));
       return;
     }
     if (this.shadowEnergy < this.skillRCost) {
-      this.showToast(`Domäne der Schatten [R] benötigt ${this.skillRCost} Schatten-Energie!`);
+      this.showToast(t('toast_skill_r_energy', { cost: this.skillRCost }));
       return;
     }
 
@@ -1505,7 +1511,7 @@ export class SchattenritterEngine {
     this.audio.playSkillRTempest();
     this.audio.playCombatGrunt('kael', 'heavy');
     this.combat.spawnShadowBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.1, 0)), 26, true, true);
-    this.showToast('ULTIMATE: DOMÄNE DER SCHATTEN!');
+    this.showToast(t('toast_skill_r_ult'));
     this.emitHUD();
   }
 
@@ -1525,7 +1531,7 @@ export class SchattenritterEngine {
     }
 
     for (const h of hits) {
-      const label = h.isAmbush ? 'KRITISCHER HINTERHALT!' : customLabel;
+      const label = h.isAmbush ? t('dmg_ambush_crit') : customLabel;
       this.spawnDamageNumber(h.worldPosition, h.damage, h.isCrit, h.isAmbush, false, label, h.isSkill);
 
       if (h.killed) {
@@ -1536,7 +1542,7 @@ export class SchattenritterEngine {
           this.grantXP(320);
           if (stepIndex(this.storyStep) <= stepIndex('ch3_defeat_boss')) {
             this.storyStep = 'ch3_victory_return';
-            this.showToast('BOSS BESIEGT: Schatten-Kommandant Vael! Kehre zu Aldric zurück!');
+            this.showToast(t('toast_boss_defeated'));
           }
           this.persistAutoSave();
         } else {
@@ -1554,7 +1560,7 @@ export class SchattenritterEngine {
             this.scoutsDefeatedInCh2 = Math.min(5, this.scoutsDefeatedInCh2 + 1);
             if (this.scoutsDefeatedInCh2 >= 5) {
               this.storyStep = 'ch2_report_aldric';
-              this.showToast('Alle 5 Schatten-Späher besiegt! Berichte Gildenführer Aldric.');
+              this.showToast(t('toast_scouts_cleared'));
               this.persistAutoSave();
             }
           }
@@ -1570,11 +1576,11 @@ export class SchattenritterEngine {
   private tryStartShadowAim(): void {
     if (this.activeSkill) return;
     if (this.shadowCooldown > 0) {
-      this.showToast(`Schatten-Teleportation lädt noch (${this.shadowCooldown.toFixed(1)}s)`);
+      this.showToast(t('toast_tp_cd', { sec: this.shadowCooldown.toFixed(1) }));
       return;
     }
     if (this.shadowEnergy < this.shadowCost) {
-      this.showToast('Nicht genug Schatten-Energie!');
+      this.showToast(t('toast_tp_energy'));
       return;
     }
 
@@ -1663,7 +1669,7 @@ export class SchattenritterEngine {
   private executeShadowTeleport(): void {
     if (!this.isShadowAiming) return;
     if (!this.shadowTargetValid) {
-      this.showToast('Ungültiges Teleportationsziel (Wasser oder Hindernis)!');
+      this.showToast(t('toast_tp_invalid'));
       return;
     }
 
@@ -1696,7 +1702,7 @@ export class SchattenritterEngine {
         nearbyEnemy.position.x - this.playerPos.x,
         nearbyEnemy.position.z - this.playerPos.z
       );
-      this.showToast('Schatten-Hinterhalt bereit! Nächster Angriff trifft kritisch.');
+      this.showToast(t('toast_ambush_ready'));
     }
 
     this.isShadowAiming = false;
@@ -1794,57 +1800,57 @@ export class SchattenritterEngine {
     const chapters: StoryChapterSummary[] = [
       {
         chapter: 0,
-        title: 'Prolog · Schatten der Vergangenheit',
-        subtitle: 'Dorf Aschenbach, Rekrutierungs-Aushang & Düsterwald',
+        title: t('ch0_title'),
+        subtitle: t('ch0_sub'),
         status: ch0Done ? 'completed' : 'active',
         objectives: [
-          { text: 'Verlasse Kaels Elternhütte in Richtung Dorfplatz', done: idx > stepIndex('prologue_leave_hut') },
-          { text: 'Lies den Königlichen Rekrutierungs-Aushang [F]', done: idx > stepIndex('prologue_read_poster') },
-          { text: 'Durchquere den Düsterwald samt Hindernissen & Banditen bis zum Südtor', done: ch0Done },
+          { text: t('ch0_obj1'), done: idx > stepIndex('prologue_leave_hut') },
+          { text: t('ch0_obj2'), done: idx > stepIndex('prologue_read_poster') },
+          { text: t('ch0_obj3'), done: ch0Done },
         ],
-        rewardText: '+35 EP · Königlicher Aushang · Zugang zu Sonnenfeste',
+        rewardText: t('ch0_reward'),
       },
       {
         chapter: 1,
-        title: 'Kapitel 1 · Die Bewährungsprobe',
-        subtitle: 'Kathedralenplatz, Kanalbrücken & Südtor',
+        title: t('ch1_title'),
+        subtitle: t('ch1_sub'),
         status: ch1Done ? 'completed' : ch0Done ? 'active' : 'locked',
         objectives: [
-          { text: 'Sprich mit Gildenführer Aldric am Kathedralenplatz', done: idx > stepIndex('ch1_talk_aldric') },
+          { text: t('ch1_obj1'), done: idx > stepIndex('ch1_talk_aldric') },
           {
-            text: `Patrouilliere über 2 Kanalbrücken (${Math.min(2, this.visitedBridges.size)}/2)`,
+            text: t('ch1_obj2', { count: Math.min(2, this.visitedBridges.size) }),
             done: idx > stepIndex('ch1_patrol_bridges'),
           },
-          { text: 'Melde dich bei Hauptmann Henrik am äußeren Südtor', done: ch1Done },
+          { text: t('ch1_obj3'), done: ch1Done },
         ],
-        rewardText: '+90 EP · Zugang zu Kapitel 2',
+        rewardText: t('ch1_reward'),
       },
       {
         chapter: 2,
-        title: 'Kapitel 2 · Schatten am Kanal',
-        subtitle: 'Hafensteg & Schatten-Späher vor dem Südtor',
+        title: t('ch2_title'),
+        subtitle: t('ch2_sub'),
         status: ch2Done ? 'completed' : ch1Done ? 'active' : 'locked',
         objectives: [
-          { text: 'Untersuche die violetten Spuren am Südost-Hafensteg [F]', done: idx > stepIndex('ch2_investigate_harbor') },
+          { text: t('ch2_obj1'), done: idx > stepIndex('ch2_investigate_harbor') },
           {
-            text: `Besiege 5 Schatten-Späher vor dem äußeren Südtor (${Math.min(5, this.scoutsDefeatedInCh2)}/5)`,
+            text: t('ch2_obj2', { count: Math.min(5, this.scoutsDefeatedInCh2) }),
             done: idx > stepIndex('ch2_defeat_scouts'),
           },
-          { text: 'Berichte Gildenführer Aldric am Kathedralenplatz', done: ch2Done },
+          { text: t('ch2_obj3'), done: ch2Done },
         ],
-        rewardText: '+180 EP · Schmied- & Gilden-Upgrades freigeschaltet!',
+        rewardText: t('ch2_reward'),
       },
       {
         chapter: 3,
-        title: 'Kapitel 3 · Belagerung des Feuerschlosses',
-        subtitle: 'Königsbrücke, Große Treppe & Bosskampf gegen Vael',
+        title: t('ch3_title'),
+        subtitle: t('ch3_sub'),
         status: ch3Done ? 'completed' : ch2Done ? 'active' : 'locked',
         objectives: [
-          { text: 'Überquere die Königsbrücke und erklimme den Inneren Burghof', done: idx > stepIndex('ch3_climb_citadel') },
-          { text: 'Besiege Schatten-Kommandant Vael (Mehrphasen-Boss)', done: this.bossDefeated },
-          { text: 'Kehre siegreich zu Gildenführer Aldric zurück', done: ch3Done },
+          { text: t('ch3_obj1'), done: idx > stepIndex('ch3_climb_citadel') },
+          { text: t('ch3_obj2'), done: this.bossDefeated },
+          { text: t('ch3_obj3'), done: ch3Done },
         ],
-        rewardText: '+570 EP · Titel: Schattenritter der Feuer-Dynastie',
+        rewardText: t('ch3_reward'),
       },
     ];
 
@@ -1856,10 +1862,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 0,
-          chapterTitle: 'Prolog · Dorf Aschenbach',
-          title: 'Erwachen in der Hütte',
-          objective: 'Tritt durch die offene Tür hinaus auf den Dorfplatz von Aschenbach.',
-          hint: 'Bewegen mit [WASD] · Inventar öffnen mit [I]',
+          chapterTitle: t('init_quest_chapter'),
+          title: t('init_quest_title'),
+          objective: t('init_quest_objective'),
+          hint: t('init_quest_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1869,10 +1875,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 0,
-          chapterTitle: 'Prolog · Dorf Aschenbach',
-          title: 'Der Königliche Aushang',
-          objective: 'Lies das leuchtende Rekrutierungs-Poster [F] auf dem Dorfplatz.',
-          hint: 'Folge dem goldenen Lichtstrahl neben dem Brunnen/Feuer',
+          chapterTitle: t('init_quest_chapter'),
+          title: t('q_poster_title'),
+          objective: t('q_poster_obj'),
+          hint: t('q_poster_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1883,20 +1889,20 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 0,
-          chapterTitle: 'Prolog · Nebelige Tannen-Allee',
-          title: 'Weg zur Königsstadt',
+          chapterTitle: t('q_forest_chapter'),
+          title: t('q_forest_title'),
           objective:
             this.playerPos.z > 1152
-              ? 'Überspringe die umgestürzten Tannenstämme mit Sprint [2×W] + Sprung [Leertaste]!'
+              ? t('q_forest_obj_logs')
               : this.playerPos.z > 995 && !this.world.barricade.destroyed
-                ? 'Zerschlage das Holz- & Felsverhau mit Schwert [LMB] oder [Q] Schattenwelle!'
+                ? t('q_forest_obj_barricade')
                 : this.playerPos.z > 830
-                  ? 'Überquere die Felsenfurt am Waldfluss mit [2×W+Leertaste] oder [Shift] -> [LMB]!'
-                  : 'Folge der Tannen-Allee nach Norden bis zum gewaltigen Südtor!',
-          hint: `Noch ca. ${distLeft} m bis zum Südtor · Besiege Banditen unterwegs`,
+                  ? t('q_forest_obj_ford')
+                  : t('q_forest_obj_gate'),
+          hint: t('q_forest_hint', { dist: distLeft }),
           current: Math.max(0, Math.min(930, 1345 - Math.round(this.playerPos.z))),
           target: 930,
-          progressLabel: `${distLeft} m zum Südtor`,
+          progressLabel: t('q_forest_prog', { dist: distLeft }),
           targetWorldPos,
           chapters,
         };
@@ -1905,10 +1911,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 1,
-          chapterTitle: 'Kapitel 1 · Aufbruch nach Sonnenfeste',
-          title: 'Ruf der Abenteurer-Gilde',
-          objective: 'Reise zur Hauptstadt und sprich mit Gildenführer Aldric [F] am Großen Marktplatz.',
-          hint: 'Folge der Landstraße nach Norden oder nutze den blauen Wegschrein [T] zur Schnellreise!',
+          chapterTitle: t('q_ch1_aldric_chapter'),
+          title: t('q_ch1_aldric_title'),
+          objective: t('q_ch1_aldric_obj'),
+          hint: t('q_ch1_aldric_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1918,13 +1924,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 1,
-          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
-          title: 'Wachgang über die Kanäle',
-          objective: 'Überquere 2 der großen Königs- oder Kanalbrücken der Ringstadt.',
-          hint: 'Königsbrücken zum Schloss oder Brücken über den zweiten Stadtkanal',
+          chapterTitle: t('ch1_title'),
+          title: t('q_ch1_bridges_title'),
+          objective: t('q_ch1_bridges_obj'),
+          hint: t('q_ch1_bridges_hint'),
           current: Math.min(2, this.visitedBridges.size),
           target: 2,
-          progressLabel: 'Brücken patrouilliert',
+          progressLabel: t('q_ch1_bridges_prog'),
           targetWorldPos,
           chapters,
         };
@@ -1932,10 +1938,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 1,
-          chapterTitle: 'Kapitel 1 · Die Bewährungsprobe',
-          title: 'Bericht am äußeren Südtor',
-          objective: 'Sprich mit Hauptmann Henrik [F] am südlichen Stadttor.',
-          hint: 'Folge der südlichen Hauptstraße bis zur äußeren Ringmauer',
+          chapterTitle: t('ch1_title'),
+          title: t('q_ch1_captain_title'),
+          objective: t('q_ch1_captain_obj'),
+          hint: t('q_ch1_captain_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1945,10 +1951,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 2,
-          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
-          title: 'Dunkle Spuren am Hafensteg',
-          objective: 'Untersuche die violetten Schattenkristalle am Südost-Hafensteg [F].',
-          hint: 'Südöstliches Ufer des Burggrabens (bei Hafenmeister Finn)',
+          chapterTitle: t('ch2_title'),
+          title: t('q_ch2_harbor_title'),
+          objective: t('q_ch2_harbor_obj'),
+          hint: t('q_ch2_harbor_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1958,13 +1964,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 2,
-          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
-          title: 'Hinterhalt vor dem Südtor',
-          objective: 'Besiege 5 Schatten-Späher auf den Feldern vor dem äußeren Südtor.',
-          hint: 'Durch das Südtor hinaus — nutze [Q], [E], [R] & [Shift]!',
+          chapterTitle: t('ch2_title'),
+          title: t('q_ch2_scouts_title'),
+          objective: t('q_ch2_scouts_obj'),
+          hint: t('q_ch2_scouts_hint'),
           current: this.scoutsDefeatedInCh2,
           target: 5,
-          progressLabel: 'Schatten-Späher besiegt',
+          progressLabel: t('q_ch2_scouts_prog'),
           targetWorldPos,
           chapters,
         };
@@ -1972,13 +1978,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 2,
-          chapterTitle: 'Kapitel 2 · Schatten am Kanal',
-          title: 'Kriegsrat der Gilde',
-          objective: 'Kehre zu Gildenführer Aldric zurück, um Kapitel 2 abzuschließen.',
-          hint: 'Gilden- & Marktplatz · Schaltet Schmied- & Gilden-Upgrades frei!',
+          chapterTitle: t('ch2_title'),
+          title: t('q_ch2_report_title'),
+          objective: t('q_ch2_report_obj'),
+          hint: t('q_ch2_report_hint'),
           current: 5,
           target: 5,
-          progressLabel: 'Bereit zur Abgabe',
+          progressLabel: t('q_ch2_report_prog'),
           targetWorldPos,
           chapters,
         };
@@ -1986,10 +1992,10 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
-          title: 'Aufstieg ins Königliche Feuerschloss',
-          objective: 'Überquere die Südliche Königsbrücke und steige die Große Treppe zum Inneren Burghof hinauf.',
-          hint: 'Tipp: Hole dir erst Upgrades bei Schmied Torben & Aldric!',
+          chapterTitle: t('ch3_title'),
+          title: t('q_ch3_climb_title'),
+          objective: t('q_ch3_climb_obj'),
+          hint: t('q_ch3_climb_hint'),
           current: 0,
           target: 1,
           targetWorldPos,
@@ -1999,13 +2005,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
-          title: 'Duell mit Schatten-Kommandant Vael',
-          objective: 'Besiege den mehrphasigen Boss Schatten-Kommandant Vael im Inneren Burghof!',
-          hint: 'Weiche seiner violetten Schatten-Nova in Phase II mit [Shift] oder [E] aus!',
+          chapterTitle: t('ch3_title'),
+          title: t('q_ch3_boss_title'),
+          objective: t('q_ch3_boss_obj'),
+          hint: t('q_ch3_boss_hint'),
           current: this.bossDefeated ? 1 : 0,
           target: 1,
-          progressLabel: 'Schloss-Boss',
+          progressLabel: t('q_ch3_boss_prog'),
           targetWorldPos,
           chapters,
         };
@@ -2013,13 +2019,13 @@ export class SchattenritterEngine {
         return {
           stepId: this.storyStep,
           chapter: 3,
-          chapterTitle: 'Kapitel 3 · Belagerung des Feuerschlosses',
-          title: 'Triumph über die Finsternis',
-          objective: 'Kehre siegreich zu Gildenführer Aldric am Marktplatz zurück.',
-          hint: 'Gilden- & Marktplatz · Erhalte den Titel Schattenritter der Feuer-Dynastie',
+          chapterTitle: t('ch3_title'),
+          title: t('q_ch3_return_title'),
+          objective: t('q_ch3_return_obj'),
+          hint: t('q_ch3_return_hint'),
           current: 1,
           target: 1,
-          progressLabel: 'Vael besiegt',
+          progressLabel: t('q_ch3_return_prog'),
           targetWorldPos,
           chapters,
         };
@@ -2027,13 +2033,13 @@ export class SchattenritterEngine {
         return {
           stepId: 'campaign_completed',
           chapter: 3,
-          chapterTitle: 'Kampagne abgeschlossen',
-          title: 'Schattenritter von Sonnenfeste',
-          objective: 'Alle 3 Kapitel abgeschlossen! Erkunde die Kanalstadt oder trainiere gegen neue Gegner.',
-          hint: 'Drücke [J] für deinen Kampagnen-Bericht & Statuswerte',
+          chapterTitle: t('q_done_chapter'),
+          title: t('q_done_title'),
+          objective: t('q_done_obj'),
+          hint: t('q_done_hint'),
           current: 3,
           target: 3,
-          progressLabel: 'Kapitel abgeschlossen',
+          progressLabel: t('q_done_prog'),
           chapters,
         };
     }
@@ -2049,23 +2055,23 @@ export class SchattenritterEngine {
 
     this.activeDialogue = {
       npcId: 'harbor_shadow_clue',
-      npcName: 'Schatten-Kristallspuren',
-      npcRole: 'Spurensuche · Kapitel 2',
+      npcName: t('dlg_harbor_name'),
+      npcRole: t('dlg_harbor_role'),
       accentColor: '#c084fc',
       lines: [
         {
-          speaker: 'Kael',
-          role: 'Junger Knappe',
-          text: 'Diese schwarzen Splitter vibrieren genau wie meine eigene Schattenkraft... Jemand hat hier in der Nacht ein Boot festgemacht.',
+          speaker: t('speaker_kael'),
+          role: t('player_title_squire'),
+          text: t('dlg_harbor_l1'),
         },
         {
-          speaker: 'Kael',
-          role: 'Junger Knappe',
-          text: 'Die Fußspuren führen direkt nach Süden durch das Stadttor hinaus zu den Mühlenfeldern! Ich muss die Schatten-Späher aufhalten!',
+          speaker: t('speaker_kael'),
+          role: t('player_title_squire'),
+          text: t('dlg_harbor_l2'),
         },
       ],
       lineIndex: 0,
-      actionButtonLabel: 'Späher verfolgen [F]',
+      actionButtonLabel: t('dlg_harbor_btn'),
       actionType: 'advance_story',
     };
     this.emitHUD();
@@ -2086,90 +2092,91 @@ export class SchattenritterEngine {
       if (this.storyStep === 'ch1_talk_aldric') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Kael! Endlich bist du da. Die Leuchtfeuer auf den Ringmauern brennen — die Stadt ist in Alarmbereitschaft.',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_ch1_l1'),
           },
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Für deine Bewährungsprobe patrouilliere zunächst über mindestens 2 unserer großen Kanalbrücken und melde dich danach bei Hauptmann Henrik am Südtor.',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_ch1_l2'),
           },
         ];
-        actionButtonLabel = 'Kapitel 1 annehmen [F]';
+        actionButtonLabel = t('dlg_aldric_ch1_btn');
         actionType = 'advance_story';
       } else if (this.storyStep === 'ch1_patrol_bridges') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: `Du hast bisher ${this.visitedBridges.size} von 2 Kanalbrücken abgeschritten. Folge den Hauptstraßen nach Süden, Osten, Westen oder Norden!`,
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_bridges_l1', { count: this.visitedBridges.size }),
           },
         ];
       } else if (this.storyStep === 'ch1_talk_captain') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Gute Arbeit auf den Brücken! Melde dich nun bei Hauptmann Henrik am äußeren Südtor.',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_captain_l1'),
           },
         ];
       } else if (this.storyStep === 'ch2_investigate_harbor' || this.storyStep === 'ch2_defeat_scouts') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Hauptmann Henrik hat mir von den seltsamen Spuren am Südost-Hafensteg berichtet. Folge ihnen und vertreibe die Schatten-Späher vor dem Südtor!',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_ch2_wait_l1'),
           },
         ];
       } else if (this.storyStep === 'ch2_report_aldric') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Hervorragend gekämpft, Kael! Alle fünf Späher wurden zurückgeschlagen — doch ihr Anführer verriet einen düsteren Plan.',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_ch2_done_l1'),
           },
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Schatten-Kommandant Vael hat die nördliche Fels-Zitadelle besetzt! Besuche erst Schmied Torben für eine neue Klinge und hole dir meinen Schatten-Segen, bevor du nach Norden ziehst!',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_ch2_done_l2'),
           },
         ];
-        actionButtonLabel = 'Kapitel 2 abschließen & Kapitel 3 starten [F]';
+        actionButtonLabel = t('dlg_aldric_ch2_done_btn');
         actionType = 'advance_story';
       } else if (this.storyStep === 'ch3_victory_return') {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Unglaublich! Du hast Schatten-Kommandant Vael auf der Zitadelle bezwungen und ganz Sonnenfeste gerettet!',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_victory_l1'),
           },
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Vom einfachen Knappen zum legendären Beschützer — ab heute trägst du den Ehrentitel: Schattenritter von Sonnenfeste!',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_victory_l2'),
           },
         ];
-        actionButtonLabel = 'Sieg feiern & Belohnung erhalten [F]';
+        actionButtonLabel = t('dlg_aldric_victory_btn');
         actionType = 'advance_story';
       } else if (this.upgrades.guildAvailable && !this.upgrades.guildShadowBlessing) {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: 'Du hast dir den uralten Schatten-Segen der Gilde verdient! Er steigert deine maximale Schatten-Energie um +30 und deine Angriffskraft um +6.',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text: t('dlg_aldric_upgrade_l1'),
           },
         ];
-        actionButtonLabel = 'Schatten-Segen empfangen (+30 Energie, +6 ANG) [F]';
+        actionButtonLabel = t('dlg_aldric_upgrade_btn');
         actionType = 'upgrade_guild';
       } else {
         lines = [
           {
-            speaker: 'Gildenführer Aldric',
-            role: 'Gildenmeister',
-            text: this.storyStep === 'campaign_completed'
-              ? 'Sonnenfeste dankt dir, Schattenritter! Die Kanäle sind sicher, aber du kannst deine Künste jederzeit vor den Toren weiter schärfen.'
-              : 'Durchquere das Nordtor und erklimme den Felsenweg zur Zitadelle. Nutze [R] Domäne der Schatten gegen Vael!',
+            speaker: t('npc_aldric_name'),
+            role: t('npc_aldric_role'),
+            text:
+              this.storyStep === 'campaign_completed'
+                ? t('dlg_aldric_after_done')
+                : t('dlg_aldric_after_ch3'),
           },
         ];
       }
@@ -2179,17 +2186,17 @@ export class SchattenritterEngine {
       if (this.storyStep === 'ch1_talk_captain') {
         lines = [
           {
-            speaker: 'Hauptmann Henrik',
-            role: 'Kommandant am Südtor',
-            text: 'Willkommen am Südtor, Knappe! Gut, dass Aldric dich geschickt hat — unsere Späher haben am Kanalufer etwas Beunruhigendes entdeckt.',
+            speaker: t('npc_henrik_name'),
+            role: t('npc_henrik_role'),
+            text: t('dlg_henrik_ch1_l1'),
           },
           {
-            speaker: 'Hauptmann Henrik',
-            role: 'Kommandant am Südtor',
-            text: 'Hafenmeister Finn fand am Südost-Hafensteg dunkle violette Spuren. Untersuche den Steg und sieh nach, ob sich Schatten-Späher vor dem Südtor sammeln!',
+            speaker: t('npc_henrik_name'),
+            role: t('npc_henrik_role'),
+            text: t('dlg_henrik_ch1_l2'),
           },
         ];
-        actionButtonLabel = 'Kapitel 1 abschließen & Kapitel 2 starten [F]';
+        actionButtonLabel = t('dlg_henrik_ch1_btn');
         actionType = 'advance_story';
       }
     }
@@ -2198,25 +2205,25 @@ export class SchattenritterEngine {
       if (this.upgrades.smithForgedBlade) {
         lines = [
           {
-            speaker: 'Meisterschmied Torben',
-            role: 'Waffenschmied',
-            text: 'Deine Schattenstahl-Klinge glänzt tadellos! Zeig Schatten-Kommandant Vael da oben auf der Zitadelle, was echte Schmiedekunst ist!',
+            speaker: t('npc_torben_name'),
+            role: t('npc_torben_role'),
+            text: t('dlg_torben_done'),
           },
         ];
       } else if (this.upgrades.smithAvailable) {
         lines = [
           {
-            speaker: 'Meisterschmied Torben',
-            role: 'Waffenschmied',
-            text: 'Aldric hat mir von deinem Sieg über die Schatten-Späher erzählt! Ich habe aus gehärtetem Zitadellen-Eisen eine neue Klinge für dich bereitgelegt.',
+            speaker: t('npc_torben_name'),
+            role: t('npc_torben_role'),
+            text: t('dlg_torben_avail_l1'),
           },
           {
-            speaker: 'Meisterschmied Torben',
-            role: 'Waffenschmied',
-            text: 'Mit diesem Upgrade erhältst du dauerhaft +12 Angriffskraft und +35 maximale Lebenspunkte!',
+            speaker: t('npc_torben_name'),
+            role: t('npc_torben_role'),
+            text: t('dlg_torben_avail_l2'),
           },
         ];
-        actionButtonLabel = 'Schattenstahl-Klinge schmieden (+12 ANG, +35 HP) [F]';
+        actionButtonLabel = t('dlg_torben_btn');
         actionType = 'upgrade_smith';
       }
     }
@@ -2260,17 +2267,17 @@ export class SchattenritterEngine {
       switch (this.storyStep) {
         case 'ch1_talk_aldric':
           this.storyStep = 'ch1_patrol_bridges';
-          this.showToast('Kapitel 1 gestartet: Überquere 2 Kanalbrücken!');
+          this.showToast(t('toast_ch1_start'));
           break;
         case 'ch1_talk_captain':
           this.storyStep = 'ch2_investigate_harbor';
           this.grantXP(90);
           this.hp = this.maxHp;
-          this.showToast('Kapitel 1 abgeschlossen (+90 EP)! Kapitel 2: Schatten am Kanal');
+          this.showToast(t('toast_ch1_done'));
           break;
         case 'ch2_investigate_harbor':
           this.storyStep = 'ch2_defeat_scouts';
-          this.showToast('Spuren entdeckt! Besiege 5 Schatten-Späher vor dem Südtor.');
+          this.showToast(t('toast_ch2_scouts'));
           break;
         case 'ch2_report_aldric':
           this.storyStep = 'ch3_climb_citadel';
@@ -2279,7 +2286,7 @@ export class SchattenritterEngine {
           this.grantXP(180);
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
-          this.showToast('Kapitel 2 abgeschlossen (+180 EP)! Schmied- & Gilden-Upgrades verfügbar!');
+          this.showToast(t('toast_ch2_done'));
           break;
         case 'ch3_victory_return':
           this.storyStep = 'campaign_completed';
@@ -2287,7 +2294,7 @@ export class SchattenritterEngine {
           this.hp = this.maxHp;
           this.shadowEnergy = this.maxShadowEnergy;
           this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 5.2, 0xfacc15);
-          this.showToast('KAMPAGNE ABGESCHLOSSEN! Neuer Titel: Schattenritter von Sonnenfeste!');
+          this.showToast(t('toast_campaign_done'));
           break;
         default:
           break;
@@ -2298,14 +2305,14 @@ export class SchattenritterEngine {
       this.maxHp += 35;
       this.hp = this.maxHp;
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 3.6, 0xf97316);
-      this.showToast('Schattenstahl-Klinge geschmiedet! +12 Angriff & +35 Max HP');
+      this.showToast(t('toast_smith_upgraded'));
     } else if (action === 'upgrade_guild' && !this.upgrades.guildShadowBlessing) {
       this.upgrades.guildShadowBlessing = true;
       this.maxShadowEnergy += 30;
       this.shadowEnergy = this.maxShadowEnergy;
       this.attackPower += 6;
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.16), 3.6, 0xa855f7);
-      this.showToast('Schatten-Segen erhalten! +30 Max Schatten-Energie & +6 Angriff');
+      this.showToast(t('toast_guild_upgraded'));
     }
 
     this.persistAutoSave();
@@ -2329,7 +2336,7 @@ export class SchattenritterEngine {
       this.shadowEnergy = this.maxShadowEnergy;
       this.xpToNext = Math.round(this.xpToNext * 1.35);
       this.audio.playLevelUp();
-      this.showToast(`LEVEL UP! Stufe ${this.level} (+25 HP, +4 ANG, +10 Energie)`);
+      this.showToast(t('toast_level_up', { level: this.level }));
       this.combat.spawnShockwave(this.playerPos.clone().setY(this.playerPos.y + 0.15), 3.8, 0xfacc15);
       this.persistAutoSave();
     }
@@ -2511,7 +2518,7 @@ export class SchattenritterEngine {
 
     const waveHits = this.combat.updateProjectiles(worldDt, this.world.colliders, this.world.getGroundHeight);
     if (waveHits.length > 0) {
-      this.processHitEvents(waveHits, waveHits.some((h) => h.isAmbush), true, 'SCHATTENWELLE!');
+      this.processHitEvents(waveHits, waveHits.some((h) => h.isAmbush), true, t('dmg_skill_q'));
     }
 
     this.combat.updateEnemies(
@@ -2539,10 +2546,10 @@ export class SchattenritterEngine {
           this.shadowEnergy = this.maxShadowEnergy;
           if (stepIndex(this.storyStep) < stepIndex('ch1_talk_aldric')) {
             this.playerPos.set(0, this.world.getGroundHeight(0, 1360), 1360);
-            this.showToast('In Ohnmacht gefallen — Du erwachst sicher auf dem Dorfplatz von Aschenbach.');
+            this.showToast(t('toast_respawn_village'));
           } else {
             this.playerPos.set(13.5, this.world.getGroundHeight(13.5, 224), 224);
-            this.showToast('Du wurdest zum Großen Marktplatz von Sonnenfeste zurückgebracht.');
+            this.showToast(t('toast_respawn_city'));
           }
           this.playerVel.set(0, 0, 0);
           this.isHoverMode = false;
@@ -2578,9 +2585,9 @@ export class SchattenritterEngine {
       this.persistAutoSave();
       this.showTutorial(
         'village_poster',
-        'Dorf Aschenbach',
-        '[F] Interagieren · [I] Inventar',
-        'Nähere dich dem leuchtenden Aushang auf dem Dorfplatz und drücke [F]!'
+        t('tut_poster_title'),
+        t('tut_poster_keys'),
+        t('tut_poster_desc')
       );
       this.emitHUD();
     }
@@ -2590,33 +2597,33 @@ export class SchattenritterEngine {
       if (this.playerPos.z < 1188 && this.playerPos.z > 1152) {
         this.showTutorial(
           'obstacle_chasm',
-          'Hindernis I · Umgestürzte Tannenstämme',
-          '[2×W] Sprinten + [Leertaste] Springen',
-          'Nimm Anlauf auf dem Waldweg und springe über die beiden übereinander liegenden Baumstämme!'
+          t('tut_logs_title'),
+          t('tut_logs_keys'),
+          t('tut_logs_desc')
         );
       }
       if (this.playerPos.z < 1112 && this.playerPos.z > 1072) {
         this.showTutorial(
           'combat_bandits',
-          'Banditen-Hinterhalt im Tannenwald!',
-          '[LMB] Schwert-Kombo · [E] Schattenvorstoß · [R] Ultimate',
-          'Weiche Telegraphen aus, durchbreche Gegner mit [E] und entfessle auf [R] die Domäne der Schatten!'
+          t('tut_bandits_title'),
+          t('tut_bandits_keys'),
+          t('tut_bandits_desc')
         );
       }
       if (this.playerPos.z < 1030 && this.playerPos.z > 995 && !this.world.barricade.destroyed) {
         this.showTutorial(
           'obstacle_barricade',
-          'Hindernis II · Dichtes Holz- & Felsverhau',
-          '[Linksklick] Schwert-Kombo oder [Q] Schattenwelle',
-          'Zerschmettere das natürliche Holz- und Felsverhau mit kräftigen Schwertschlägen oder [Q] Schattenwelle!'
+          t('tut_barricade_title'),
+          t('tut_barricade_keys'),
+          t('tut_barricade_desc')
         );
       }
       if (this.playerPos.z < 874 && this.playerPos.z > 844) {
         this.showTutorial(
           'obstacle_bridge',
-          'Hindernis III · Waldfluss & Felsenfurt',
-          '[Strg]+[Leertaste] über den Felsen oder [Shift] -> [LMB]',
-          'Springe mit Anlauf auf den mittleren Flussfelsen oder nutze [Shift] -> [Linksklick] zum Schatten-Teleport ans Nordufer!'
+          t('tut_ford_title'),
+          t('tut_ford_keys'),
+          t('tut_ford_desc')
         );
       }
 
@@ -2644,9 +2651,9 @@ export class SchattenritterEngine {
           this.visitedBridges.add(bridge.id);
           if (this.visitedBridges.size >= 2) {
             this.storyStep = 'ch1_talk_captain';
-            this.showToast(`Brücke patrouilliert: ${bridge.label} (2/2)! Melde dich bei Hauptmann Henrik am Südtor.`);
+            this.showToast(t('toast_bridge_2', { label: bridge.label }));
           } else {
-            this.showToast(`Brücke patrouilliert: ${bridge.label} (1/2) — überquere noch eine Brücke!`);
+            this.showToast(t('toast_bridge_1', { label: bridge.label }));
           }
           this.persistAutoSave();
           this.emitHUD();
@@ -2662,7 +2669,7 @@ export class SchattenritterEngine {
       );
       if (distCitadel < 32.0 && this.playerPos.y > 15.0) {
         this.storyStep = 'ch3_defeat_boss';
-        this.showToast('Königlicher Burghof erreicht! Besiege Schatten-Kommandant Vael!');
+        this.showToast(t('toast_citadel_reached'));
         this.persistAutoSave();
         this.emitHUD();
       }
@@ -2699,7 +2706,7 @@ export class SchattenritterEngine {
             }
             this.player.triggerSlashArc('skillR', this.playerPos, this.playerYaw + idx * 1.25, true);
             const hits = this.combat.executeSkillR_ShadowTempestTick(this.playerPos, this.attackPower, idx);
-            this.processHitEvents(hits, false, true, idx === 4 ? 'DOMÄNE DER SCHATTEN!' : undefined);
+            this.processHitEvents(hits, false, true, idx === 4 ? t('dmg_skill_r') : undefined);
           }
         }
       }
@@ -2975,7 +2982,7 @@ export class SchattenritterEngine {
       nextZ = safeZ;
       this.playerVel.set(0, 0, 0);
       this.isGrounded = true;
-      this.showToast('Im reißenden Waldfluss abgerutscht — versuche Sprint-Sprung [2×W+Leertaste] oder [Shift]!');
+      this.showToast(t('toast_river_slip'));
     }
 
     this.playerPos.set(nextX, nextY, nextZ);
@@ -3639,8 +3646,8 @@ export class SchattenritterEngine {
         if (p.visible) {
           nearbyInteract = {
             id: 'recruitment_poster',
-            name: 'Königlicher Rekrutierungs-Aushang',
-            actionVerb: this.storyStep === 'prologue_read_poster' ? 'Aushang lesen' : 'Erneut lesen',
+            name: t('item_poster_name'),
+            actionVerb: this.storyStep === 'prologue_read_poster' ? t('interact_read_poster') : t('interact_reread_poster'),
             isStoryTarget: this.storyStep === 'prologue_read_poster',
             screenX: p.x,
             screenY: p.y,
@@ -3654,7 +3661,7 @@ export class SchattenritterEngine {
           nearbyInteract = {
             id: this.nearbyPickup.id,
             name: this.nearbyPickup.name,
-            actionVerb: 'Aufheben',
+            actionVerb: t('interact_pickup'),
             isStoryTarget: false,
             screenX: p.x,
             screenY: p.y,
@@ -3668,7 +3675,7 @@ export class SchattenritterEngine {
           nearbyInteract = {
             id: this.world.harborClue.id,
             name: this.world.harborClue.label,
-            actionVerb: 'Untersuchen',
+            actionVerb: t('interact_investigate'),
             isStoryTarget: true,
             screenX: p.x,
             screenY: p.y,
@@ -3686,7 +3693,7 @@ export class SchattenritterEngine {
           nearbyInteract = {
             id: this.nearbyNPC.id,
             name: this.nearbyNPC.name,
-            actionVerb: isUpgradeNPC ? 'Upgrade / Sprechen' : 'Sprechen',
+            actionVerb: isUpgradeNPC ? t('interact_upgrade_talk') : t('interact_talk'),
             isStoryTarget: this.nearbyNPC.id === storyNPC || isUpgradeNPC,
             screenX: p.x,
             screenY: p.y,
@@ -3699,8 +3706,8 @@ export class SchattenritterEngine {
         if (p.visible) {
           nearbyInteract = {
             id: this.nearbyWayshrine.id,
-            name: `Wegschrein · ${this.nearbyWayshrine.name}`,
-            actionVerb: 'Schnellreise öffnen',
+            name: t('interact_wayshrine_name', { name: this.nearbyWayshrine.name }),
+            actionVerb: t('interact_wayshrine_verb'),
             isStoryTarget: true,
             screenX: p.x,
             screenY: p.y,
@@ -3754,7 +3761,7 @@ export class SchattenritterEngine {
     const skills: SkillSlotHUD[] = [
       {
         key: 'Q',
-        name: 'Schattenwelle',
+        name: t('skill_shadow_wave'),
         cooldown: this.skillQCooldown,
         maxCooldown: this.skillQMaxCooldown,
         energyCost: this.skillQCost,
@@ -3763,7 +3770,7 @@ export class SchattenritterEngine {
       },
       {
         key: 'E',
-        name: 'Schattenvorstoß',
+        name: t('skill_shadow_lunge'),
         cooldown: this.skillECooldown,
         maxCooldown: this.skillEMaxCooldown,
         energyCost: this.skillECost,
@@ -3772,7 +3779,7 @@ export class SchattenritterEngine {
       },
       {
         key: 'R',
-        name: 'Domäne der Schatten',
+        name: t('skill_shadow_domain'),
         cooldown: this.skillRCooldown,
         maxCooldown: this.skillRMaxCooldown,
         energyCost: this.skillRCost,
@@ -3781,7 +3788,7 @@ export class SchattenritterEngine {
       },
       {
         key: 'SHIFT',
-        name: 'Schatten-Teleport',
+        name: t('skill_shadow_teleport'),
         cooldown: this.shadowCooldown,
         maxCooldown: this.shadowMaxCooldown,
         energyCost: this.shadowCost,
@@ -3792,10 +3799,10 @@ export class SchattenritterEngine {
 
     const playerTitle =
       this.storyStep === 'campaign_completed'
-        ? 'Schattenritter von Sonnenfeste'
+        ? t('player_title_knight')
         : this.upgrades.smithForgedBlade
-          ? 'Schattenstahl-Knappe'
-          : 'Junger Knappe';
+          ? t('player_title_shadowsteel')
+          : t('player_title_squire');
 
     const fastTravelPoints = this.world.wayshrines.map((ws) => ({
       id: ws.id,
@@ -3973,13 +3980,14 @@ export class SchattenritterEngine {
     }
     this.showToast(
       this.colliderDebugEnabled
-        ? 'Collider-Debug [F9]: AN (Cyan=Box, Orange=OBB, Grün=Zylinder)'
-        : 'Collider-Debug [F9]: AUS'
+        ? t('toast_collider_on')
+        : t('toast_collider_off')
     );
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubscribeLang();
     beginNewVRMGeneration();
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.unbindEvents();

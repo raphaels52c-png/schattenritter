@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getLang, localizeRegionName, setLang, subscribeLang, t, type Lang } from '../game/i18n';
 import type { GraphicsQuality, HUDState, InventoryItemId, SkillSlotHUD } from '../game/types';
 
 interface GameHUDProps {
@@ -42,6 +43,33 @@ const CornerFiligree: React.FC<{ color?: string }> = ({ color = 'border-amber-40
     <span className={`pointer-events-none absolute -bottom-px -left-px h-2.5 w-2.5 border-b-2 border-l-2 ${color}`} />
     <span className={`pointer-events-none absolute -bottom-px -right-px h-2.5 w-2.5 border-b-2 border-r-2 ${color}`} />
   </>
+);
+
+const LangToggle: React.FC<{ lang: Lang; compact?: boolean }> = ({ lang, compact = false }) => (
+  <div
+    className={`flex items-center overflow-hidden border border-amber-500/40 bg-black/50 font-display text-[10px] font-bold tracking-wider ${
+      compact ? 'border-r' : ''
+    }`}
+    title={t('lang_toggle_title')}
+  >
+    {(['en', 'de'] as const).map((code) => {
+      const active = lang === code;
+      return (
+        <button
+          key={code}
+          type="button"
+          onClick={() => setLang(code)}
+          className={`cursor-pointer px-1.5 py-0.5 uppercase transition ${
+            active
+              ? 'bg-amber-500/35 text-amber-100'
+              : 'text-amber-100/50 hover:text-amber-100'
+          }`}
+        >
+          {code}
+        </button>
+      );
+    })}
+  </div>
 );
 
 const SpeakerIcon: React.FC<{ muted: boolean }> = ({ muted }) =>
@@ -151,7 +179,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onUploadModel,
 }) => {
   const [typedText, setTypedText] = useState('');
+  const [lang, setLangState] = useState<Lang>(() => getLang());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribeLang(() => setLangState(getLang()));
+  }, []);
   const currentDialogueLine = hud.activeDialogue ? hud.activeDialogue.lines[hud.activeDialogue.lineIndex] : null;
   const fullDialogueText = currentDialogueLine?.text ?? '';
 
@@ -210,20 +243,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <CornerFiligree color="border-amber-400/60" />
             <span className="h-2 w-2 rounded-full bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.9)]" />
             <span className="font-display text-[11px] font-bold tracking-[0.22em] text-amber-200/90 uppercase">
-              3D Anime Action-RPG
+              {t('title_genre_badge')}
             </span>
           </div>
 
           <div className="obsidian-frame relative flex items-center gap-2.5 px-3.5 py-1.5">
             <CornerFiligree color="border-amber-400/60" />
+            <LangToggle lang={lang} />
             <button
               type="button"
               onClick={onToggleAudioMute}
               className="flex cursor-pointer items-center gap-1.5 font-display text-[11px] font-bold tracking-wider text-amber-200 uppercase transition hover:text-white"
-              title={hud.audioMuted ? 'Ton einschalten' : 'Stummschalten'}
+              title={hud.audioMuted ? t('audio_unmute_title') : t('audio_mute_title')}
             >
               <SpeakerIcon muted={hud.audioMuted} />
-              <span>{hud.audioMuted ? 'Aus' : 'Ton'}</span>
+              <span>{hud.audioMuted ? t('audio_off') : t('audio_on')}</span>
             </button>
             <input
               type="range"
@@ -233,7 +267,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               value={hud.audioMuted ? 0 : hud.audioVolume}
               onChange={(e) => onSetAudioVolume(parseFloat(e.target.value))}
               className="h-1 w-20 cursor-pointer accent-amber-400"
-              aria-label="Lautstärke"
+              aria-label={t('audio_volume_label')}
             />
           </div>
         </div>
@@ -242,7 +276,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="mb-3 flex items-center gap-3">
             <span className="h-px w-12 bg-gradient-to-r from-transparent to-amber-400/80" />
             <span className="font-display text-xs font-bold tracking-[0.34em] text-amber-300/95 uppercase drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
-              Chroniken der Feuer-Dynastie · Prolog
+              {t('title_chronicle_badge')}
             </span>
             <span className="h-px w-12 bg-gradient-to-l from-transparent to-amber-400/80" />
           </div>
@@ -258,8 +292,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <p className="font-medieval mt-4 max-w-xl text-xl italic text-amber-100/90 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)] sm:text-2xl">
-            Aus der Asche einer verfluchten Nacht erwacht zehntausend Jahre später ein einsamer Knappe —
-            berufen zwischen Schattenmagie und dem Thron von Sonnenfeste.
+            {t('title_tagline')}
           </p>
 
           <div className="mt-8 flex flex-col items-center gap-3.5 sm:flex-row">
@@ -274,12 +307,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <div className="flex items-center gap-3">
                     <span className="text-amber-300 transition group-hover:rotate-45">✦</span>
                     <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-100 uppercase">
-                      Fortsetzen
+                      {t('title_continue')}
                     </span>
                     <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
                   </div>
                   <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
-                    Lv. {hud.saveSummary.level} · {hud.saveSummary.region}
+                    Lv. {hud.saveSummary.level} · {localizeRegionName(hud.saveSummary.region)}
                   </div>
                 </button>
 
@@ -290,10 +323,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 >
                   <CornerFiligree color="border-amber-400/60" />
                   <div className="font-display text-xs font-bold tracking-[0.18em] text-amber-200 uppercase">
-                    Neues Spiel
+                    {t('title_new_game')}
                   </div>
                   <div className="mt-0.5 text-[11px] text-amber-100/65">
-                    Speicherstand überschreiben
+                    {t('title_overwrite_save')}
                   </div>
                 </button>
               </>
@@ -307,12 +340,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <div className="flex items-center gap-3">
                   <span className="text-amber-300 transition group-hover:rotate-45">✦</span>
                   <span className="font-display text-lg font-extrabold tracking-[0.22em] text-amber-100 uppercase">
-                    Spiel starten
+                    {t('title_start_game')}
                   </span>
                   <span className="text-amber-300 transition group-hover:-rotate-45">✦</span>
                 </div>
                 <div className="mt-0.5 font-medieval text-xs italic text-amber-200/80">
-                  Mit Intro-Cutscene, Prolog & Dark-Fantasy-Soundscape
+                  {t('title_start_sub')}
                 </div>
               </button>
             )}
@@ -324,10 +357,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             >
               <CornerFiligree color="border-violet-300/60" />
               <div className="font-display text-xs font-bold tracking-[0.18em] text-violet-200 uppercase">
-                Direkt in den Freien Modus
+                {t('title_free_mode')}
               </div>
               <div className="mt-0.5 text-[11px] text-amber-100/65">
-                Sofort in Aschenbach starten
+                {t('title_free_mode_sub')}
               </div>
             </button>
           </div>
@@ -335,13 +368,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         <div className="mx-auto flex flex-wrap items-center justify-center gap-3 text-[11px] text-amber-100/80">
           <div className="obsidian-frame relative px-4 py-1.5">
-            <span className="font-bold text-amber-300">WASD</span> Bewegen ·{' '}
-            <span className="font-bold text-amber-300">2×W</span> Sprint ·{' '}
-            <span className="font-bold text-amber-300">LMB</span> 3-Hit-Kombo ·{' '}
-            <span className="font-bold text-violet-300">Q / E / R</span> Schatten-Skills ·{' '}
-            <span className="font-bold text-violet-300">Shift</span> Teleport ·{' '}
-            <span className="font-bold text-amber-300">I</span> Inventar ·{' '}
-            <span className="font-bold text-sky-300">V</span> Schweben
+            <span className="font-bold text-amber-300">WASD</span> {t('title_ctrl_move')} ·{' '}
+            <span className="font-bold text-amber-300">2×W</span> {t('title_ctrl_sprint')} ·{' '}
+            <span className="font-bold text-amber-300">LMB</span> {t('title_ctrl_combo')} ·{' '}
+            <span className="font-bold text-violet-300">Q / E / R</span> {t('title_ctrl_skills')} ·{' '}
+            <span className="font-bold text-violet-300">Shift</span> {t('title_ctrl_teleport')} ·{' '}
+            <span className="font-bold text-amber-300">I</span> {t('title_ctrl_inventory')} ·{' '}
+            <span className="font-bold text-sky-300">V</span> {t('title_ctrl_hover')}
           </div>
         </div>
       </div>
@@ -382,7 +415,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="h-px w-14 bg-gradient-to-l from-transparent to-amber-300/80" />
             </div>
             <div className="font-display title-shimmer text-3xl font-extrabold tracking-[0.24em] text-amber-100 sm:text-5xl">
-              {cs.timeSkipTitle || '10.000 Jahre später...'}
+              {cs.timeSkipTitle || t('cutscene_timeskip_title')}
             </div>
             {cs.timeSkipSubtitle && (
               <p className="font-medieval mt-3 max-w-xl text-base tracking-[0.14em] text-amber-200/85 uppercase sm:text-lg">
@@ -414,10 +447,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             onClick={onToggleAudioMute}
             className="obsidian-frame relative flex cursor-pointer items-center gap-1.5 px-3 py-1.5 font-display text-[11px] font-bold tracking-wider text-amber-200 uppercase hover:brightness-115"
-            title={hud.audioMuted ? 'Ton einschalten' : 'Stummschalten'}
+            title={hud.audioMuted ? t('audio_unmute_title') : t('audio_mute_title')}
           >
             <SpeakerIcon muted={hud.audioMuted} />
-            <span>{hud.audioMuted ? 'Stumm' : 'Ton'}</span>
+            <span>{hud.audioMuted ? t('audio_muted_short') : t('audio_on')}</span>
           </button>
 
           <button
@@ -426,7 +459,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="obsidian-frame relative flex cursor-pointer items-center gap-1.5 px-4 py-1.5 font-display text-xs font-bold tracking-[0.16em] text-amber-100 uppercase hover:brightness-125"
           >
             <CornerFiligree color="border-amber-400/80" />
-            <span>Überspringen ⏭</span>
+            <span>{t('cutscene_skip')}</span>
           </button>
         </div>
 
@@ -458,10 +491,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <CornerFiligree color="border-amber-300" />
 
           <div className="font-display text-[11px] font-bold tracking-[0.28em] text-amber-300 uppercase">
-            Chroniken von Sonnenfeste · Kapitel 0
+            {t('prologue_complete_eyebrow')}
           </div>
           <h2 className="font-display title-shimmer mt-1.5 text-3xl font-black tracking-[0.18em] text-amber-100 uppercase sm:text-4xl">
-            PROLOG ABGESCHLOSSEN
+            {t('prologue_complete_title')}
           </h2>
 
           <div className="my-4 flex items-center justify-center gap-3">
@@ -471,15 +504,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <p className="font-medieval text-lg leading-relaxed text-amber-100/90 sm:text-xl">
-            Nach dem Überleben einer längst vergangenen Nacht, dem Erwachen in einer fernen Ära, dem Marsch durch
-            den nebelverhangenen Tannenwald und dem Sieg über lauernde Banditen steht Kael endlich vor dem großen
-            Südtor von Sonnenfeste.
+            {t('prologue_complete_body')}
           </p>
 
           <div className="mt-6 grid grid-cols-3 gap-3">
             <div className="border border-amber-500/35 bg-black/45 p-3">
               <div className="font-display text-[10px] tracking-widest text-amber-300/80 uppercase">
-                Banditen besiegt
+                {t('prologue_stat_bandits')}
               </div>
               <div className="font-display mt-1 text-2xl font-bold text-amber-100">
                 {hud.prologueStats.banditsDefeated}
@@ -487,7 +518,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
             <div className="border border-amber-500/35 bg-black/45 p-3">
               <div className="font-display text-[10px] tracking-widest text-amber-300/80 uppercase">
-                Items gesammelt
+                {t('prologue_stat_items')}
               </div>
               <div className="font-display mt-1 text-2xl font-bold text-amber-100">
                 {hud.prologueStats.itemsCollected}
@@ -495,7 +526,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
             <div className="border border-amber-500/35 bg-black/45 p-3">
               <div className="font-display text-[10px] tracking-widest text-amber-300/80 uppercase">
-                Gold erbeutet
+                {t('prologue_stat_gold')}
               </div>
               <div className="font-display mt-1 text-2xl font-bold text-amber-300">
                 {hud.prologueStats.goldEarned}
@@ -510,7 +541,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="obsidian-frame relative cursor-pointer border-amber-300/80 px-6 py-3 font-display text-xs font-bold tracking-[0.18em] text-amber-100 uppercase transition hover:scale-[1.02] hover:brightness-120"
             >
               <CornerFiligree color="border-amber-300" />
-              Prolog neu starten
+              {t('prologue_restart')}
             </button>
 
             <button
@@ -519,7 +550,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="obsidian-frame relative cursor-pointer px-6 py-3 font-display text-xs font-bold tracking-[0.18em] text-amber-200 uppercase transition hover:brightness-115"
             >
               <CornerFiligree color="border-amber-500/70" />
-              Zum Startbildschirm
+              {t('prologue_back_title')}
             </button>
 
             <button
@@ -527,7 +558,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onClick={onContinueFreeExplore}
               className="cursor-pointer border border-violet-400/50 bg-violet-950/50 px-4 py-3 font-display text-[11px] font-bold tracking-[0.14em] text-violet-200 uppercase transition hover:bg-violet-900/60"
             >
-              Frei weitererkunden →
+              {t('prologue_continue_explore')}
             </button>
           </div>
         </div>
@@ -588,10 +619,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="rpg-parchment relative px-12 py-9 text-center">
             <CornerFiligree color="border-amber-300" />
             <div className="font-display text-2xl font-bold tracking-widest text-amber-200">
-              3D-CHARAKTER LOSLASSEN
+              {t('drop_title')}
             </div>
             <p className="font-medieval mt-2 text-lg italic text-amber-100/80">
-              Unterstützt VRoid .vrm & .glb Modelle mit Cel-Shading & Skelett-Animation
+              {t('drop_subtitle')}
             </p>
           </div>
         </div>
@@ -613,7 +644,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   enemy.isTelegraphing ? 'text-amber-300' : 'text-white/90'
                 }`}
               >
-                {enemy.isTelegraphing ? '⚔ ANGRIFF!' : enemy.name}
+                {enemy.isTelegraphing ? t('enemy_attack_telegraph') : enemy.name}
               </span>
               <div className="wuwa-bar-clip h-1.5 w-24 overflow-hidden bg-slate-950/80 ring-1 ring-white/15">
                 <div
@@ -708,14 +739,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
               <span className="font-mono text-[9px] font-bold tracking-wider text-amber-200/90 uppercase">
                 {hud.activeBoss.isBroken
-                  ? 'STAGGER BREAK · 1,5×'
+                  ? t('boss_stagger_break')
                   : `${hud.activeBoss.stagger}/${hud.activeBoss.maxStagger}`}
               </span>
             </div>
 
             {hud.activeBoss.isTelegraphing && (
               <div className="mt-1 text-center font-display text-[10px] font-extrabold tracking-[0.2em] text-amber-300 uppercase">
-                ⚠ Schwerer Schatten-Angriff — Ausweichen mit [Shift] oder [E]
+                {t('boss_telegraph_warning')}
               </div>
             )}
           </div>
@@ -723,7 +754,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-3 px-4 py-0.5">
             <span className="h-px w-8 bg-gradient-to-r from-transparent to-amber-300/75" />
             <span className="font-display text-xs font-bold tracking-[0.26em] text-amber-100/95 uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
-              {hud.currentRegion}
+              {localizeRegionName(hud.currentRegion)}
             </span>
             <span className="h-px w-8 bg-gradient-to-l from-transparent to-amber-300/75" />
           </div>
@@ -751,13 +782,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {hud.isShadowAiming && (
           <div className="obsidian-frame relative px-5 py-1.5 text-center">
             <span className="font-display text-[11px] font-bold tracking-[0.18em] text-violet-200 uppercase">
-              Schatten-Sicht 0.1×
+              {t('shadow_sight_label')}
             </span>
             <span className="mx-2 text-white/30">|</span>
             <span className="text-[11px] text-amber-50/90">
               {hud.shadowTargetValid
-                ? `${hud.shadowTargetDistance.toFixed(1)}m / ${hud.shadowTeleportMaxRange}m · LMB Teleport · RMB Abbruch`
-                : 'Ziel blockiert oder im Wasser'}
+                ? t('shadow_aim_hint', {
+                    dist: hud.shadowTargetDistance.toFixed(1),
+                    max: hud.shadowTeleportMaxRange,
+                  })
+                : t('shadow_aim_blocked')}
             </span>
           </div>
         )}
@@ -776,7 +810,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className={`font-bold ${
                 hud.drawCalls <= 110 ? 'text-emerald-300' : hud.drawCalls <= 165 ? 'text-amber-300' : 'text-rose-400'
               }`}
-              title="Aktive WebGL Draw-Calls (renderer.info.render.calls)"
+              title={t('draw_calls_title')}
             >
               {hud.drawCalls} Calls
             </span>
@@ -801,11 +835,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 border-r border-amber-500/25 pr-2">
+            <LangToggle lang={lang} compact />
             <button
               type="button"
               onClick={onToggleAudioMute}
               className="flex cursor-pointer items-center text-amber-200 transition hover:text-white"
-              title={hud.audioMuted ? 'Ton einschalten' : 'Stummschalten'}
+              title={hud.audioMuted ? t('audio_unmute_title') : t('audio_mute_title')}
             >
               <SpeakerIcon muted={hud.audioMuted} />
             </button>
@@ -817,7 +852,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               value={hud.audioMuted ? 0 : hud.audioVolume}
               onChange={(e) => onSetAudioVolume(parseFloat(e.target.value))}
               className="h-1 w-14 cursor-pointer accent-amber-400"
-              aria-label="Audio-Lautstärke"
+              aria-label={t('audio_volume_aria')}
             />
           </div>
 
@@ -825,7 +860,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="cursor-pointer border border-amber-500/35 bg-black/45 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-100/85 transition hover:border-amber-300 hover:text-amber-200"
-            title="Eigenes VRoid .vrm oder .glb Charaktermodell laden"
+            title={t('vrm_upload_title')}
           >
             .VRM
           </button>
@@ -834,9 +869,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             onClick={() => onToggleInventory()}
             className="flex cursor-pointer items-center gap-1 border border-amber-400/50 bg-amber-950/45 px-2.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-amber-200 uppercase transition hover:border-amber-300 hover:bg-amber-900/50"
-            title="Inventar & Ausrüstung öffnen [I]"
+            title={t('btn_bag_title')}
           >
-            <span>Beutel [I]</span>
+            <span>{t('btn_bag')}</span>
             {totalBagItems > 0 && (
               <span className="rounded-full bg-amber-400 px-1.5 font-mono text-[9px] font-black text-slate-950">
                 {totalBagItems}
@@ -848,10 +883,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             onClick={() => onToggleFastTravel()}
             className="flex cursor-pointer items-center gap-1 border border-sky-400/45 bg-sky-950/45 px-2.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-sky-200 uppercase transition hover:bg-sky-900/55"
-            title="Schnellreise-Wegschreine öffnen [T]"
+            title={t('btn_travel_title')}
           >
             <span>✦</span>
-            <span>Reise [T]</span>
+            <span>{t('btn_travel')}</span>
           </button>
         </div>
 
@@ -950,25 +985,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
               {hud.isSprinting && (
                 <span className="border border-violet-400/50 bg-violet-950/60 px-1.5 py-0.5 font-display text-[9px] font-bold tracking-widest text-violet-200">
-                  SPRINT
+                  {t('status_sprint')}
                 </span>
               )}
               {hud.ambushBuffRemaining > 0 && (
                 <span className="border border-fuchsia-400/60 bg-fuchsia-950/60 px-1.5 py-0.5 font-display text-[9px] font-bold tracking-widest text-fuchsia-200">
-                  HINTERHALT {hud.ambushBuffRemaining.toFixed(1)}s
+                  {t('status_ambush', { sec: hud.ambushBuffRemaining.toFixed(1) })}
                 </span>
               )}
               {hud.isHoverMode && (
                 <span className="border border-sky-400/60 bg-sky-950/60 px-1.5 py-0.5 font-display text-[9px] font-bold tracking-widest text-sky-200">
-                  SCHWEBEN {hud.altitude}m
+                  {t('status_hover', { alt: hud.altitude })}
                 </span>
               )}
             </div>
             <div className="flex items-baseline gap-2.5 font-mono tabular-nums">
-              <span className="text-[11px] font-bold text-amber-300" title="Angriffskraft">
+              <span className="text-[11px] font-bold text-amber-300" title={t('status_attack_title')}>
                 ⚔ {hud.attackPower}
               </span>
-              <span className="text-[11px] font-bold text-yellow-300" title="Goldmünzen">
+              <span className="text-[11px] font-bold text-yellow-300" title={t('status_gold_title')}>
                 🪙 {hud.gold}
               </span>
               <span className="text-xs font-extrabold text-rose-100">
@@ -1038,7 +1073,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ? 'border-amber-300 text-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.65)]'
                 : 'border-amber-500/55 text-amber-100/85 hover:border-amber-300'
             }`}
-            title="Inventar & Ausrüstung öffnen [I]"
+            title={t('btn_bag_title')}
           >
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M7 9a5 5 0 0 1 10 0v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9Z" />
@@ -1057,7 +1092,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ? 'border-sky-300 text-sky-200 shadow-[0_0_18px_rgba(56,189,248,0.8)]'
                 : 'border-amber-500/55 text-sky-200/85 hover:border-sky-300'
             }`}
-            title="Schwebemodus umschalten [V]"
+            title={t('btn_hover_title')}
           >
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M12 4c-3.5 3.5-6 6-8 6 2 3 4.5 5 8 5s6-2 8-5c-2 0-4.5-2.5-8-6Z" strokeLinejoin="round" />
@@ -1126,7 +1161,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="mt-1 text-[10px] font-medium tracking-wide text-amber-100/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
           <span className="text-amber-200">WASD</span> · <span className="text-violet-300">2×W</span> Sprint ·{' '}
           <span className="text-amber-200">LMB</span> · <span className="text-violet-300">Q/E/R/Shift</span> ·{' '}
-          <span className="text-amber-300">I</span> Inventar · <span className="text-sky-300">V</span> Schweben ·{' '}
+          <span className="text-amber-300">I</span> {t('hint_bar_inv')} · <span className="text-sky-300">V</span> {t('hint_bar_hover')} ·{' '}
           <span className="text-amber-300">F/T/J</span>
         </div>
       </div>
@@ -1155,10 +1190,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             <CornerFiligree color="border-amber-400/70" />
             <div className="font-display text-xs font-bold tracking-wider text-amber-200 uppercase">
-              Ins Bild klicken · Kamera steuern
+              {t('pointer_lock_title')}
             </div>
             <div className="mt-0.5 text-[11px] text-amber-100/75">
-              [ESC] Maus frei · [I] Beutel · [2×W] Sprint · [V] Freiflug
+              {t('pointer_lock_sub')}
             </div>
           </button>
         )}
@@ -1173,10 +1208,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="flex items-center justify-between border-b border-amber-500/35 pb-3">
               <div>
                 <div className="font-display text-[10px] font-bold tracking-[0.26em] text-sky-300 uppercase">
-                  ✦ Wegschreine des Feuerkönigreichs
+                  {t('travel_eyebrow')}
                 </div>
                 <h2 className="font-display mt-0.5 text-2xl font-bold tracking-wider text-amber-100">
-                  Schnellreise
+                  {t('travel_title')}
                 </h2>
               </div>
               <button
@@ -1184,13 +1219,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() => onToggleFastTravel(false)}
                 className="cursor-pointer border border-amber-500/60 bg-stone-950 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:border-amber-300"
               >
-                Schließen [ESC]
+                {t('btn_close_esc')}
               </button>
             </div>
 
             <p className="font-medieval mt-2.5 text-base italic text-amber-100/80">
-              Wähle einen entdeckten Wegschrein, um dich augenblicklich zwischen dem Startdorf Aschenbach,
-              den Stadttoren, dem Großen Marktplatz und dem begehbaren Königsschloss zu teleportieren.
+              {t('travel_desc')}
             </p>
 
             <div className="mt-4 grid gap-2.5">
@@ -1215,7 +1249,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <div className="flex flex-col items-end">
                     <span className="font-mono text-xs font-bold text-sky-300">{pt.distance} m</span>
                     <span className="font-display mt-0.5 text-[9px] tracking-widest text-amber-300/80 uppercase">
-                      Reisen →
+                      {t('travel_go')}
                     </span>
                   </div>
                 </button>
@@ -1235,10 +1269,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="flex items-center justify-between border-b border-amber-500/35 pb-3">
               <div>
                 <div className="font-display text-[10px] font-bold tracking-[0.26em] text-amber-300 uppercase">
-                  Chronik von Sonnenfeste
+                  {t('quest_eyebrow')}
                 </div>
                 <h2 className="font-display mt-0.5 text-2xl font-bold tracking-wider text-amber-100">
-                  Hauptstory & Ritter-Status
+                  {t('quest_title')}
                 </h2>
               </div>
               <button
@@ -1246,26 +1280,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() => onToggleQuestLog(false)}
                 className="cursor-pointer border border-amber-500/60 bg-stone-950 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:border-amber-300"
               >
-                Schließen [J]
+                {t('btn_close_j')}
               </button>
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
               <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
-                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Stufe / ANG</div>
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">{t('quest_stat_level')}</div>
                 <div className="font-display mt-1 text-lg font-bold text-amber-100">
                   Lv.{hud.level} · ⚔ {hud.attackPower}
                 </div>
               </div>
               <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
-                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Besiegt</div>
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">{t('quest_stat_defeated')}</div>
                 <div className="font-display mt-1 text-lg font-bold text-amber-100">{hud.defeatedCount}</div>
               </div>
               <div className="border border-amber-600/35 bg-stone-950/80 p-2.5">
-                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">Upgrades</div>
+                <div className="font-display text-[10px] tracking-widest text-amber-400 uppercase">{t('quest_stat_upgrades')}</div>
                 <div className="font-medieval mt-1 text-sm font-semibold text-amber-200">
-                  {hud.upgrades.smithForgedBlade ? '✓ Klinge ' : '○ Klinge '}
-                  {hud.upgrades.guildShadowBlessing ? '✓ Segen' : '○ Segen'}
+                  {hud.upgrades.smithForgedBlade ? `✓ ${t('quest_upgrade_blade')} ` : `○ ${t('quest_upgrade_blade')} `}
+                  {hud.upgrades.guildShadowBlessing ? `✓ ${t('quest_upgrade_blessing')}` : `○ ${t('quest_upgrade_blessing')}`}
                 </div>
               </div>
             </div>
@@ -1287,7 +1321,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       {ch.title}
                     </span>
                     <span className="font-display text-[10px] font-bold tracking-widest text-amber-300 uppercase">
-                      {ch.status === 'completed' ? '✓ Vollendet' : ch.status === 'active' ? '✦ Aktiv' : 'Gesperrt'}
+                      {ch.status === 'completed'
+                        ? t('quest_status_completed')
+                        : ch.status === 'active'
+                          ? t('quest_status_active')
+                          : t('quest_status_locked')}
                     </span>
                   </div>
                   <div className="font-medieval text-sm italic text-amber-200/75">{ch.subtitle}</div>
@@ -1303,7 +1341,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     ))}
                   </ul>
                   <div className="mt-2 border-t border-amber-500/20 pt-1.5 text-[11px] text-amber-300/90">
-                    Belohnung: {ch.rewardText}
+                    {t('quest_reward', { reward: ch.rewardText })}
                   </div>
                 </div>
               ))}
@@ -1357,7 +1395,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   onClick={onAdvanceDialogue}
                   className="cursor-pointer border border-amber-400/80 bg-stone-900 px-5 py-2 font-display text-xs font-bold tracking-wider text-amber-100 uppercase hover:border-amber-200 hover:bg-amber-950/70"
                 >
-                  {isLastDialogueLine ? 'Abschied nehmen [F]' : 'Weiter [F]'}
+                  {isLastDialogueLine ? t('dialogue_farewell') : t('dialogue_next')}
                 </button>
               )}
             </div>
@@ -1375,10 +1413,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="flex items-center justify-between border-b border-amber-500/35 pb-3">
               <div>
                 <div className="font-display text-[10px] font-bold tracking-[0.26em] text-amber-300 uppercase">
-                  Kaels Reisebeutel · {hud.playerTitle}
+                  {t('inv_eyebrow', { title: hud.playerTitle })}
                 </div>
                 <h2 className="font-display mt-0.5 text-2xl font-bold tracking-wider text-amber-100">
-                  Inventar & Ausrüstung
+                  {t('inv_title')}
                 </h2>
               </div>
               <button
@@ -1386,34 +1424,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() => onToggleInventory(false)}
                 className="cursor-pointer border border-amber-500/60 bg-stone-950 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:border-amber-300"
               >
-                Schließen [I]
+                {t('btn_close_i')}
               </button>
             </div>
 
             {/* Charakter-Statusleiste */}
             <div className="mt-4 grid grid-cols-2 gap-2.5 text-center sm:grid-cols-5">
               <div className="border border-amber-600/35 bg-black/50 p-2">
-                <div className="font-display text-[9px] tracking-widest text-amber-300/80 uppercase">Stufe</div>
+                <div className="font-display text-[9px] tracking-widest text-amber-300/80 uppercase">{t('inv_stat_level')}</div>
                 <div className="font-display mt-0.5 text-base font-bold text-amber-100">Lv.{hud.level}</div>
               </div>
               <div className="border border-amber-600/35 bg-black/50 p-2">
-                <div className="font-display text-[9px] tracking-widest text-rose-300/85 uppercase">HP</div>
+                <div className="font-display text-[9px] tracking-widest text-rose-300/85 uppercase">{t('inv_stat_hp')}</div>
                 <div className="font-mono mt-0.5 text-sm font-bold text-rose-200">
                   {hud.hp}/{hud.maxHp}
                 </div>
               </div>
               <div className="border border-amber-600/35 bg-black/50 p-2">
-                <div className="font-display text-[9px] tracking-widest text-amber-300/80 uppercase">Angriff</div>
+                <div className="font-display text-[9px] tracking-widest text-amber-300/80 uppercase">{t('inv_stat_atk')}</div>
                 <div className="font-mono mt-0.5 text-sm font-bold text-amber-200">⚔ {hud.attackPower}</div>
               </div>
               <div className="border border-amber-600/35 bg-black/50 p-2">
-                <div className="font-display text-[9px] tracking-widest text-violet-300/85 uppercase">Schatten</div>
+                <div className="font-display text-[9px] tracking-widest text-violet-300/85 uppercase">{t('inv_stat_shadow')}</div>
                 <div className="font-mono mt-0.5 text-sm font-bold text-violet-200">
                   {hud.shadowEnergy}/{hud.maxShadowEnergy}
                 </div>
               </div>
               <div className="col-span-2 border border-amber-600/35 bg-black/50 p-2 sm:col-span-1">
-                <div className="font-display text-[9px] tracking-widest text-yellow-300/85 uppercase">Gold</div>
+                <div className="font-display text-[9px] tracking-widest text-yellow-300/85 uppercase">{t('inv_stat_gold')}</div>
                 <div className="font-mono mt-0.5 text-sm font-bold text-yellow-200">🪙 {hud.gold}</div>
               </div>
             </div>
@@ -1423,11 +1461,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {hud.inventory.length === 0 ? (
                 <div className="border border-amber-500/25 bg-black/45 px-6 py-10 text-center">
                   <div className="font-display text-sm font-bold tracking-widest text-amber-200/80 uppercase">
-                    Dein Reisebeutel ist noch leer
+                    {t('inv_empty_title')}
                   </div>
                   <p className="font-medieval mt-1.5 text-base italic text-amber-100/65">
-                    Halte Ausschau nach goldenen und violetten Lichtsäulen in der Hütte, im Dorf Aschenbach,
-                    entlang des Düsterwalds und als Beute besiegter Banditen.
+                    {t('inv_empty_desc')}
                   </p>
                 </div>
               ) : (
@@ -1435,10 +1472,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   {hud.inventory.map((item) => {
                     const actionLabel =
                       item.category === 'consumable'
-                        ? 'Benutzen'
+                        ? t('inv_action_use')
                         : item.category === 'upgrade'
-                          ? 'Ausrüsten / Schleifen'
-                          : 'Lesen';
+                          ? t('inv_action_equip')
+                          : t('inv_action_read');
                     return (
                       <div
                         key={item.id}
@@ -1497,13 +1534,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
 
             <div className="font-display text-[10px] font-bold tracking-[0.28em] text-amber-300 uppercase">
-              Königliches Dekret · Sonnenfeste
+              {t('poster_eyebrow')}
             </div>
             <h2 className="font-display mt-1 text-2xl font-black tracking-wider text-amber-100 sm:text-3xl">
-              Bekanntmachung der Königlichen Feuer-Dynastie
+              {t('poster_title')}
             </h2>
             <div className="font-medieval mt-1 text-lg font-semibold italic text-amber-300">
-              — Qualifikation für die Königliche Leibwache —
+              {t('poster_subtitle')}
             </div>
 
             <div className="my-4 flex items-center justify-center gap-3">
@@ -1513,14 +1550,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
 
             <p className="font-medieval text-xl leading-relaxed text-amber-50/95">
-              Im Namen Seiner Majestät und der ewigen Flamme von Sonnenfeste: Jeder würdige Kämpfer aus den
-              äußeren Provinzen, der Mut, Stahl und Standhaftigkeit beweist, möge sich auf der alten Straße durch
-              den Düsterwald zum Südtor der Königsstadt begeben. Dort prüfen die Hauptleute der Krone alle
-              Anwärter auf Ehre, Kampfkraft und Treue!
+              {t('poster_body')}
             </p>
 
             <div className="mt-4 border border-amber-500/35 bg-black/40 px-4 py-2 font-medieval text-base italic text-amber-200/85">
-              Belohnung für Anwärter: Aufnahme in die Prüfung von Hauptmann Henrik & Goldsold der Krone.
+              {t('poster_reward')}
             </div>
 
             <button
@@ -1528,7 +1562,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onClick={onClosePosterModal}
               className="mt-6 cursor-pointer border border-amber-300 bg-gradient-to-b from-amber-600 to-amber-900 px-7 py-2.5 font-display text-xs font-bold tracking-[0.18em] text-amber-50 uppercase shadow-[0_0_20px_rgba(245,158,11,0.35)] transition hover:brightness-115"
             >
-              Aushang einstecken & aufbrechen [F / ESC]
+              {t('poster_close')}
             </button>
           </div>
         </div>

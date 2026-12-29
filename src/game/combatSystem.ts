@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
+import { t } from './i18n';
 import {
   createSculptedProfileGeometry,
   loadVRMCharacterFromUrl,
@@ -425,18 +426,30 @@ export class CombatAndVFXSystem {
     const archetypeCycle: BanditArchetype[] = ['axe_brute', 'dagger_skirmisher', 'armored_captain', 'spear_scout'];
     const archetype: BanditArchetype | undefined = isBandit
       ? spawn.archetype ??
-        (spawn.name.includes('Hauptmann') || spawn.name.includes('Rädelsführer')
+        (spawn.name.includes('Hauptmann') ||
+        spawn.name.includes('Rädelsführer') ||
+        spawn.name.includes('Captain') ||
+        spawn.name.includes('Ringleader')
           ? 'armored_captain'
-          : spawn.name.includes('Späher') || spawn.name.includes('Speer')
+          : spawn.name.includes('Späher') ||
+              spawn.name.includes('Speer') ||
+              spawn.name.includes('Scout') ||
+              spawn.name.includes('Spear')
             ? 'spear_scout'
-            : spawn.name.includes('Klinge') || spawn.name.includes('Messer') || spawn.name.includes('Meuchler')
+            : spawn.name.includes('Klinge') ||
+                spawn.name.includes('Messer') ||
+                spawn.name.includes('Meuchler') ||
+                spawn.name.includes('Blade') ||
+                spawn.name.includes('Knife') ||
+                spawn.name.includes('Dagger') ||
+                spawn.name.includes('Assassin')
               ? 'dagger_skirmisher'
               : archetypeCycle[index % archetypeCycle.length])
       : undefined;
 
     const isBanditBoss = isBandit && archetype === 'armored_captain';
-    const isLeader = spawn.name.includes('Anführer');
-    const isGuard = spawn.name.includes('Wächter');
+    const isLeader = spawn.name.includes('Anführer') || spawn.name.includes('Leader');
+    const isGuard = spawn.name.includes('Wächter') || spawn.name.includes('Guard');
 
     let modelUrl = 'models/enemy_raider.vrm';
     let targetHeight = 1.72;
@@ -723,10 +736,10 @@ export class CombatAndVFXSystem {
       name: boss.name,
       title:
         boss.brokenTimer > 0
-          ? 'SCHWACHPUNKT GEBROCHEN · 1,5× SCHADEN!'
+          ? t('boss_title_broken')
           : boss.bossPhase === 2
-            ? 'Zorn der Finsternis · Phase II'
-            : 'Usurpator des Feuerschlosses · Phase I',
+            ? t('boss_title_phase2')
+            : t('boss_title_phase1'),
       level: boss.level,
       hp: Math.ceil(boss.hp),
       maxHp: boss.maxHp,
@@ -1557,7 +1570,11 @@ export class CombatAndVFXSystem {
                   ? 22
                   : 17
                 : (enemy.attackDamage ??
-                    (enemy.zone === 'citadel' ? 15 : enemy.name.includes('Anführer') ? 14 : 11));
+                    (enemy.zone === 'citadel'
+                      ? 15
+                      : enemy.name.includes('Anführer') || enemy.name.includes('Leader')
+                        ? 14
+                        : 11));
               onPlayerDamaged(dmg, knock);
             }
           }

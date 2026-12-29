@@ -9,6 +9,7 @@ import {
   type VRMCharacterRig,
 } from './characterSystem';
 import type { AtmosphereMood, CutsceneHUDState, WorldData } from './types';
+import { t as tr } from './i18n';
 
 interface IntroVrmActors {
   childKael: VRMCharacterRig | null;
@@ -24,8 +25,8 @@ const DEFAULT_CUTSCENE_HUD: CutsceneHUDState = {
   subtitleText: '',
   showCabinetSlit: false,
   showTimeSkipCard: false,
-  timeSkipTitle: '10.000 Jahre später...',
-  timeSkipSubtitle: 'Eine ferne Ära · Ein anderes Dorf am Rand des Düsterwaldes',
+  timeSkipTitle: '',
+  timeSkipSubtitle: '',
   blackoutAlpha: 0,
   lightningFlash: 0,
   progress: 0,
@@ -561,8 +562,10 @@ export class CutsceneDirector {
         hud: {
           ...DEFAULT_CUTSCENE_HUD,
           kind: 'intro',
-          subtitleSpeaker: 'Erzähler',
-          subtitleText: 'Vor zehntausend Jahren, im ruhigen Dorf Aschenbach...',
+          subtitleSpeaker: tr('speaker_narrator'),
+          subtitleText: tr('cs_intro_boot'),
+          timeSkipTitle: tr('cutscene_timeskip_title'),
+          timeSkipSubtitle: tr('cutscene_timeskip_subtitle'),
           progress: 0.01,
         },
       };
@@ -605,8 +608,8 @@ export class CutsceneDirector {
       this.world.kaelHut.setEra('parents');
       this.world.kaelHut.setDoorAngle(0);
       this.world.kaelHut.setCabinetOpen(0, 0);
-      subtitleSpeaker = 'Erzähler';
-      subtitleText = 'Vor zehntausend Jahren wuchs der fünfjährige Kael behütet bei seinen Eltern in einem stillen Tal auf.';
+      subtitleSpeaker = tr('speaker_narrator');
+      subtitleText = tr('cs_intro_1');
 
       this.fireCue('act1_open', () => {
         this.audio.setMusicZone('intro_village');
@@ -651,8 +654,8 @@ export class CutsceneDirector {
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
       if (t < 11.1) {
-        subtitleSpeaker = 'Mutter';
-        subtitleText = 'Ein finsteres Unwetter! Schnell ins Haus, Kael — dunkle Gestalten schleichen durch die Nacht!';
+        subtitleSpeaker = tr('speaker_mother');
+        subtitleText = tr('cs_intro_2');
         this.fireCue('act2_mother', () => {
           this.audio.speak(subtitleText, 'mother', 'voice_intro_2');
         });
@@ -670,8 +673,8 @@ export class CutsceneDirector {
         this.camDesiredLook.set(kx, 1.02, kz);
         this.applySmoothCamera('act2_run', dt, camera, 6.0);
       } else {
-        subtitleSpeaker = 'Vater';
-        subtitleText = 'Versteck dich hier im Holzkasten, mein Junge, und halte dich ganz still!';
+        subtitleSpeaker = tr('speaker_father');
+        subtitleText = tr('cs_intro_3');
         this.fireCue('act2_hide', () => {
           this.audio.playCabinetCreak();
           this.audio.speak(subtitleText, 'father', 'voice_intro_3');
@@ -725,8 +728,8 @@ export class CutsceneDirector {
 
       if (t < 16.0) {
         // Anspannende Stille vor dem Türtritt
-        subtitleSpeaker = 'Kael (Flüstern)';
-        subtitleText = 'Schritte auf der Veranda... Mutter, Vater — sie stehen direkt vor der Tür!';
+        subtitleSpeaker = tr('speaker_kael_whisper');
+        subtitleText = tr('cs_intro_4');
         this.fireCue('act3_whisper', () => {
           this.audio.speak(subtitleText, 'kael', 'voice_intro_4');
         });
@@ -737,8 +740,8 @@ export class CutsceneDirector {
         this.poseActor(intruderB, 0, -20, 0, 0, 0, dt, t, false);
       } else if (t < 17.4) {
         // Eindringling tritt die geschlossene Holztür kraftvoll an den Scharnieren auf!
-        subtitleSpeaker = 'Fremder Assassine';
-        subtitleText = 'Keine Überlebenden. Das Blut dieser Familie endet in dieser Nacht!';
+        subtitleSpeaker = tr('speaker_intruder');
+        subtitleText = tr('cs_intro_5');
         this.fireCue('act3_voice', () => {
           this.audio.playHeavyBootStep();
           this.audio.speak(subtitleText, 'intruder', 'voice_intro_5');
@@ -794,8 +797,8 @@ export class CutsceneDirector {
         this.poseActor(father, 0.62, 0.08, hz - 0.85, Math.PI, 0, dt, t, true, 0, 'cower_shield', 1);
       } else if (t < 22.0) {
         // Wuchtige, flüssige Ermordung in der Raummitte (Klingenblitze, Sturz & Liegenbleiben am Boden!)
-        subtitleSpeaker = 'Fremder Assassine';
-        subtitleText = 'Keine Überlebenden. Das Blut dieser Familie endet in dieser Nacht!';
+        subtitleSpeaker = tr('speaker_intruder');
+        subtitleText = tr('cs_intro_5');
         this.world.kaelHut.setDoorAngle(-1.48);
 
         const advanceP = easeInOutCubic(THREE.MathUtils.clamp((t - 17.4) / 1.15, 0, 1));
@@ -888,8 +891,8 @@ export class CutsceneDirector {
         );
       } else {
         // Bedrohliche Suche direkt vor dem Kastenschlitz + geordneter Abzug durch die offene Tür
-        subtitleSpeaker = 'Fremder Assassine';
-        subtitleText = 'Niemand sonst hier... Wir verschwinden, bevor die Dorfwache erwacht.';
+        subtitleSpeaker = tr('speaker_intruder');
+        subtitleText = tr('cs_intro_6');
         this.world.kaelHut.setDoorAngle(-1.48);
 
         // Eltern bleiben dramatisch niedergestreckt am Boden liegen
@@ -967,9 +970,8 @@ export class CutsceneDirector {
       showTimeSkipCard = t >= 28.1;
       showCabinetSlit = false;
       this.rainGroup.visible = false;
-      subtitleSpeaker = 'Erzähler';
-      subtitleText =
-        'Zehntausend Jahre gingen ins Land. In einer fernen Zeit und einem neuen Dorf am Rande des Düsterwaldes erwacht ein Schwur, der niemals starb.';
+      subtitleSpeaker = tr('speaker_narrator');
+      subtitleText = tr('cs_intro_7');
 
       this.fireCue('act4_timeskip', () => {
         this.audio.playTimeSkipBoom();
@@ -1005,7 +1007,7 @@ export class CutsceneDirector {
 
       this.fireCue('act5_wake', () => {
         this.audio.setMusicZone('village');
-        this.audio.speak('Die alte Schmiedekunst... Mein Helm wartet noch immer auf dem Tisch.', 'kael', 'voice_intro_8');
+        this.audio.speak(tr('cs_intro_8'), 'kael', 'voice_intro_8');
       });
 
       const equipP = THREE.MathUtils.clamp((t - 34.4) / 4.2, 0, 1);
@@ -1065,16 +1067,16 @@ export class CutsceneDirector {
           tableHelm.visible = false;
           this.player.setHelmVisible(true);
           this.audio.playHelmetEquip();
-          this.audio.speak('Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.', 'kael', 'voice_intro_9');
+          this.audio.speak(tr('cs_intro_9'), 'kael', 'voice_intro_9');
         });
       }
 
       if (equipP >= 0.85) {
-        subtitleSpeaker = 'Kael';
-        subtitleText = 'Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.';
+        subtitleSpeaker = tr('speaker_kael');
+        subtitleText = tr('cs_intro_9');
       } else {
-        subtitleSpeaker = 'Kael';
-        subtitleText = 'Die alte Schmiedekunst... Mein Helm wartet noch immer auf dem Tisch.';
+        subtitleSpeaker = tr('speaker_kael');
+        subtitleText = tr('cs_intro_8');
       }
 
       // STRIKTE RÜCKEN- / ÜBER-SCHULTER-KAMERA: Kaels Gesicht bleibt verborgen!
@@ -1101,8 +1103,8 @@ export class CutsceneDirector {
         subtitleText,
         showCabinetSlit,
         showTimeSkipCard,
-        timeSkipTitle: '10.000 Jahre später...',
-        timeSkipSubtitle: 'Eine ferne Ära · Ein anderes Dorf am Rand des Düsterwaldes',
+        timeSkipTitle: tr('cutscene_timeskip_title'),
+        timeSkipSubtitle: tr('cutscene_timeskip_subtitle'),
         blackoutAlpha,
         lightningFlash: this.lightningFlash,
         progress: THREE.MathUtils.clamp(t / this.introDuration, 0, 1),
@@ -1182,8 +1184,8 @@ export class CutsceneDirector {
       e.mesh.position.set(e.baseX * 1.4, e.baseY + cyc * 32, e.baseZ * 1.4);
     }
 
-    let subtitleSpeaker = 'Erzähler';
-    let subtitleText = 'Am Ende der nebligen Tannen-Allee ragen die gewaltigen Festungsmauern von Sonnenfeste empor.';
+    let subtitleSpeaker = tr('speaker_narrator');
+    let subtitleText = tr('cs_finale_1');
     if (t < 5.2) {
       this.fireCue('fin_1', () => {
         this.audio.speak(subtitleText, 'narrator', 'voice_finale_1');
@@ -1197,8 +1199,8 @@ export class CutsceneDirector {
       this.camDesiredLook.set(0, THREE.MathUtils.lerp(8.5, 14.5, p1), 372);
       this.applySmoothCamera('fin_hero', dt, camera, 5.2);
     } else {
-      subtitleSpeaker = 'Erzähler';
-      subtitleText = 'Hinter dem großen Südtor wartet die Königsstadt — und das nächste Kapitel deines Schicksals.';
+      subtitleSpeaker = tr('speaker_narrator');
+      subtitleText = tr('cs_finale_2');
       this.fireCue('fin_2', () => {
         this.audio.speak(subtitleText, 'narrator', 'voice_finale_2');
       });
