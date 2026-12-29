@@ -249,6 +249,9 @@ export const STORY_EN = {
   interact_talk: 'Talk',
   interact_wayshrine_name: 'Wayshrine · {name}',
   interact_wayshrine_verb: 'Open fast travel',
+  interact_door_name: 'Door',
+  interact_open_door: 'Open door',
+  interact_close_door: 'Close door',
 } as const;
 
 export const STORY_DE: Record<keyof typeof STORY_EN, string> = {
@@ -502,4 +505,7 @@ export const STORY_DE: Record<keyof typeof STORY_EN, string> = {
   interact_talk: 'Sprechen',
   interact_wayshrine_name: 'Wegschrein · {name}',
   interact_wayshrine_verb: 'Schnellreise öffnen',
+  interact_door_name: 'Tür',
+  interact_open_door: 'Tür öffnen',
+  interact_close_door: 'Tür schließen',
 };

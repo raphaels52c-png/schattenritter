@@ -54,6 +54,21 @@ export interface OrientedBoxCollider {
   rotY: number;
   minY: number;
   maxY: number;
+  disabled?: boolean;
+}
+
+export interface InteractiveDoor {
+  id: string;
+  label: string;
+  pivot: THREE.Group;
+  interactPos: THREE.Vector3;
+  isOpen: boolean;
+  closedAngle: number;
+  openAngle: number;
+  currentAngle: number;
+  targetAngle: number;
+  collider: OrientedBoxCollider;
+  setOpen: (open: boolean, immediate?: boolean) => void;
 }
 
 export interface HeightZone {
@@ -257,6 +272,7 @@ export interface WorldData {
   worldHalfExtent: number;
   bossArenaRadius: number;
   kaelHut: KaelHutData;
+  doors: InteractiveDoor[];
   recruitmentPoster: RecruitmentPosterData;
   barricade: DestructibleBarricade;
   pickups: WorldPickupItem[];

@@ -24,6 +24,7 @@ import type {
   GamePhase,
   GraphicsQuality,
   HUDState,
+  InteractiveDoor,
   InventoryItem,
   InventoryItemId,
   NearbyInteractInfo,
@@ -246,6 +247,7 @@ export class SchattenritterEngine {
   // Interaktion (NPCs, Wegschreine, Poster, Pickups oder Story-Spuren auf dem Hafensteg)
   private nearbyNPC: NPCData | null = null;
   private nearbyWayshrine: FastTravelPoint | null = null;
+  private nearbyDoor: InteractiveDoor | null = null;
   private nearbyPickup: WorldPickupItem | null = null;
   private nearRecruitmentPoster = false;
   private nearHarborClue = false;
@@ -1227,6 +1229,12 @@ export class SchattenritterEngine {
       }
       if (this.nearbyWayshrine) {
         this.toggleFastTravel(true);
+        return;
+      }
+      if (this.nearbyDoor) {
+        this.nearbyDoor.setOpen(!this.nearbyDoor.isOpen);
+        this.audio.playCabinetCreak();
+        this.emitHUD();
         return;
       }
     }
@@ -3097,9 +3105,10 @@ export class SchattenritterEngine {
         }
       }
 
-      // 2. Gedrehte OBB-Collider (Dorf-Hütten & Brückengeländer — keine unsichtbaren AABB-Ecken!)
+      // 2. Gedrehte OBB-Collider (Dorf-Hütten, Türen & Brückengeländer — keine unsichtbaren AABB-Ecken!)
       for (let i = 0; i < oriented.length; i++) {
         const obb = oriented[i];
+        if (obb.disabled) continue;
         if (y >= obb.maxY - 0.18 || y + 1.85 <= obb.minY) continue;
         const dx = rx - obb.cx;
         const dz = rz - obb.cz;
@@ -3181,6 +3190,7 @@ export class SchattenritterEngine {
       }
     }
     for (const obb of this.world.orientedColliders) {
+      if (obb.disabled) continue;
       if (y >= obb.maxY - 0.15 || y + 1.4 <= obb.minY) continue;
       const dx = x - obb.cx;
       const dz = z - obb.cz;
@@ -3254,6 +3264,22 @@ export class SchattenritterEngine {
       }
     }
     this.nearbyWayshrine = closestShrine;
+
+    // Begehbare Dorf- & Hüttentüren in Reichweite prüfen (< 2.65m)
+    let closestDoor: InteractiveDoor | null = null;
+    let closestDoorDistSq = 2.65 * 2.65;
+    for (const d of this.world.doors) {
+      const dx = this.playerPos.x - d.interactPos.x;
+      const dz = this.playerPos.z - d.interactPos.z;
+      const dy = this.playerPos.y - d.interactPos.y;
+      if (Math.abs(dy) > 2.2) continue;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < closestDoorDistSq) {
+        closestDoorDistSq = dSq;
+        closestDoor = d;
+      }
+    }
+    this.nearbyDoor = closestDoor;
 
     // Königlicher Rekrutierungs-Aushang am Dorfplatz (< 3.4m)
     this.nearRecruitmentPoster =
@@ -3577,6 +3603,42 @@ export class SchattenritterEngine {
         }
       }
 
+      // Gedrehte OBB-Wände & geschlossene Türen (Dorf-Häuser!) gegen Kamera-Ray prüfen
+      for (let i = 0; i < this.world.orientedColliders.length; i++) {
+        const obb = this.world.orientedColliders[i];
+        if (obb.disabled || obb.maxY - obb.minY < 1.2) continue;
+        if (Math.abs(ox - obb.cx) > 18 || Math.abs(oz - obb.cz) > 18) continue;
+        const cosR = Math.cos(obb.rotY);
+        const sinR = Math.sin(obb.rotY);
+        const rdx = ox - obb.cx;
+        const rdz = oz - obb.cz;
+        const lox = rdx * cosR - rdz * sinR;
+        const loz = rdx * sinR + rdz * cosR;
+        const ldx = dx * cosR - dz * sinR;
+        const ldz = dx * sinR + dz * cosR;
+        const iLdx = Math.abs(ldx) > 1e-6 ? 1 / ldx : 1e6;
+        const iLdz = Math.abs(ldz) > 1e-6 ? 1 / ldz : 1e6;
+
+        const tx1 = (-obb.halfW - lox) * iLdx;
+        const tx2 = (obb.halfW - lox) * iLdx;
+        let tmin = Math.min(tx1, tx2);
+        let tmax = Math.max(tx1, tx2);
+
+        const ty1 = (obb.minY - oy) * invDy;
+        const ty2 = (obb.maxY - oy) * invDy;
+        tmin = Math.max(tmin, Math.min(ty1, ty2));
+        tmax = Math.min(tmax, Math.max(ty1, ty2));
+
+        const tz1 = (-obb.halfD - loz) * iLdz;
+        const tz2 = (obb.halfD - loz) * iLdz;
+        tmin = Math.max(tmin, Math.min(tz1, tz2));
+        tmax = Math.min(tmax, Math.max(tz1, tz2));
+
+        if (tmax >= tmin && tmin >= 0.08 && tmin < minHitDist) {
+          minHitDist = tmin;
+        }
+      }
+
       if (minHitDist < fullDist) {
         const safeDist = Math.max(1.35, minHitDist - 0.38);
         this.tmpCamDesired.copy(this.tmpCamPivot).addScaledVector(toCam, safeDist);
@@ -3717,6 +3779,20 @@ export class SchattenritterEngine {
             name: t('interact_wayshrine_name', { name: this.nearbyWayshrine.name }),
             actionVerb: t('interact_wayshrine_verb'),
             isStoryTarget: true,
+            screenX: p.x,
+            screenY: p.y,
+          };
+        }
+      } else if (this.nearbyDoor) {
+        this.tmpVecA.copy(this.nearbyDoor.interactPos);
+        this.tmpVecA.y += 1.35;
+        const p = this.projectToScreen(this.tmpVecA);
+        if (p.visible) {
+          nearbyInteract = {
+            id: this.nearbyDoor.id,
+            name: this.nearbyDoor.label,
+            actionVerb: this.nearbyDoor.isOpen ? t('interact_close_door') : t('interact_open_door'),
+            isStoryTarget: false,
             screenX: p.x,
             screenY: p.y,
           };
@@ -3928,6 +4004,7 @@ export class SchattenritterEngine {
       // 2. OBB-Collider: Dorf-Hütten, Brückengeländer, bemooste Felsen (Orange)
       const obbVerts: number[] = [];
       for (const obb of this.world.orientedColliders) {
+        if (obb.disabled) continue;
         const cosR = Math.cos(obb.rotY);
         const sinR = Math.sin(obb.rotY);
         const toW = (lx: number, y: number, lz: number): [number, number, number] => [

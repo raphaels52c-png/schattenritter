@@ -28,6 +28,7 @@ import type {
   FastTravelPoint,
   GraphicsQuality,
   HeightZone,
+  InteractiveDoor,
   InventoryItemId,
   KaelHutData,
   NPCData,
@@ -613,6 +614,8 @@ export function buildWorld(): WorldData {
   const colliders: BoxCollider[] = [];
   const trunkColliders: CylinderCollider[] = [];
   const orientedColliders: OrientedBoxCollider[] = [];
+  const doors: InteractiveDoor[] = [];
+  const villageHouseFootprints: { cx: number; cz: number; rotY: number; halfW: number; halfD: number }[] = [];
   const grassExclusions: THREE.Vector4[] = [];
   const heightZones: HeightZone[] = [];
   const walkableMeshes: THREE.Object3D[] = [];
@@ -2458,9 +2461,10 @@ export function buildWorld(): WorldData {
       [26.0, VILLAGE_Z + 20.5, -2.25, 4.7, 4.2],
     ];
 
-    // OBB-Collider + Baum-Aussparung + GPU-Gras-Aussparung sofort synchron für alle 11 neuen Dorf-Häuser (Haus A & Haus B) anlegen!
+    // 5 schmale Wand-OBBs + öffenbare Tür + leere Innenraum-HeightZone + Baum-/Gras-Aussparung für alle 11 Dorfhäuser!
     const plasterTints = [0xfffaf0, 0xf2e6d0, 0xe8e0d4, 0xf7eee0, 0xe4ddd0, 0xf0e2cc];
     const roofTints = [0xffffff, 0xb87762, 0x9fa8b4, 0xa8826a, 0x8e99a6, 0xc28a6b];
+    const villageDoorWoodMat = createAnimeToonMaterial({ color: 0x4b3522, roughness: 0.90 });
     const villageHouseSlotsA: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
     const villageHouseSlotsB: { x: number; z: number; ry: number; sx: number; sy: number; sz: number; idx: number }[] = [];
 
@@ -2472,45 +2476,154 @@ export function buildWorld(): WorldData {
       const sx = vw / baseW;
       const sz = vd / baseD;
       const sy = (sx + sz) * 0.5;
-      const approxWallH = (isA ? 7.71 : 7.23) * sy;
+      const gy = sampleTerrainMeshHeight(vx, vz);
+      const houseBaseY = gy - 0.12;
+      const halfW = vw * 0.5;
+      const halfD = vd * 0.5;
+      const wallT = 0.28;
+      const wallMinY = houseBaseY - 0.25;
+      const wallMaxY = houseBaseY + (isA ? 4.75 : 4.25) * sy;
 
-      // Hauptkörper-OBB exakt entlang der gedrehten Außenwand
-      orientedColliders.push({
-        cx: vx,
-        cz: vz,
-        halfW: (vw + 0.18) * 0.5,
-        halfD: (vd + 0.18) * 0.5,
-        rotY: vry,
-        minY: -0.25,
-        maxY: approxWallH + 0.4,
-      });
+      const doorLocalX = (isA ? -0.18 : 0.0) * sx;
+      const doorW = (isA ? 1.34 : 1.42) * sx;
+      const floorY = (isA ? 0.36 : 0.30) * sy;
+      const doorH = (isA ? 2.26 : 2.22) * sy;
+      const doorLeftX = doorLocalX - doorW * 0.5;
+      const doorRightX = doorLocalX + doorW * 0.5;
 
-      // Vorgelagerte Eingangsstufen (Haus A) bzw. Vordach-Pfosten & Stufen (Haus B) entlang lokaler +Z-Front
       const sinR = Math.sin(vry);
       const cosR = Math.cos(vry);
+      const toW = (lx: number, lz: number): [number, number] => [
+        vx + lx * cosR + lz * sinR,
+        vz - lx * sinR + lz * cosR,
+      ];
+      const pushLocalWallOBB = (
+        lx: number,
+        lz: number,
+        hw: number,
+        hd: number,
+        minY = wallMinY,
+        maxY = wallMaxY
+      ): OrientedBoxCollider => {
+        const [cx, cz] = toW(lx, lz);
+        const col: OrientedBoxCollider = { cx, cz, halfW: hw, halfD: hd, rotY: vry, minY, maxY };
+        orientedColliders.push(col);
+        return col;
+      };
+
+      // 1-3: Rückwand, linke Seitenwand, rechte Seitenwand
+      pushLocalWallOBB(0, -halfD + wallT * 0.5, halfW + 0.08, wallT * 0.5);
+      pushLocalWallOBB(-halfW + wallT * 0.5, 0, wallT * 0.5, halfD + 0.08);
+      pushLocalWallOBB(halfW - wallT * 0.5, 0, wallT * 0.5, halfD + 0.08);
+
+      // 4-5: Vorderwand links & rechts neben der Türöffnung
+      const frontLeftW = doorLeftX - (-halfW - 0.08);
+      if (frontLeftW > 0.08) {
+        pushLocalWallOBB(-halfW - 0.08 + frontLeftW * 0.5, halfD - wallT * 0.5, frontLeftW * 0.5, wallT * 0.5);
+      }
+      const frontRightW = (halfW + 0.08) - doorRightX;
+      if (frontRightW > 0.08) {
+        pushLocalWallOBB(doorRightX + frontRightW * 0.5, halfD - wallT * 0.5, frontRightW * 0.5, wallT * 0.5);
+      }
+
+      // Dynamischer Tür-Collider (standardmäßig geschlossen -> blockiert den Durchgang!)
+      const [doorCx, doorCz] = toW(doorLocalX, halfD - wallT * 0.5);
+      const doorCollider: OrientedBoxCollider = {
+        cx: doorCx,
+        cz: doorCz,
+        halfW: doorW * 0.5 + 0.06,
+        halfD: 0.20,
+        rotY: vry,
+        minY: houseBaseY + floorY - 0.25,
+        maxY: houseBaseY + floorY + doorH,
+        disabled: false,
+      };
+      orientedColliders.push(doorCollider);
+
+      // Scharnier-Holztür (am linken Türpfosten, schwingt nach innen entlang lokal -Z auf)
+      const [hingeX, hingeZ] = toW(doorLeftX, halfD - 0.12 * sz);
+      const doorWrapper = new THREE.Group();
+      doorWrapper.userData.noMerge = true;
+      doorWrapper.position.set(hingeX, houseBaseY + floorY, hingeZ);
+      doorWrapper.rotation.y = vry;
+
+      const houseDoorPivot = new THREE.Group();
+      houseDoorPivot.userData.noMerge = true;
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.09), villageDoorWoodMat);
+      leaf.position.set(doorW * 0.5, doorH * 0.5, 0);
+      houseDoorPivot.add(leaf);
+      for (const strapFrac of [0.22, 0.78]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.08, 0.09, 0.12), ironMat);
+        strap.position.set(doorW * 0.5, doorH * strapFrac, 0);
+        houseDoorPivot.add(strap);
+      }
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.20), ironMat);
+      handle.position.set(doorW - 0.16, doorH * 0.47, 0);
+      houseDoorPivot.add(handle);
+      doorWrapper.add(houseDoorPivot);
+      worldGroup.add(doorWrapper);
+
+      const [interactX, interactZ] = toW(doorLocalX, halfD + 0.15);
+      const doorObj: InteractiveDoor = {
+        id: `village_house_door_${idx}`,
+        label: t('interact_door_name'),
+        pivot: houseDoorPivot,
+        interactPos: new THREE.Vector3(interactX, houseBaseY + floorY, interactZ),
+        isOpen: false,
+        closedAngle: 0,
+        openAngle: 1.45,
+        currentAngle: 0,
+        targetAngle: 0,
+        collider: doorCollider,
+        setOpen: (open: boolean, immediate = false) => {
+          doorObj.isOpen = open;
+          doorObj.targetAngle = open ? doorObj.openAngle : doorObj.closedAngle;
+          if (immediate) {
+            doorObj.currentAngle = doorObj.targetAngle;
+            doorObj.pivot.rotation.y = doorObj.currentAngle;
+            doorObj.collider.disabled = Math.abs(doorObj.currentAngle - doorObj.closedAngle) > 0.55;
+          }
+        },
+      };
+      doors.push(doorObj);
+
+      // Begehbare Innenraum-Bodenhöhe + sanfte Rampe über die Eingangsstufen
+      const floorAbsY = houseBaseY + floorY;
+      const hzMargin = Math.hypot(halfW, halfD + 1.2 * sz) + 0.5;
+      heightZones.push({
+        minX: vx - hzMargin,
+        maxX: vx + hzMargin,
+        minZ: vz - hzMargin,
+        maxZ: vz + hzMargin,
+        getHeight: (x, z) => {
+          const ddx = x - vx;
+          const ddz = z - vz;
+          const lx = ddx * cosR - ddz * sinR;
+          const lz = ddx * sinR + ddz * cosR;
+          if (Math.abs(lx) <= halfW + 0.08 && Math.abs(lz) <= halfD + 0.08) {
+            return floorAbsY;
+          }
+          const rampLen = 0.95 * sz;
+          if (
+            Math.abs(lx - doorLocalX) <= doorW * 0.72 &&
+            lz > halfD + 0.08 &&
+            lz <= halfD + 0.08 + rampLen
+          ) {
+            const u = THREE.MathUtils.clamp((lz - (halfD + 0.08)) / rampLen, 0, 1);
+            return THREE.MathUtils.lerp(floorAbsY, gy, u);
+          }
+          return -999;
+        },
+      });
+      villageHouseFootprints.push({ cx: vx, cz: vz, rotY: vry, halfW, halfD });
+
+      // Bei Haus B: nur die 2 schmalen Vordach-Pfosten als Collider (Durchgang in die Tür frei!)
       if (isA) {
-        const stepOff = vd * 0.5 + 0.36 * sz;
-        orientedColliders.push({
-          cx: vx + sinR * stepOff,
-          cz: vz + cosR * stepOff,
-          halfW: 0.86 * sx,
-          halfD: 0.38 * sz,
-          rotY: vry,
-          minY: -0.2,
-          maxY: 0.55 * sy,
-        });
         villageHouseSlotsA.push({ x: vx, z: vz, ry: vry, sx, sy, sz, idx });
       } else {
-        const porchOff = vd * 0.5 + 0.6 * sz;
-        orientedColliders.push({
-          cx: vx + sinR * porchOff,
-          cz: vz + cosR * porchOff,
-          halfW: 1.15 * sx,
-          halfD: 0.62 * sz,
-          rotY: vry,
-          minY: -0.2,
-          maxY: 3.0 * sy,
-        });
+        for (const pSide of [-1, 1]) {
+          pushLocalWallOBB(pSide * 0.98 * sx, halfD + 1.08 * sz, 0.18 * sx, 0.18 * sz, houseBaseY - 0.2, houseBaseY + 2.7 * sy);
+        }
         villageHouseSlotsB.push({ x: vx, z: vz, ry: vry, sx, sy, sz, idx });
       }
 
@@ -2545,7 +2658,9 @@ export function buildWorld(): WorldData {
                 mat.metalness = 0.0;
                 mat.roughness = Math.max(0.85, mat.roughness ?? 0.9);
                 mat.side = THREE.FrontSide;
-                if (mname.includes('plaster')) {
+                if (mname.includes('interior')) {
+                  // Innenraum-Materialien ungetönt matt belassen
+                } else if (mname.includes('plaster')) {
                   mat.color.setHex(plasterHex);
                 } else if (mname.includes('roof')) {
                   mat.color.setHex(roofHex);
@@ -3079,6 +3194,40 @@ export function buildWorld(): WorldData {
       };
       setEra('kael');
 
+      const kaelDoorCollider: OrientedBoxCollider = {
+        cx: hutX,
+        cz: hutZ - 3.55,
+        halfW: 1.24,
+        halfD: 0.22,
+        rotY: 0,
+        minY: 0.08,
+        maxY: 2.75,
+        disabled: true,
+      };
+      orientedColliders.push(kaelDoorCollider);
+
+      const kaelDoor: InteractiveDoor = {
+        id: 'kael_hut_door',
+        label: t('interact_door_name'),
+        pivot: doorPivot,
+        interactPos: new THREE.Vector3(hutX, 0.08, hutZ - 3.55),
+        isOpen: true,
+        closedAngle: 0,
+        openAngle: -1.48,
+        currentAngle: -1.48,
+        targetAngle: -1.48,
+        collider: kaelDoorCollider,
+        setOpen: (open: boolean, immediate = false) => {
+          kaelDoor.isOpen = open;
+          kaelDoor.targetAngle = open ? kaelDoor.openAngle : kaelDoor.closedAngle;
+          kaelHut.doorOpen = open;
+          if (immediate) {
+            kaelHut.setDoorAngle(kaelDoor.targetAngle);
+          }
+        },
+      };
+      doors.push(kaelDoor);
+
       kaelHut = {
         center: new THREE.Vector3(hutX, 0.08, hutZ),
         interiorSpawn: new THREE.Vector3(hutX + 0.35, 0.08, hutZ + 0.45),
@@ -3095,6 +3244,10 @@ export function buildWorld(): WorldData {
         setDoorAngle: (radians: number) => {
           doorPivot.rotation.y = radians;
           kaelHut.doorOpen = Math.abs(radians) > 0.35;
+          kaelDoorCollider.disabled = Math.abs(radians) > 0.55;
+          kaelDoor.currentAngle = radians;
+          kaelDoor.targetAngle = radians;
+          kaelDoor.isOpen = kaelHut.doorOpen;
         },
         setDoorOpen: (open: boolean) => {
           kaelHut.setDoorAngle(open ? -1.48 : 0);
@@ -6165,6 +6318,16 @@ export function buildWorld(): WorldData {
 
   const getSurfaceType = (x: number, z: number): SurfaceType => {
     if (isInsideKaelHut(x, z)) return 'wood';
+    for (let i = 0; i < villageHouseFootprints.length; i++) {
+      const fp = villageHouseFootprints[i];
+      const dx = x - fp.cx;
+      const dz = z - fp.cz;
+      const cosR = Math.cos(fp.rotY);
+      const sinR = Math.sin(fp.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+      if (Math.abs(lx) <= fp.halfW && Math.abs(lz) <= fp.halfD) return 'wood';
+    }
     if (x > LAKE_CX + LAKE_R - 8.5 && x < LAKE_CX + LAKE_R + 3.5 && Math.abs(z - LAKE_CZ) < 2.3) return 'wood';
     const r = Math.hypot(x, z);
     if (r <= OUTER_WALL_R + 12) return 'stone';
@@ -6234,6 +6397,19 @@ export function buildWorld(): WorldData {
     const pz = playerPos ? playerPos.z : VILLAGE_Z;
     grassPlayerUniform.value.set(px, pz);
     grassFieldMesh.visible = pz > 375;
+
+    // 0A. Sanfte Schwenk-Animation & dynamische Hitbox aller Dorf- & Hüttentüren
+    if (dt > 0) {
+      const doorLerp = 1 - Math.exp(-dt * 9.5);
+      for (let i = 0; i < doors.length; i++) {
+        const d = doors[i];
+        if (Math.abs(d.targetAngle - d.currentAngle) > 0.002) {
+          d.currentAngle = THREE.MathUtils.lerp(d.currentAngle, d.targetAngle, doorLerp);
+          d.pivot.rotation.y = d.currentAngle;
+          d.collider.disabled = Math.abs(d.currentAngle - d.closedAngle) > 0.55;
+        }
+      }
+    }
 
     // 0. Animiertes Dorf-Lagerfeuer (Flammen-Planes, Funken-Partikel & PointLight-Distanz-Toggle < 45m)
     {
@@ -6548,6 +6724,7 @@ export function buildWorld(): WorldData {
     worldHalfExtent: WORLD_HALF,
     bossArenaRadius: 26.0,
     kaelHut,
+    doors,
     recruitmentPoster,
     barricade: destructibleBarricade,
     pickups: worldPickups,
