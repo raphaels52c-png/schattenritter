@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {
+  createAnimeToonMaterial,
+  createCampfireFlameTexture,
+  createCanalWaterMaterial,
+} from './animeShaders';
 import type { AudioManager, VoicePersona } from './audioManager';
 import {
-  createSculptedProfileGeometry,
+  createPlainIronSword,
   loadAnimatedNPCFromGLB,
   PlayerCharacterController,
+  resolveAssetUrl,
   type AnimatedNPCRig,
   type GLBCutscenePose,
 } from './characterSystem';
@@ -166,147 +172,102 @@ function disposeObjectTree(root: THREE.Object3D): void {
   geometries.forEach((geo) => geo.dispose());
 }
 
-function createAssassinBlade(isHeavy: boolean): THREE.Group {
-  const group = new THREE.Group();
-  const gripMat = createAnimeToonMaterial({ color: 0x1c1518, roughness: 0.8 });
-  const bladeMat = createAnimeToonMaterial({
-    color: 0x9aa4b4,
-    roughness: 0.28,
-    rimColor: 0xffe4e6,
-    rimStrength: 0.65,
-  });
-  const outlineMat = createOutlineMaterial(0x0c090e);
-
-  const grip = new THREE.Mesh(
-    createSculptedProfileGeometry(
-      [
-        { y: -0.14, rx: 0.02, rz: 0.02 },
-        { y: 0.07, rx: 0.018, rz: 0.018 },
-      ],
-      7
-    ),
-    gripMat
-  );
-  const guard = new THREE.Mesh(new THREE.BoxGeometry(isHeavy ? 0.2 : 0.15, 0.028, 0.036), bladeMat);
-  guard.position.y = 0.075;
-
-  const bladeGeo = createSculptedProfileGeometry(
-    [
-      { y: 0.09, rx: isHeavy ? 0.04 : 0.028, rz: 0.01 },
-      { y: 0.48, rx: isHeavy ? 0.036 : 0.025, rz: 0.009, oz: 0.022 },
-      { y: isHeavy ? 0.94 : 0.78, rx: 0.024, rz: 0.007, oz: 0.055 },
-      { y: isHeavy ? 1.1 : 0.92, rx: 0.003, rz: 0.002, oz: 0.085 },
-    ],
-    6
-  );
-  const blade = new THREE.Mesh(bladeGeo, bladeMat);
-  const out = new THREE.Mesh(bladeGeo, outlineMat);
-  out.scale.setScalar(1.05);
-  blade.add(out);
-  group.add(grip, guard, blade);
-  return group;
+interface CutsceneGlbPart {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  isFoliage: boolean;
 }
 
-function createRaiderHoodCloak(isHeavy: boolean): THREE.Group {
-  const group = new THREE.Group();
-  const cloakMat = createAnimeToonMaterial({
-    color: isHeavy ? 0x121017 : 0x18141e,
-    roughness: 0.94,
-    side: THREE.DoubleSide,
-  });
-  const mantle = new THREE.Mesh(
-    new THREE.ConeGeometry(isHeavy ? 0.42 : 0.36, isHeavy ? 1.15 : 1.02, 8, 1, true),
-    cloakMat
-  );
-  mantle.position.set(0, 1.05, -0.05);
-  mantle.scale.set(1.12, 1.0, 0.86);
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(isHeavy ? 0.21 : 0.19, 10, 8), cloakMat);
-  hood.position.set(0, isHeavy ? 1.72 : 1.59, -0.02);
-  hood.scale.set(0.95, 1.12, 1.08);
-  group.add(mantle, hood);
-  return group;
-}
+const cutsceneGlbCache = new Map<string, Promise<GLTF | null>>();
+let sharedCutsceneGlbLoader: GLTFLoader | null = null;
 
-function createHandheldLantern(): THREE.Group {
-  const group = new THREE.Group();
-  const ironMat = createAnimeToonMaterial({ color: 0x26262e, roughness: 0.65 });
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
-
-  const bail = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.01, 6, 12, Math.PI), ironMat);
-  bail.position.y = 0.02;
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 6), ironMat);
-  cap.position.y = -0.04;
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.14, 6), glowMat);
-  core.position.y = -0.13;
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.035, 6), ironMat);
-  base.position.y = -0.21;
-
-  group.add(bail, cap, core, base);
-  return group;
-}
-
-function createRiverWaterTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 256, 0);
-  grad.addColorStop(0.0, '#0a1922');
-  grad.addColorStop(0.38, '#132a36');
-  grad.addColorStop(0.68, '#17313d');
-  grad.addColorStop(1.0, '#0c1f29');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Subtle muted wave ripples (no bright cyan speed streaks!)
-  for (let i = 0; i < 40; i++) {
-    const x = (i * 53 + 17) % 256;
-    const y = (i * 61) % 256;
-    const rx = 20 + (i % 4) * 10;
-    const ry = 6 + (i % 3) * 4;
-    const alpha = 0.08 + (i % 3) * 0.035;
-    ctx.fillStyle = i % 2 === 0 ? `rgba(72, 108, 124, ${alpha})` : `rgba(28, 54, 66, ${alpha + 0.06})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
+function getCutsceneGlbLoader(): GLTFLoader {
+  if (!sharedCutsceneGlbLoader) {
+    sharedCutsceneGlbLoader = new GLTFLoader();
   }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.5, 4.0);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return sharedCutsceneGlbLoader;
 }
 
-function createRiverFoamTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 256);
-
-  for (let i = 0; i < 30; i++) {
-    const cx = 64 + Math.sin(i * 1.9) * 26;
-    const cy = (i * 27) % 256;
-    const rx = 16 + (i % 4) * 7;
-    const ry = 20 + (i % 3) * 10;
-    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, ry);
-    g.addColorStop(0, 'rgba(220, 232, 238, 0.42)');
-    g.addColorStop(0.6, 'rgba(182, 204, 214, 0.14)');
-    g.addColorStop(1, 'rgba(182, 204, 214, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
+function loadCutsceneGlbParts(
+  relativePath: string,
+  opts?: { tintHex?: number; tintStrength?: number; doubleSideAll?: boolean }
+): Promise<CutsceneGlbPart[]> {
+  const url = resolveAssetUrl(relativePath);
+  let tplPromise = cutsceneGlbCache.get(url);
+  if (!tplPromise) {
+    tplPromise = new Promise<GLTF | null>((resolve) => {
+      getCutsceneGlbLoader().load(
+        url,
+        (gltf) => resolve(gltf),
+        undefined,
+        (err) => {
+          console.warn(`[Cutscene GLB] Failed to load "${url}":`, err);
+          resolve(null);
+        }
+      );
+    });
+    cutsceneGlbCache.set(url, tplPromise);
   }
+  return tplPromise.then((gltf) => {
+    if (!gltf) return [];
+    gltf.scene.updateMatrixWorld(true);
+    const parts: CutsceneGlbPart[] = [];
+    const tintAmt = opts?.tintStrength ?? 0;
+    const tintColor = opts?.tintHex !== undefined ? new THREE.Color(opts.tintHex) : null;
+    gltf.scene.traverse((obj) => {
+      const srcMesh = obj as THREE.Mesh;
+      if (!srcMesh.isMesh || !srcMesh.geometry) return;
+      const geo = srcMesh.geometry.clone();
+      geo.applyMatrix4(srcMesh.matrixWorld);
+      const rawMat = Array.isArray(srcMesh.material) ? srcMesh.material[0] : srcMesh.material;
+      const mat = rawMat ? rawMat.clone() : new THREE.MeshStandardMaterial({ color: 0x6b6b6b });
+      const matName = (mat.name || '').toLowerCase();
+      const isFoliage =
+        matName.includes('foliage') ||
+        matName.includes('leaf') ||
+        matName.includes('pine') ||
+        matName.includes('bush') ||
+        (mat instanceof THREE.MeshStandardMaterial && mat.alphaTest > 0);
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.metalness = 0.0;
+        mat.roughness = Math.max(mat.roughness ?? 0.9, isFoliage ? 0.85 : 0.88);
+        mat.envMapIntensity = 0.42;
+        if (tintColor && tintAmt > 0) {
+          mat.color.lerp(tintColor, tintAmt);
+        }
+        if (isFoliage) {
+          mat.alphaTest = 0.5;
+          mat.transparent = false;
+          mat.depthWrite = true;
+          mat.side = THREE.DoubleSide;
+        } else {
+          mat.side = opts?.doubleSideAll ? THREE.DoubleSide : THREE.FrontSide;
+        }
+        mat.needsUpdate = true;
+      }
+      parts.push({ geo, mat, isFoliage });
+    });
+    return parts;
+  });
+}
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 5);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function addInstancedGlbToGroup(
+  parent: THREE.Group,
+  parts: CutsceneGlbPart[],
+  matrices: THREE.Matrix4[]
+): void {
+  if (matrices.length === 0) return;
+  for (const part of parts) {
+    const inst = new THREE.InstancedMesh(part.geo, part.mat, matrices.length);
+    for (let i = 0; i < matrices.length; i++) {
+      inst.setMatrixAt(i, matrices[i]!);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    parent.add(inst);
+  }
 }
 
 function createGravelBankTexture(): THREE.CanvasTexture {
@@ -356,13 +317,13 @@ export class CutsceneDirector {
   private nightmareCabLeftPivot: THREE.Group | null = null;
   private nightmareCabRightPivot: THREE.Group | null = null;
   private nightmareBloodMat: THREE.MeshBasicMaterial | null = null;
-  private readonly nightmareCabPos = new THREE.Vector3(NIGHTMARE_CENTER.x - 0.2, 0.08, NIGHTMARE_CENTER.z + 2.74);
-  private readonly nightmareHearthPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 2.95, 1.15, NIGHTMARE_CENTER.z - 0.35);
+  private nightmareFlamePlanes: THREE.Mesh[] = [];
+  private readonly nightmareCabPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 0.15, 0.08, NIGHTMARE_CENTER.z + 2.32);
+  private readonly nightmareHearthPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 2.85, 0.85, NIGHTMARE_CENTER.z - 0.25);
 
   // Isolated River Rescue Diorama (created on startRiverFlashback, fully disposed on cleanup!)
   private riverGroup: THREE.Group | null = null;
-  private riverWaterTex: THREE.CanvasTexture | null = null;
-  private riverFoamTex: THREE.CanvasTexture | null = null;
+  private riverWaterTime: { value: number } | null = null;
   private riverLanternLight: THREE.PointLight | null = null;
   private riverMoonLight: THREE.PointLight | null = null;
 
@@ -371,10 +332,8 @@ export class CutsceneDirector {
   private stormDoorLight: THREE.PointLight | null = null;
   private lanternLight: THREE.PointLight | null = null;
 
-  // Temporary 3D blade flash & wood splinter FX inside nightmare cottage
+  // Temporary 3D spark & wood splinter FX inside nightmare cottage (no flat 2D ring!)
   private cutsceneFxGroup: THREE.Group | null = null;
-  private bladeFlashMesh: THREE.Mesh | null = null;
-  private bladeFlashMat: THREE.MeshBasicMaterial | null = null;
   private bladeSparks: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
   private bladeBurstAge = 999;
 
@@ -506,21 +465,16 @@ export class CutsceneDirector {
     const nx = NIGHTMARE_CENTER.x;
     const nz = NIGHTMARE_CENTER.z;
     const root = new THREE.Group();
+    this.nightmareGroup = root;
+    this.nightmareFlamePlanes = [];
 
     const groundMat = createAnimeToonMaterial({ color: 0x2c3629, roughness: 0.96, side: THREE.DoubleSide });
-    const hillMat = createAnimeToonMaterial({ color: 0x222b23, roughness: 0.96 });
-    const trunkMat = createAnimeToonMaterial({ color: 0x3b2c22, roughness: 0.94 });
-    const pineMat = createAnimeToonMaterial({ color: 0x1a2c24, roughness: 0.92 });
     const woodMat = createAnimeToonMaterial({ color: 0x6b5038, roughness: 0.9, side: THREE.DoubleSide });
     const darkTimberMat = createAnimeToonMaterial({ color: 0x3d2d20, roughness: 0.92, side: THREE.DoubleSide });
-    const roofMat = createAnimeToonMaterial({ color: 0x2a211c, roughness: 0.94, side: THREE.DoubleSide });
     const stoneMat = createAnimeToonMaterial({ color: 0x52525b, roughness: 0.92 });
     const ironMat = createAnimeToonMaterial({ color: 0x27272e, roughness: 0.72 });
     const rugMat = createAnimeToonMaterial({ color: 0x5f2726, roughness: 0.95 });
     const quiltMat = createAnimeToonMaterial({ color: 0x4d2c31, roughness: 0.94 });
-    const candleMat = createAnimeToonMaterial({ color: 0xeadec6, roughness: 0.85 });
-    const flameOuterMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
-    const flameInnerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
 
     // 1. Dark valley ground
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), groundMat);
@@ -529,127 +483,162 @@ export class CutsceneDirector {
     ground.receiveShadow = true;
     root.add(ground);
 
-    // 2. Surrounding hill mounds
-    const hillGeo = new THREE.ConeGeometry(1, 1, 7);
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2 + 0.15;
-      const dist = 34 + (i % 3) * 8;
-      const mound = new THREE.Mesh(hillGeo, hillMat);
-      const radius = 14 + (i % 4) * 3.5;
-      const height = 9 + (i % 3) * 5;
-      mound.scale.set(radius, height, radius);
-      mound.position.set(nx + Math.cos(ang) * dist, height * 0.42, nz + Math.sin(ang) * dist);
-      root.add(mound);
-    }
-
-    // 3. Dark valley pine ring (keep front yard & treeline approach corridor open!)
-    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 2.8, 6);
-    const coneLowGeo = new THREE.ConeGeometry(2.15, 4.4, 6);
-    const coneHighGeo = new THREE.ConeGeometry(1.55, 3.6, 6);
-    for (let i = 0; i < 38; i++) {
-      const ang = (i / 38) * Math.PI * 2 + Math.sin(i * 3.1) * 0.08;
-      const dist = 13.5 + ((i * 7) % 19);
-      const tx = nx + Math.cos(ang) * dist;
-      const tz = nz + Math.sin(ang) * dist;
-      if (Math.hypot(tx - nx, tz - nz) < 11.2) continue;
-      if (Math.abs(tx - nx) < 5.2 && tz >= nz - 18 && tz <= nz - 4) continue;
-      const sc = 0.85 + (i % 4) * 0.22;
-      const tree = new THREE.Group();
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 1.4;
-      const tier1 = new THREE.Mesh(coneLowGeo, pineMat);
-      tier1.position.y = 3.9;
-      const tier2 = new THREE.Mesh(coneHighGeo, pineMat);
-      tier2.position.y = 6.2;
-      tree.add(trunk, tier1, tier2);
-      tree.position.set(tx, 0, tz);
-      tree.scale.setScalar(sc);
-      tree.rotation.y = i * 1.1;
-      root.add(tree);
-    }
-
-    // 4. Lightweight cottage shell (8.4 x 3.6 x 7.2) with north doorway opening (2.3 x 2.6)
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
-    floor.position.set(nx, 0.0, nz);
-    floor.receiveShadow = true;
-    root.add(floor);
-
-    const stoop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.08, 1.6), darkTimberMat);
-    stoop.position.set(nx, 0.04, nz - 4.2);
-    root.add(stoop);
-
-    // West, East, South walls
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 7.2), woodMat);
-    westWall.position.set(nx - 4.1, 1.88, nz);
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.6, 7.2), woodMat);
-    eastWall.position.set(nx + 4.1, 1.88, nz);
-    const southWall = new THREE.Mesh(new THREE.BoxGeometry(8.48, 3.6, 0.28), woodMat);
-    southWall.position.set(nx, 1.88, nz + 3.55);
-    // North wall left/right + lintel around door opening (-1.15 .. +1.15, top 2.68)
-    const northWallL = new THREE.Mesh(new THREE.BoxGeometry(3.05, 3.6, 0.28), woodMat);
-    northWallL.position.set(nx - 2.68, 1.88, nz - 3.55);
-    const northWallR = new THREE.Mesh(new THREE.BoxGeometry(3.05, 3.6, 0.28), woodMat);
-    northWallR.position.set(nx + 2.68, 1.88, nz - 3.55);
-    const northLintel = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.02, 0.3), darkTimberMat);
-    northLintel.position.set(nx, 3.17, nz - 3.55);
-    root.add(westWall, eastWall, southWall, northWallL, northWallR, northLintel);
-
-    // Corner beams for silhouette framing
-    for (const sx of [-4.08, 4.08]) {
-      for (const sz of [-3.52, 3.52]) {
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.7, 0.32), darkTimberMat);
-        beam.position.set(nx + sx, 1.9, nz + sz);
-        root.add(beam);
+    // 2. Real medieval house GLB (medieval_house_a.glb: native W=5.5, D=4.8, floorY=0.36, doorLocalX=-0.18, doorW=1.34, doorH=2.26)
+    // Scaled (1.35, 1.25, 1.35) -> W=7.42, D=6.48, floorY=0.08m exact at y=-0.37, rotated PI so doorway faces North (-Z)
+    void loadCutsceneGlbParts('assets/models/medieval_house_a.glb', {
+      tintHex: 0xc9bfb0,
+      tintStrength: 0.28,
+      doubleSideAll: true,
+    }).then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const houseGroup = new THREE.Group();
+      for (const p of parts) {
+        const m = new THREE.Mesh(p.geo, p.mat);
+        m.castShadow = false;
+        m.receiveShadow = true;
+        houseGroup.add(m);
       }
-    }
+      houseGroup.scale.set(1.35, 1.25, 1.35);
+      houseGroup.position.set(nx, -0.37, nz);
+      houseGroup.rotation.y = Math.PI;
+      root.add(houseGroup);
+    });
 
-    // Properly constructed solid ceiling + triangular gables + pitched roof (zero winding/skew artifacts!)
-    const ceilingSlab = new THREE.Mesh(new THREE.BoxGeometry(8.25, 0.14, 7.1), darkTimberMat);
-    ceilingSlab.position.set(nx, 3.62, nz);
-    root.add(ceilingSlab);
+    // Subtle wooden interior floor backing so seams stay dark
+    const floorBacking = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.08, 6.2), darkTimberMat);
+    floorBacking.position.set(nx, 0.04, nz);
+    root.add(floorBacking);
 
-    const gableShape = new THREE.Shape();
-    gableShape.moveTo(-4.25, 0);
-    gableShape.lineTo(4.25, 0);
-    gableShape.lineTo(0, 2.05);
-    gableShape.closePath();
-    const gableGeo = new THREE.ShapeGeometry(gableShape);
-    const gableN = new THREE.Mesh(gableGeo, darkTimberMat);
-    gableN.position.set(nx, 3.65, nz - 3.55);
-    const gableS = new THREE.Mesh(gableGeo, darkTimberMat);
-    gableS.position.set(nx, 3.65, nz + 3.55);
-    root.add(gableN, gableS);
-
-    const roofPitch = Math.atan2(2.05, 4.2);
-    const roofL = new THREE.Mesh(new THREE.BoxGeometry(4.95, 0.22, 8.2), roofMat);
-    roofL.position.set(nx - 2.15, 4.68, nz);
-    roofL.rotation.z = roofPitch;
-    const roofR = new THREE.Mesh(new THREE.BoxGeometry(4.95, 0.22, 8.2), roofMat);
-    roofR.position.set(nx + 2.15, 4.68, nz);
-    roofR.rotation.z = -roofPitch;
-    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 8.3), darkTimberMat);
-    ridgeBeam.position.set(nx, 5.7, nz);
-    root.add(roofL, roofR, ridgeBeam);
-
-    // Hinged cottage door (opens inward toward +Z)
+    // Hinged cottage door mounted at the real doorway jamb of medieval_house_a.glb
     const doorPivot = new THREE.Group();
-    doorPivot.position.set(nx - 1.14, 0.08, nz - 3.4);
-    const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.26, 2.55, 0.1), darkTimberMat);
-    doorLeaf.position.set(1.13, 1.275, -0.05);
+    doorPivot.position.set(nx - 0.66, 0.08, nz - 3.12);
+    const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(1.81, 2.76, 0.09), darkTimberMat);
+    doorLeaf.position.set(0.905, 1.38, -0.045);
     doorPivot.add(doorLeaf);
-    for (const barY of [0.55, 1.95]) {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.12, 0.13), ironMat);
-      strap.position.set(1.13, barY, -0.05);
+    for (const barY of [0.6, 2.1]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.1, 0.12), ironMat);
+      strap.position.set(0.905, barY, -0.045);
       doorPivot.add(strap);
     }
     root.add(doorPivot);
     this.nightmareDoorPivot = doorPivot;
 
-    // South-wall double-door wooden cabinet (clear view toward center & north door!)
+    // 3. Real exterior nature GLBs (pine_tree, oak_tree, forest_bush, mossy_rock — ZERO cone/dodecahedron dummies!)
+    const dummy = new THREE.Object3D();
+    const pineMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 32; i++) {
+      const ang = (i / 32) * Math.PI * 2 + Math.sin(i * 3.1) * 0.08;
+      const dist = 12.5 + ((i * 7) % 17);
+      const tx = nx + Math.cos(ang) * dist;
+      const tz = nz + Math.sin(ang) * dist;
+      if (Math.hypot(tx - nx, tz - nz) < 10.6) continue;
+      if (Math.abs(tx - nx) < 5.0 && tz >= nz - 19 && tz <= nz - 3.5) continue;
+      const sc = 1.05 + (i % 4) * 0.22;
+      dummy.position.set(tx, -0.14 * sc, tz);
+      dummy.rotation.set(Math.sin(i * 2.1) * 0.04, i * 1.37, Math.cos(i * 1.7) * 0.04);
+      dummy.scale.set(sc * 1.15, sc * 1.25, sc * 1.15);
+      dummy.updateMatrix();
+      pineMatrices.push(dummy.matrix.clone());
+    }
+    void loadCutsceneGlbParts('assets/models/pine_tree.glb', { tintHex: 0x3b4844, tintStrength: 0.28 }).then((parts) => {
+      if (this.nightmareGroup === root) addInstancedGlbToGroup(root, parts, pineMatrices);
+    });
+
+    const oakMatrices: THREE.Matrix4[] = [];
+    for (const [ox, oz, sc] of [
+      [nx - 10.8, nz - 7.5, 1.05],
+      [nx + 10.4, nz - 8.2, 1.12],
+      [nx - 12.2, nz + 6.4, 1.18],
+      [nx + 11.6, nz + 7.2, 1.08],
+      [nx - 6.8, nz + 12.5, 1.15],
+      [nx + 7.2, nz + 13.1, 1.1],
+    ] as [number, number, number][]) {
+      dummy.position.set(ox, -0.14 * sc, oz);
+      dummy.rotation.set(0, ox * 0.4, 0);
+      dummy.scale.setScalar(sc);
+      dummy.updateMatrix();
+      oakMatrices.push(dummy.matrix.clone());
+    }
+    void loadCutsceneGlbParts('assets/models/oak_tree.glb', { tintHex: 0x454f3f, tintStrength: 0.25 }).then((parts) => {
+      if (this.nightmareGroup === root) addInstancedGlbToGroup(root, parts, oakMatrices);
+    });
+
+    const bushMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2 + 0.2;
+      const dist = 7.2 + (i % 4) * 2.2;
+      const bx = nx + Math.cos(ang) * dist;
+      const bz = nz + Math.sin(ang) * dist;
+      if (Math.abs(bx - nx) < 3.6 && bz >= nz - 14 && bz <= nz - 3.2) continue;
+      const sc = 0.85 + (i % 3) * 0.2;
+      dummy.position.set(bx, -0.12, bz);
+      dummy.rotation.set(0, i * 2.13, 0);
+      dummy.scale.set(sc, sc * 0.88, sc);
+      dummy.updateMatrix();
+      bushMatrices.push(dummy.matrix.clone());
+    }
+    void loadCutsceneGlbParts('assets/models/forest_bush.glb', { tintHex: 0x3f4739, tintStrength: 0.26 }).then((parts) => {
+      if (this.nightmareGroup === root) addInstancedGlbToGroup(root, parts, bushMatrices);
+    });
+
+    const rockMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + 0.45;
+      const dist = 8.4 + (i % 3) * 3.1;
+      const rx = nx + Math.cos(ang) * dist;
+      const rz = nz + Math.sin(ang) * dist;
+      if (Math.abs(rx - nx) < 3.2 && rz >= nz - 14 && rz <= nz - 3.2) continue;
+      const sc = 0.85 + (i % 4) * 0.35;
+      dummy.position.set(rx, -0.2 * sc, rz);
+      dummy.rotation.set(Math.sin(i) * 0.1, i * 1.4, Math.cos(i) * 0.1);
+      dummy.scale.set(sc * 1.1, sc, sc);
+      dummy.updateMatrix();
+      rockMatrices.push(dummy.matrix.clone());
+    }
+    void loadCutsceneGlbParts('assets/models/mossy_rock.glb', { tintHex: 0x52575e, tintStrength: 0.25 }).then((parts) => {
+      if (this.nightmareGroup === root) addInstancedGlbToGroup(root, parts, rockMatrices);
+    });
+
+    // 4. Real interior GLB props (medieval_table, iron_lantern, wooden_barrel, wooden_chest)
+    void loadCutsceneGlbParts('assets/models/medieval_table.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) g.add(new THREE.Mesh(p.geo, p.mat));
+      g.position.set(nx - 2.35, 0.08, nz - 0.35);
+      g.scale.set(1.4, 2.5, 2.0);
+      root.add(g);
+    });
+    void loadCutsceneGlbParts('assets/models/iron_lantern.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) g.add(new THREE.Mesh(p.geo, p.mat));
+      g.position.set(nx - 2.25, 0.88, nz - 0.35);
+      g.scale.setScalar(0.34);
+      root.add(g);
+    });
+    void loadCutsceneGlbParts('assets/models/wooden_barrel.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) g.add(new THREE.Mesh(p.geo, p.mat));
+      g.position.set(nx - 2.45, 0.08, nz + 1.45);
+      g.scale.setScalar(0.95);
+      root.add(g);
+    });
+    void loadCutsceneGlbParts('assets/models/wooden_chest.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) g.add(new THREE.Mesh(p.geo, p.mat));
+      g.position.set(nx + 2.35, 0.08, nz + 1.95);
+      g.rotation.y = -Math.PI * 0.5;
+      g.scale.setScalar(0.92);
+      root.add(g);
+    });
+
+    // TEMP PLACEHOLDER (Phase 2: wooden_cabinet.glb)
     const cabPos = this.nightmareCabPos;
     const cabW = 1.48;
-    const cabH = 2.1;
-    const cabD = 0.9;
+    const cabH = 2.06;
+    const cabD = 0.86;
     const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.1), darkTimberMat);
     cabBack.position.set(cabPos.x, cabPos.y + cabH / 2, cabPos.z + cabD / 2 - 0.04);
     const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.08, 0.12, cabD + 0.06), darkTimberMat);
@@ -668,7 +657,7 @@ export class CutsceneDirector {
     const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
     cabDoorL.position.set(0.325, cabH / 2, 0);
     const cabHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-    cabHandleL.position.set(0.58, 1.05, -0.02);
+    cabHandleL.position.set(0.58, 1.02, -0.02);
     cabLeftPivot.add(cabDoorL, cabHandleL);
     root.add(cabLeftPivot);
     this.nightmareCabLeftPivot = cabLeftPivot;
@@ -678,49 +667,48 @@ export class CutsceneDirector {
     const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
     cabDoorR.position.set(-0.325, cabH / 2, 0);
     const cabHandleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-    cabHandleR.position.set(-0.58, 1.05, -0.02);
+    cabHandleR.position.set(-0.58, 1.02, -0.02);
     cabRightPivot.add(cabDoorR, cabHandleR);
     root.add(cabRightPivot);
     this.nightmareCabRightPivot = cabRightPivot;
 
-    // Stone hearth on East wall
-    const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.24, 1.95), stoneMat);
-    hearthBase.position.set(nx + 3.48, 0.2, nz - 0.35);
-    const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.5, 1.65), stoneMat);
-    hearthHood.position.set(nx + 3.58, 2.45, nz - 0.35);
-    for (const zSide of [-0.68, 0.68]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.36), stoneMat);
-      pillar.position.set(nx + 3.55, 0.82, nz - 0.35 + zSide);
-      root.add(pillar);
-    }
-    const fireOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.65, 6), flameOuterMat);
-    fireOuter.position.set(nx + 3.38, 0.62, nz - 0.35);
-    const fireInner = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), flameInnerMat);
-    fireInner.position.set(nx + 3.36, 0.56, nz - 0.35);
-    root.add(hearthBase, hearthHood, fireOuter, fireInner);
+    // TEMP PLACEHOLDER (Phase 2: stone_hearth.glb) — REAL animated flame planes inside!
+    const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 1.75), stoneMat);
+    hearthBase.position.set(nx + 3.05, 0.2, nz - 0.25);
+    const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.3, 1.45), stoneMat);
+    hearthHood.position.set(nx + 3.15, 2.35, nz - 0.25);
+    root.add(hearthBase, hearthHood);
 
-    // Simple silhouette props: center rug, West table + candle, SE bed
-    const rug = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.025, 2.6), rugMat);
-    rug.position.set(nx, 0.095, nz - 0.25);
-    const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 1.75), woodMat);
-    tableTop.position.set(nx - 2.95, 0.86, nz - 0.45);
-    root.add(rug, tableTop);
-    for (const lx of [-0.4, 0.4]) {
-      for (const lz of [-0.72, 0.72]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.09), darkTimberMat);
-        leg.position.set(nx - 2.95 + lx, 0.46, nz - 0.45 + lz);
-        root.add(leg);
-      }
+    const flameTex = createCampfireFlameTexture();
+    const flameGeo = new THREE.PlaneGeometry(0.92, 1.18);
+    flameGeo.translate(0, 0.52, 0);
+    const flamesGroup = new THREE.Group();
+    flamesGroup.position.set(nx + 2.95, 0.28, nz - 0.25);
+    for (let k = 0; k < 3; k++) {
+      const fMat = new THREE.MeshBasicMaterial({
+        map: flameTex,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const plane = new THREE.Mesh(flameGeo, fMat);
+      plane.rotation.y = (k / 3) * Math.PI;
+      plane.renderOrder = 5;
+      flamesGroup.add(plane);
+      this.nightmareFlamePlanes.push(plane);
     }
-    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 7), candleMat);
-    candle.position.set(nx - 2.85, 1.0, nz - 0.4);
-    const candleFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), flameInnerMat);
-    candleFlame.position.set(nx - 2.85, 1.13, nz - 0.4);
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.36, 2.1), darkTimberMat);
-    bed.position.set(nx + 2.65, 0.26, nz + 2.2);
-    const quilt = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.14, 1.9), quiltMat);
-    quilt.position.set(nx + 2.65, 0.48, nz + 2.2);
-    root.add(candle, candleFlame, bed, quilt);
+    root.add(flamesGroup);
+
+    // TEMP PLACEHOLDER (Phase 2: wooden_bed.glb)
+    const rug = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.025, 2.2), rugMat);
+    rug.position.set(nx, 0.095, nz - 0.25);
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 1.9), darkTimberMat);
+    bed.position.set(nx + 2.45, 0.25, nz - 1.9);
+    const quilt = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.72), quiltMat);
+    quilt.position.set(nx + 2.45, 0.45, nz - 1.9);
+    root.add(rug, bed, quilt);
 
     // Subtle dark burgundy floor pools beneath parents (faded in only after collapse — no bright red!)
     const bloodMat = new THREE.MeshBasicMaterial({
@@ -729,18 +717,17 @@ export class CutsceneDirector {
       opacity: 0,
       depthWrite: false,
     });
-    const poolA = new THREE.Mesh(new THREE.CircleGeometry(0.68, 18), bloodMat);
+    const poolA = new THREE.Mesh(new THREE.CircleGeometry(0.66, 18), bloodMat);
     poolA.rotation.x = -Math.PI / 2;
     poolA.position.set(nx + 0.62, 0.105, nz - 0.85);
-    poolA.scale.set(1.18, 0.88, 1);
-    const poolB = new THREE.Mesh(new THREE.CircleGeometry(0.62, 18), bloodMat);
+    poolA.scale.set(1.15, 0.86, 1);
+    const poolB = new THREE.Mesh(new THREE.CircleGeometry(0.6, 18), bloodMat);
     poolB.rotation.x = -Math.PI / 2;
     poolB.position.set(nx - 0.62, 0.105, nz - 0.72);
-    poolB.scale.set(0.95, 1.2, 1);
+    poolB.scale.set(0.95, 1.18, 1);
     root.add(poolA, poolB);
     this.nightmareBloodMat = bloodMat;
 
-    this.nightmareGroup = root;
     this.scene.add(root);
   }
 
@@ -762,10 +749,11 @@ export class CutsceneDirector {
     this.nightmareCabLeftPivot = null;
     this.nightmareCabRightPivot = null;
     this.nightmareBloodMat = null;
+    this.nightmareFlamePlanes = [];
   }
 
   // ---------------------------------------------------------------------------
-  // ISOLATED RIVER RESCUE DIORAMA (-400, 0, 1600) — SCULPTED SOLID TERRAIN!
+  // ISOLATED RIVER RESCUE DIORAMA (-400, 0, 1600) — REAL WATER SHADER & GLBs!
   // ---------------------------------------------------------------------------
 
   private buildRiverDiorama(): void {
@@ -773,31 +761,15 @@ export class CutsceneDirector {
     const rx = RIVER_CENTER.x;
     const rz = RIVER_CENTER.z;
     const root = new THREE.Group();
+    this.riverGroup = root;
 
-    const waterTex = createRiverWaterTexture();
-    const foamTex = createRiverFoamTexture();
     const gravelTex = createGravelBankTexture();
-    this.riverWaterTex = waterTex;
-    this.riverFoamTex = foamTex;
-
-    const waterMat = new THREE.MeshBasicMaterial({ map: waterTex, side: THREE.DoubleSide });
-    const foamMat = new THREE.MeshBasicMaterial({
-      map: foamTex,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
     const bankMat = createAnimeToonMaterial({
       color: 0xffffff,
       map: gravelTex,
       roughness: 0.96,
       side: THREE.DoubleSide,
     });
-    const rockMat = createAnimeToonMaterial({ color: 0x3b434d, roughness: 0.92 });
-    const reedMat = createAnimeToonMaterial({ color: 0x3c4d3a, roughness: 0.94 });
-    const trunkMat = createAnimeToonMaterial({ color: 0x30251e, roughness: 0.95 });
-    const pineMat = createAnimeToonMaterial({ color: 0x162428, roughness: 0.92 });
 
     // 1. Sculpted terrain spanning BOTH riverbanks (rotated ONLY -Math.PI/2 around X -> rock-solid visible ground!)
     const terrainGeo = new THREE.PlaneGeometry(70, 90, 32, 32);
@@ -814,72 +786,74 @@ export class CutsceneDirector {
     terrainMesh.receiveShadow = true;
     root.add(terrainMesh);
 
-    // 2. Dark muted flowing river surface at y = -0.05
-    const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 90), waterMat);
+    // 2. Real animated river shader (createCanalWaterMaterial tuned for calm misty twilight river!)
+    const waterBundle = createCanalWaterMaterial(0, 42);
+    const u = waterBundle.material.uniforms;
+    (u.uDeepColor.value as THREE.Color).setHex(0x0b1c26);
+    (u.uShallowColor.value as THREE.Color).setHex(0x183747);
+    (u.uSkyReflectColor.value as THREE.Color).setHex(0x3b5870);
+    (u.uSunColor.value as THREE.Color).setHex(0x8fb5d4);
+    waterBundle.material.side = THREE.DoubleSide;
+    this.riverWaterTime = waterBundle.timeUniform;
+
+    const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 90), waterBundle.material);
     riverPlane.rotation.x = -Math.PI / 2;
     riverPlane.position.set(rx - 4.8, -0.05, rz);
     root.add(riverPlane);
 
-    // 3. Subtle foaming edge right along the east wet gravel shore
-    const foamPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 84), foamMat);
-    foamPlane.rotation.x = -Math.PI / 2;
-    foamPlane.position.set(rx + 2.05, -0.02, rz);
-    root.add(foamPlane);
-
-    // 4. Wet river boulders (embedded slightly -0.08 so ZERO floating!)
-    const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
+    // 3. Real GLB boulders, pines & shore bushes (NO Dodecahedrons, NO primitive cones, NO reed sticks!)
+    const dummy = new THREE.Object3D();
+    const rockMatrices: THREE.Matrix4[] = [];
     for (let i = 0; i < 24; i++) {
       const isStream = i < 6;
       const px = isStream
         ? rx - 6.2 + (i % 3) * 2.5 + Math.sin(i * 1.8) * 0.4
         : rx + 1.8 + (i % 5) * 1.15 + Math.sin(i * 2.1) * 0.35;
       const pz = isStream ? rz - 10 + i * 3.1 : rz - 18 + (i - 6) * 2.1;
-      const s = isStream ? 0.85 + (i % 3) * 0.3 : 0.55 + (i % 4) * 0.25;
-      const baseY = isStream ? -0.06 : getRiverBankHeight(px, pz) - 0.08;
-      const rock = new THREE.Mesh(rockGeo, rockMat);
-      rock.scale.set(s * 1.25, s * 0.65, s);
-      rock.position.set(px, baseY + s * 0.22, pz);
-      rock.rotation.set(i * 0.4, i * 1.1, i * 0.2);
-      root.add(rock);
+      const s = isStream ? 1.1 + (i % 3) * 0.35 : 0.72 + (i % 4) * 0.28;
+      const baseY = isStream ? -0.18 : getRiverBankHeight(px, pz) - 0.16 * s;
+      dummy.position.set(px, baseY, pz);
+      dummy.rotation.set(Math.sin(i * 2.1) * 0.12, i * 1.1, Math.cos(i * 1.7) * 0.1);
+      dummy.scale.set(s * 1.15, s, s);
+      dummy.updateMatrix();
+      rockMatrices.push(dummy.matrix.clone());
     }
+    void loadCutsceneGlbParts('assets/models/mossy_rock.glb', { tintHex: 0x3b464f, tintStrength: 0.25 }).then((parts) => {
+      if (this.riverGroup === root) addInstancedGlbToGroup(root, parts, rockMatrices);
+    });
 
-    // 5. Reed stalks grounded along shoreline edge
-    const reedGeo = new THREE.CylinderGeometry(0.02, 0.032, 1.35, 5);
-    for (let i = 0; i < 24; i++) {
-      const px = rx + 2.0 + Math.sin(i * 1.7) * 0.45;
-      const pz = rz - 14 + i * 1.25;
-      const gy = getRiverBankHeight(px, pz);
-      const reed = new THREE.Mesh(reedGeo, reedMat);
-      reed.position.set(px, gy + 0.52, pz);
-      reed.rotation.z = Math.sin(i * 2.3) * 0.16;
-      reed.rotation.x = Math.cos(i * 1.9) * 0.12;
-      root.add(reed);
+    const bushMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 18; i++) {
+      const px = rx + 4.8 + (i % 4) * 1.4 + Math.sin(i * 1.7) * 0.4;
+      const pz = rz - 16 + i * 1.9;
+      if (Math.hypot(px - (rx + 3.8), pz - rz) < 2.2) continue;
+      const sc = 0.85 + (i % 3) * 0.22;
+      dummy.position.set(px, getRiverBankHeight(px, pz) - 0.14, pz);
+      dummy.rotation.set(0, i * 2.1, 0);
+      dummy.scale.set(sc, sc * 0.86, sc);
+      dummy.updateMatrix();
+      bushMatrices.push(dummy.matrix.clone());
     }
+    void loadCutsceneGlbParts('assets/models/forest_bush.glb', { tintHex: 0x2c3b36, tintStrength: 0.28 }).then((parts) => {
+      if (this.riverGroup === root) addInstancedGlbToGroup(root, parts, bushMatrices);
+    });
 
-    // 6. Dark pines grounded cleanly on BOTH east bank and far west bank
-    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 2.8, 6);
-    const coneLowGeo = new THREE.ConeGeometry(2.1, 4.3, 6);
-    const coneHighGeo = new THREE.ConeGeometry(1.5, 3.5, 6);
-    for (let i = 0; i < 34; i++) {
+    const pineMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 32; i++) {
       const isFar = i >= 22;
-      const tx = isFar ? rx - 14.5 - ((i * 3) % 7) : rx + 7.2 + ((i * 5) % 14);
-      const tz = isFar ? rz - 18 + (i - 22) * 3.4 : rz - 20 + i * 1.9;
+      const tx = isFar ? rx - 14.5 - ((i * 3) % 7) : rx + 7.4 + ((i * 5) % 14);
+      const tz = isFar ? rz - 18 + (i - 22) * 3.4 : rz - 20 + i * 1.95;
       if (!isFar && Math.hypot(tx - (rx + 6.5), tz - rz) < 3.4) continue;
-      const gy = getRiverBankHeight(tx, tz) - 0.15;
-      const sc = isFar ? 1.15 + (i % 3) * 0.2 : 0.88 + (i % 4) * 0.2;
-      const tree = new THREE.Group();
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 1.4;
-      const t1 = new THREE.Mesh(coneLowGeo, pineMat);
-      t1.position.y = 3.8;
-      const t2 = new THREE.Mesh(coneHighGeo, pineMat);
-      t2.position.y = 6.1;
-      tree.add(trunk, t1, t2);
-      tree.position.set(tx, gy, tz);
-      tree.scale.setScalar(sc);
-      tree.rotation.y = i * 0.9;
-      root.add(tree);
+      const sc = isFar ? 1.25 + (i % 3) * 0.22 : 1.0 + (i % 4) * 0.2;
+      dummy.position.set(tx, getRiverBankHeight(tx, tz) - 0.18, tz);
+      dummy.rotation.set(Math.sin(i * 2.0) * 0.035, i * 1.15, Math.cos(i * 1.6) * 0.035);
+      dummy.scale.set(sc * 1.12, sc * 1.22, sc * 1.12);
+      dummy.updateMatrix();
+      pineMatrices.push(dummy.matrix.clone());
     }
+    void loadCutsceneGlbParts('assets/models/pine_tree.glb', { tintHex: 0x28383a, tintStrength: 0.3 }).then((parts) => {
+      if (this.riverGroup === root) addInstancedGlbToGroup(root, parts, pineMatrices);
+    });
 
     this.riverMoonLight = new THREE.PointLight(0x8ec5fc, 1.9, 26, 1.3);
     this.riverMoonLight.position.set(rx - 3.5, 5.2, rz - 2.0);
@@ -889,7 +863,6 @@ export class CutsceneDirector {
     this.riverLanternLight.position.set(rx + 6.2, 1.6, rz + 2.4);
     this.scene.add(this.riverLanternLight);
 
-    this.riverGroup = root;
     this.scene.add(root);
   }
 
@@ -907,10 +880,7 @@ export class CutsceneDirector {
       disposeObjectTree(this.riverGroup);
       this.riverGroup = null;
     }
-    this.riverWaterTex?.dispose();
-    this.riverWaterTex = null;
-    this.riverFoamTex?.dispose();
-    this.riverFoamTex = null;
+    this.riverWaterTime = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -939,19 +909,6 @@ export class CutsceneDirector {
 
     if (!this.cutsceneFxGroup) {
       const fxGroup = new THREE.Group();
-      this.bladeFlashMat = new THREE.MeshBasicMaterial({
-        color: 0xf8fafc,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const flashGeo = new THREE.RingGeometry(0.45, 1.15, 18, 1, -0.45, Math.PI * 0.92);
-      this.bladeFlashMesh = new THREE.Mesh(flashGeo, this.bladeFlashMat);
-      this.bladeFlashMesh.visible = false;
-      fxGroup.add(this.bladeFlashMesh);
-
       const sparkGeo = new THREE.OctahedronGeometry(0.055, 0);
       const sparkMat = new THREE.MeshBasicMaterial({
         color: 0xfef08a,
@@ -988,32 +945,20 @@ export class CutsceneDirector {
     }
     if (this.cutsceneFxGroup) {
       this.scene.remove(this.cutsceneFxGroup);
-      this.bladeFlashMesh?.geometry.dispose();
-      this.bladeFlashMat?.dispose();
       if (this.bladeSparks.length > 0) {
         this.bladeSparks[0].mesh.geometry.dispose();
         (this.bladeSparks[0].mesh.material as THREE.Material).dispose();
       }
       this.bladeSparks = [];
-      this.bladeFlashMesh = null;
-      this.bladeFlashMat = null;
       this.cutsceneFxGroup = null;
     }
   }
 
-  private triggerBladeBurst(worldPos: THREE.Vector3, tiltZ = 0.55, isWoodSplinters = false): void {
-    if (!this.cutsceneFxGroup || !this.bladeFlashMesh || !this.bladeFlashMat) return;
+  private triggerBladeBurst(worldPos: THREE.Vector3, isWoodSplinters = false): void {
+    if (!this.cutsceneFxGroup || this.bladeSparks.length === 0) return;
     this.bladeBurstAge = 0;
-    this.bladeFlashMesh.position.copy(worldPos);
-    this.bladeFlashMesh.rotation.set(0.28, 0.2, tiltZ);
-    this.bladeFlashMesh.scale.setScalar(isWoodSplinters ? 0.45 : 0.8);
-    this.bladeFlashMesh.visible = !isWoodSplinters;
-    this.bladeFlashMat.opacity = isWoodSplinters ? 0 : 0.9;
-
-    if (this.bladeSparks.length > 0) {
-      const mat = this.bladeSparks[0].mesh.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(isWoodSplinters ? 0x8b6239 : 0xfef08a);
-    }
+    const mat = this.bladeSparks[0].mesh.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(isWoodSplinters ? 0x8b6239 : 0xfef08a);
 
     for (let i = 0; i < this.bladeSparks.length; i++) {
       const sp = this.bladeSparks[i];
@@ -1022,18 +967,18 @@ export class CutsceneDirector {
       sp.mesh.scale.setScalar(isWoodSplinters ? 1.35 : 1.0);
       const ang = (i / this.bladeSparks.length) * Math.PI * 2 + Math.random() * 0.4;
       const spd = 2.0 + Math.random() * 2.8;
-      sp.vel.set(Math.cos(ang) * spd * (isWoodSplinters ? 0.65 : 1), 1.2 + Math.random() * 2.4, isWoodSplinters ? 2.4 + Math.random() * 2.2 : Math.sin(ang) * spd);
+      sp.vel.set(
+        Math.cos(ang) * spd * (isWoodSplinters ? 0.65 : 1),
+        1.2 + Math.random() * 2.4,
+        isWoodSplinters ? 2.4 + Math.random() * 2.2 : Math.sin(ang) * spd
+      );
     }
   }
 
   private updateBladeBurst(dt: number): void {
-    if (!this.bladeFlashMesh || !this.bladeFlashMat || this.bladeBurstAge > 0.48) return;
+    if (this.bladeBurstAge > 0.48) return;
     this.bladeBurstAge += dt;
     const p = THREE.MathUtils.clamp(this.bladeBurstAge / 0.38, 0, 1);
-    this.bladeFlashMesh.scale.setScalar(0.8 + p * 0.85);
-    this.bladeFlashMesh.rotation.z += dt * 4.5;
-    this.bladeFlashMat.opacity = Math.min(this.bladeFlashMat.opacity, (1 - p) * 0.9);
-    if (p >= 1) this.bladeFlashMesh.visible = false;
 
     for (const sp of this.bladeSparks) {
       sp.vel.y -= 9.5 * dt;
@@ -1305,14 +1250,9 @@ export class CutsceneDirector {
             this.scene.add(rig.wrapper);
           }
         }
-        for (const [rig, heavy] of [
-          [intruderA, true],
-          [intruderB, false],
-        ] as [AnimatedNPCRig | null, boolean][]) {
+        for (const rig of [intruderA, intruderB]) {
           if (!rig) continue;
-          const cloak = createRaiderHoodCloak(heavy);
-          rig.wrapper.add(cloak);
-          const sword = createAssassinBlade(heavy);
+          const sword = createPlainIronSword().group;
           sword.position.set(0.01, 0.08, 0.03);
           sword.rotation.set(0.18, 0, -Math.PI * 0.48);
           rig.attachToRightHand(sword);
@@ -1360,6 +1300,14 @@ export class CutsceneDirector {
     this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.4);
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.9);
     this.updateBladeBurst(dt);
+    for (let i = 0; i < this.nightmareFlamePlanes.length; i++) {
+      const fp = this.nightmareFlamePlanes[i]!;
+      fp.scale.set(
+        0.92 + Math.sin(t * 9.5 + i * 1.7) * 0.08,
+        0.88 + Math.cos(t * 12.2 + i * 2.1) * 0.14,
+        1
+      );
+    }
 
     const hx = this.world.kaelHut.center.x;
     const hz = this.world.kaelHut.center.z;
@@ -1599,7 +1547,7 @@ export class CutsceneDirector {
             this.shakeIntensity = 0.28;
             this.audio.playDoorSmash();
             this.audio.playThunderCrack();
-            this.triggerBladeBurst(new THREE.Vector3(nx, 1.35, nz - 3.35), 0.2, true);
+            this.triggerBladeBurst(new THREE.Vector3(nx + 0.24, 1.35, nz - 3.05), true);
           });
           const openP = THREE.MathUtils.clamp((localT - 0.35) / 0.48, 0, 1);
           const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * smooth01(0.62, 1.0, openP);
@@ -1620,7 +1568,7 @@ export class CutsceneDirector {
               this.lightningFlash = 0.55;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
-              this.triggerBladeBurst(new THREE.Vector3(nx + 0.45, 1.18, nz - 0.9), 0.45, false);
+              this.triggerBladeBurst(new THREE.Vector3(nx + 0.45, 1.18, nz - 0.9), false);
             });
           }
           if (localT >= 5.8) {
@@ -1628,7 +1576,7 @@ export class CutsceneDirector {
               this.lightningFlash = 0.5;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
-              this.triggerBladeBurst(new THREE.Vector3(nx - 0.48, 1.14, nz - 0.8), -0.52, false);
+              this.triggerBladeBurst(new THREE.Vector3(nx - 0.48, 1.14, nz - 0.8), false);
             });
           }
 
@@ -1800,6 +1748,7 @@ export class CutsceneDirector {
         this.world.kaelHut.tableHelmProp.visible = false;
 
         this.player.setHelmVisible(false);
+        this.player.setSwordVisible(false);
         this.player.root.position.set(hx + 2.85, 0.5, hz + 0.85);
         this.player.root.rotation.set(0, Math.PI, 0);
         this.player.setCutsceneBodyTilt(-Math.PI * 0.45, 0);
@@ -1868,6 +1817,7 @@ export class CutsceneDirector {
       }
 
       this.player.root.visible = true;
+      this.player.setSwordVisible(true);
       this.player.root.position.set(hx + 1.65, 0.08, hz + 1.15);
       this.player.root.rotation.set(0, Math.PI + 0.3, 0);
       this.player.setCutsceneBodyTilt(0, 0);
@@ -1952,6 +1902,7 @@ export class CutsceneDirector {
     this.world.kaelHut.tableHelmProp.rotation.set(0, this.world.kaelHut.tableHelmHomeRotY, 0);
     this.world.kaelHut.tableHelmProp.visible = false;
     this.player.setCutsceneBodyTilt(0, 0);
+    this.player.setSwordVisible(true);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
     this.setAtmosphereMood('village', 0);
@@ -2024,9 +1975,23 @@ export class CutsceneDirector {
           }
         }
         if (bram) {
-          const lantern = createHandheldLantern();
-          lantern.position.set(0.02, -0.02, 0.04);
-          bram.attachToRightHand(lantern);
+          const lanternAnchor = new THREE.Group();
+          const lanternGlow = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.04, 0),
+            new THREE.MeshBasicMaterial({ color: 0xffd27a })
+          );
+          lanternGlow.position.set(0, 0.08, 0);
+          lanternAnchor.add(lanternGlow);
+          lanternAnchor.position.set(0.02, -0.02, 0.04);
+          bram.attachToRightHand(lanternAnchor);
+          void loadCutsceneGlbParts('assets/models/iron_lantern.glb').then((parts) => {
+            if (token !== this.riverSessionToken || parts.length === 0) return;
+            for (const p of parts) {
+              const lm = new THREE.Mesh(p.geo, p.mat);
+              lm.scale.setScalar(0.26);
+              lanternAnchor.add(lm);
+            }
+          });
         }
         this.riverActorsReady = true;
         this.riverLoadingStarted = false;
@@ -2044,11 +2009,8 @@ export class CutsceneDirector {
     const rx = RIVER_CENTER.x;
     const rz = RIVER_CENTER.z;
 
-    if (this.riverWaterTex) {
-      this.riverWaterTex.offset.y -= dt * 0.24;
-    }
-    if (this.riverFoamTex) {
-      this.riverFoamTex.offset.y -= dt * 0.16;
+    if (this.riverWaterTime) {
+      this.riverWaterTime.value += dt * 1.15;
     }
 
     if (!this.riverActorsReady && this.riverLoadingStarted) {
@@ -2121,11 +2083,14 @@ export class CutsceneDirector {
 
       const approachP = easeInOutCubic(Math.min(1, beatP / 0.42));
       const kneelP = THREE.MathUtils.clamp((beatP - 0.42) / 0.34, 0, 1);
+      const kaelBodyX = kx + 1.0;
+      const kaelBodyZ = rz - 0.45;
 
-      const bx = THREE.MathUtils.lerp(rx + 8.4, rx + 3.95, approachP);
-      const bz = THREE.MathUtils.lerp(rz + 3.2, rz + 0.72, approachP);
+      // Side-positioned clearly OUTSIDE Kael's supine bounding box (zero hip/head overlap!)
+      const bx = THREE.MathUtils.lerp(rx + 8.4, rx + 4.12, approachP);
+      const bz = THREE.MathUtils.lerp(rz + 3.2, rz + 0.62, approachP);
       const by = getRiverBankHeight(bx, bz);
-      const bramYaw = Math.atan2(kx - bx, rz - bz);
+      const bramYaw = Math.atan2(kaelBodyX - bx, kaelBodyZ - bz);
       this.poseGlbActor(
         bram,
         bx,
@@ -2140,10 +2105,10 @@ export class CutsceneDirector {
         kneelP
       );
 
-      const lx = THREE.MathUtils.lerp(rx + 8.8, rx + 4.15, approachP);
-      const lz = THREE.MathUtils.lerp(rz - 2.6, rz - 0.78, approachP);
+      const lx = THREE.MathUtils.lerp(rx + 8.8, rx + 3.22, approachP);
+      const lz = THREE.MathUtils.lerp(rz - 2.6, rz - 1.38, approachP);
       const ly = getRiverBankHeight(lx, lz);
-      const linYaw = Math.atan2(kx - lx, rz - lz);
+      const linYaw = Math.atan2(kaelBodyX - lx, kaelBodyZ - lz);
       this.poseGlbActor(
         lin,
         lx,

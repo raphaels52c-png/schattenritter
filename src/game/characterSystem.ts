@@ -4429,6 +4429,12 @@ export class PlayerCharacterController {
     this.squireCloak?.setHelmVisible(visible);
   }
 
+  public setSwordVisible(visible: boolean): void {
+    if (this.swordGroup) {
+      this.swordGroup.visible = visible;
+    }
+  }
+
   public setCutsceneBodyTilt(pitchX: number, offsetY = 0): void {
     this.visualRoot.rotation.x = pitchX;
     this.visualRoot.position.y = offsetY;

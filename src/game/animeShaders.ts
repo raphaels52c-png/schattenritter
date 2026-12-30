@@ -141,6 +141,52 @@ export function getSoftGlowTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Animierte Lagerfeuer-/Kamin-Flammentextur (geteilt zwischen Welt & Cutscenes).
+ */
+export function createCampfireFlameTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 128, 256);
+
+  const outer = ctx.createRadialGradient(64, 188, 12, 64, 148, 112);
+  outer.addColorStop(0.0, 'rgba(255, 195, 70, 0.92)');
+  outer.addColorStop(0.45, 'rgba(255, 92, 18, 0.65)');
+  outer.addColorStop(0.78, 'rgba(180, 36, 8, 0.18)');
+  outer.addColorStop(1.0, 'rgba(120, 16, 0, 0.0)');
+  ctx.fillStyle = outer;
+  ctx.fillRect(0, 0, 128, 256);
+
+  const drawTongue = (xBase: number, wBase: number, tipX: number, tipY: number, col0: string, col1: string, alpha: number) => {
+    const g = ctx.createLinearGradient(xBase, 244, tipX, tipY);
+    g.addColorStop(0.0, col0);
+    g.addColorStop(0.55, col1);
+    g.addColorStop(1.0, 'rgba(255, 70, 0, 0.0)');
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(xBase - wBase, 244);
+    ctx.bezierCurveTo(xBase - wBase * 1.15, 175, tipX - wBase * 0.45, (244 + tipY) * 0.42, tipX, tipY);
+    ctx.bezierCurveTo(tipX + wBase * 0.48, (244 + tipY) * 0.45, xBase + wBase * 1.1, 178, xBase + wBase, 244);
+    ctx.quadraticCurveTo(xBase, 256, xBase - wBase, 244);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  drawTongue(64, 42, 60, 26, 'rgba(255, 120, 20, 0.95)', 'rgba(255, 58, 10, 0.82)', 0.95);
+  drawTongue(44, 24, 28, 88, 'rgba(255, 150, 35, 0.85)', 'rgba(255, 75, 12, 0.55)', 0.85);
+  drawTongue(84, 24, 98, 96, 'rgba(255, 145, 30, 0.85)', 'rgba(255, 70, 10, 0.55)', 0.85);
+  drawTongue(64, 26, 66, 78, 'rgba(255, 250, 200, 1.0)', 'rgba(255, 198, 70, 0.88)', 0.96);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Wiederverwendbare AAA-Anime-Cel-Shading Material-Factory (Wuthering-Waves-Style):
  * - 5-stufiges Cel-Ramp + weiche Schattierung
  * - Tangent-Space Normal-Map & Roughness-Glanz-Modulation

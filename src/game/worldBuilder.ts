@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   createAnimeToonMaterial,
+  createCampfireFlameTexture,
   createCanalWaterMaterial,
   createGodRayMaterial,
   createRoseWindowTexture,
@@ -194,6 +195,107 @@ interface LoadedGlbPart {
   customDepthMaterial?: THREE.MeshDepthMaterial;
 }
 
+type WorldPropDefId = 'pine_tree' | 'oak_tree' | 'forest_bush' | 'mossy_rock' | 'wooden_bench';
+
+interface WorldPropDefinition {
+  url: string;
+  colliderKind: 'trunk_cylinder' | 'obb' | 'none';
+  trunkMinFrac?: number;
+  trunkMaxFrac?: number;
+  trunkRadiusFallback?: number;
+  trunkRadiusClamp?: [number, number];
+  obbShrink?: number;
+}
+
+const PROP_DEFINITIONS: Record<WorldPropDefId, WorldPropDefinition> = {
+  pine_tree: {
+    url: 'assets/models/pine_tree.glb',
+    colliderKind: 'trunk_cylinder',
+    trunkMinFrac: 0.05,
+    trunkMaxFrac: 0.35,
+    trunkRadiusFallback: 0.34,
+    trunkRadiusClamp: [0.28, 0.65],
+  },
+  oak_tree: {
+    url: 'assets/models/oak_tree.glb',
+    colliderKind: 'trunk_cylinder',
+    trunkMinFrac: 0.05,
+    trunkMaxFrac: 0.35,
+    trunkRadiusFallback: 0.44,
+    trunkRadiusClamp: [0.34, 0.75],
+  },
+  forest_bush: {
+    url: 'assets/models/forest_bush.glb',
+    colliderKind: 'none',
+  },
+  mossy_rock: {
+    url: 'assets/models/mossy_rock.glb',
+    colliderKind: 'obb',
+    obbShrink: 0.86,
+  },
+  wooden_bench: {
+    url: 'assets/models/wooden_bench.glb',
+    colliderKind: 'obb',
+    obbShrink: 0.9,
+  },
+};
+
+function measureCombinedBox(parts: LoadedGlbPart[], nonFoliageOnly = false): THREE.Box3 {
+  const box = new THREE.Box3();
+  const candidates = nonFoliageOnly ? parts.filter((p) => !p.isFoliage) : parts;
+  const list = candidates.length > 0 ? candidates : parts;
+  for (const p of list) {
+    if (!p.geo.boundingBox) p.geo.computeBoundingBox();
+    if (p.geo.boundingBox) box.union(p.geo.boundingBox);
+  }
+  return box;
+}
+
+function measureLowerTrunkRadius(
+  parts: LoadedGlbPart[],
+  minFrac = 0.05,
+  maxFrac = 0.35,
+  fallback = 0.36
+): number {
+  const trunkParts = parts.filter((p) => !p.isFoliage);
+  const list = trunkParts.length > 0 ? trunkParts : parts;
+  const bbox = measureCombinedBox(list, false);
+  const h = bbox.max.y - bbox.min.y;
+  if (!Number.isFinite(h) || h < 0.2) return fallback;
+
+  const yLo = bbox.min.y + h * minFrac;
+  const yHi = bbox.min.y + h * maxFrac;
+  const sliceXs: number[] = [];
+  const sliceZs: number[] = [];
+  for (const p of list) {
+    const pos = p.geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y >= yLo && y <= yHi) {
+        sliceXs.push(pos.getX(i));
+        sliceZs.push(pos.getZ(i));
+      }
+    }
+  }
+  if (sliceXs.length < 8) return fallback;
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < sliceXs.length; i++) {
+    cx += sliceXs[i]!;
+    cz += sliceZs[i]!;
+  }
+  cx /= sliceXs.length;
+  cz /= sliceZs.length;
+  const radii: number[] = [];
+  for (let i = 0; i < sliceXs.length; i++) {
+    radii.push(Math.hypot(sliceXs[i]! - cx, sliceZs[i]! - cz));
+  }
+  radii.sort((a, b) => a - b);
+  const p70 = radii[Math.min(radii.length - 1, Math.floor(radii.length * 0.7))]!;
+  return p70 > 0.04 ? p70 : fallback;
+}
+
 function loadMultiPartGlb(
   relativePath: string,
   onReady: (parts: LoadedGlbPart[]) => void
@@ -335,51 +437,6 @@ function createRoadEdgeAlphaTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createCampfireFlameTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 256);
-
-  // Äußerer warmer Glühschein
-  const outer = ctx.createRadialGradient(64, 188, 12, 64, 148, 112);
-  outer.addColorStop(0.0, 'rgba(255, 195, 70, 0.92)');
-  outer.addColorStop(0.45, 'rgba(255, 92, 18, 0.65)');
-  outer.addColorStop(0.78, 'rgba(180, 36, 8, 0.18)');
-  outer.addColorStop(1.0, 'rgba(120, 16, 0, 0.0)');
-  ctx.fillStyle = outer;
-  ctx.fillRect(0, 0, 128, 256);
-
-  // Haupt-Flammenzunge
-  const drawTongue = (xBase: number, wBase: number, tipX: number, tipY: number, col0: string, col1: string, alpha: number) => {
-    const g = ctx.createLinearGradient(xBase, 244, tipX, tipY);
-    g.addColorStop(0.0, col0);
-    g.addColorStop(0.55, col1);
-    g.addColorStop(1.0, 'rgba(255, 70, 0, 0.0)');
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(xBase - wBase, 244);
-    ctx.bezierCurveTo(xBase - wBase * 1.15, 175, tipX - wBase * 0.45, (244 + tipY) * 0.42, tipX, tipY);
-    ctx.bezierCurveTo(tipX + wBase * 0.48, (244 + tipY) * 0.45, xBase + wBase * 1.1, 178, xBase + wBase, 244);
-    ctx.quadraticCurveTo(xBase, 256, xBase - wBase, 244);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  drawTongue(64, 42, 60, 26, 'rgba(255, 120, 20, 0.95)', 'rgba(255, 58, 10, 0.82)', 0.95);
-  drawTongue(44, 24, 28, 88, 'rgba(255, 150, 35, 0.85)', 'rgba(255, 75, 12, 0.55)', 0.85);
-  drawTongue(84, 24, 98, 96, 'rgba(255, 145, 30, 0.85)', 'rgba(255, 70, 10, 0.55)', 0.85);
-  drawTongue(64, 26, 66, 78, 'rgba(255, 250, 200, 1.0)', 'rgba(255, 198, 70, 0.88)', 0.96);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -681,6 +738,81 @@ export function buildWorld(): WorldData {
       else citySmallPropMeshes.push(cityMesh);
     }
     return { forestMesh, cityMesh };
+  };
+  const placeWorldProp = (
+    defId: WorldPropDefId,
+    transforms: InstanceTransform[],
+    opts?: {
+      foliageTransforms?: InstanceTransform[];
+      compactSmallProp?: boolean;
+      registerSmallProp?: boolean;
+    }
+  ): void => {
+    if (transforms.length === 0) return;
+    const def = PROP_DEFINITIONS[defId];
+    loadMultiPartGlb(def.url, (parts) => {
+      const bbox = measureCombinedBox(parts, def.colliderKind === 'trunk_cylinder');
+      const fullBox = measureCombinedBox(parts, false);
+      const size = new THREE.Vector3();
+      fullBox.getSize(size);
+
+      if (def.colliderKind === 'trunk_cylinder') {
+        const baseR = measureLowerTrunkRadius(
+          parts,
+          def.trunkMinFrac ?? 0.05,
+          def.trunkMaxFrac ?? 0.35,
+          def.trunkRadiusFallback ?? 0.36
+        );
+        const [minR, maxR] = def.trunkRadiusClamp ?? [0.24, 0.85];
+        for (const it of transforms) {
+          const avgXZ = (it.sx + it.sz) * 0.5;
+          trunkColliders.push({
+            x: it.x,
+            z: it.z,
+            radius: THREE.MathUtils.clamp(baseR * avgXZ, minR, maxR),
+            minY: it.y + bbox.min.y * it.sy - 0.3,
+            maxY: it.y + Math.max(4.5, bbox.max.y) * it.sy,
+          });
+        }
+      } else if (def.colliderKind === 'obb') {
+        const shrink = def.obbShrink ?? 0.9;
+        for (const it of transforms) {
+          orientedColliders.push({
+            cx: it.x,
+            cz: it.z,
+            halfW: Math.max(0.18, size.x * 0.5 * it.sx * shrink),
+            halfD: Math.max(0.18, size.z * 0.5 * it.sz * shrink),
+            rotY: it.ry,
+            minY: it.y + fullBox.min.y * it.sy,
+            maxY: it.y + fullBox.max.y * it.sy,
+          });
+        }
+      }
+
+      for (const part of parts) {
+        const partInsts =
+          part.isFoliage && opts?.foliageTransforms ? opts.foliageTransforms : transforms;
+        if (opts?.compactSmallProp) {
+          const swapped = addCompactSmallPropMesh(part.geo, part.mat, partInsts, false);
+          if (swapped.forestMesh) {
+            if (part.customDepthMaterial) swapped.forestMesh.customDepthMaterial = part.customDepthMaterial;
+            swapped.forestMesh.userData.noMerge = true;
+          }
+          if (swapped.cityMesh) {
+            if (part.customDepthMaterial) swapped.cityMesh.customDepthMaterial = part.customDepthMaterial;
+            swapped.cityMesh.userData.noMerge = true;
+          }
+        } else {
+          const inst = buildInstancedMesh(part.geo, part.mat, partInsts, false, def.colliderKind !== 'none');
+          if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
+          inst.userData.noMerge = true;
+          worldGroup.add(inst);
+          if (opts?.registerSmallProp) {
+            forestSmallPropMeshes.push(inst);
+          }
+        }
+      }
+    });
   };
   const worldPickups: WorldPickupItem[] = [];
   const fogWisps: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; speed: number }[] = [];
@@ -1358,6 +1490,15 @@ export function buildWorld(): WorldData {
     countryRoadMesh.userData.noMerge = true;
     worldGroup.add(countryRoadMesh);
     worldGroup.add(buildInstancedMesh(new THREE.DodecahedronGeometry(0.55, 0), castleMossyMat, kerbInsts, false, false));
+    for (const k of kerbInsts) {
+      trunkColliders.push({
+        x: k.x,
+        z: k.z,
+        radius: 0.36,
+        minY: k.y - 0.2,
+        maxY: k.y + 0.45,
+      });
+    }
   }
 
   // =========================================================================
@@ -3558,35 +3699,24 @@ export function buildWorld(): WorldData {
       campfirePointLight.userData.noMerge = true;
       worldGroup.add(campfirePointLight);
 
-      // Zwei rustikale mittelalterliche Holzbänke (wooden_bench.glb, Größe 1.90 × 0.49 × 0.55 m)
+      // Zwei rustikale mittelalterliche Holzbänke (wooden_bench.glb via PROP_DEFINITIONS mit automatischem BBox-OBB!)
       const benchTransforms: InstanceTransform[] = [];
-      const benchPlaceholders: THREE.Mesh[] = [];
-      const benchPhGeo = new THREE.BoxGeometry(1.85, 0.44, 0.48);
-      benchPhGeo.translate(0, 0.22, 0);
       for (const benchAng of [0.3, 2.2]) {
         const bx = fireX + Math.cos(benchAng) * 2.15;
         const bz = fireZ + Math.sin(benchAng) * 2.15;
         const by = sampleTerrainMeshHeight(bx, bz);
         const ry = -benchAng + Math.PI / 2;
         benchTransforms.push({ x: bx, y: by - 0.02, z: bz, sx: 1.90, sy: 1.78, sz: 1.55, ry });
-        const ph = new THREE.Mesh(benchPhGeo, darkTimberMat);
-        ph.position.set(bx, by, bz);
-        ph.rotation.y = ry;
-        ph.userData.noMerge = true;
-        worldGroup.add(ph);
-        benchPlaceholders.push(ph);
-        colliders.push(createBoxCollider(bx, by + 0.24, bz, 1.8, 0.55, 0.72));
       }
-      loadMultiPartGlb('assets/models/wooden_bench.glb', (parts) => {
-        for (const ph of benchPlaceholders) worldGroup.remove(ph);
-        benchPhGeo.dispose();
-        for (const part of parts) {
-          const inst = buildInstancedMesh(part.geo, part.mat, benchTransforms, false, false);
-          inst.userData.noMerge = true;
-          worldGroup.add(inst);
-        }
+      placeWorldProp('wooden_bench', benchTransforms);
+      // Enger zylindrischer Collider um den Steinring des Lagerfeuers
+      trunkColliders.push({
+        x: fireX,
+        z: fireZ,
+        radius: 1.08,
+        minY: fireY - 0.2,
+        maxY: fireY + 1.1,
       });
-      colliders.push(createBoxCollider(fireX, fireY + 0.4, fireZ, 1.7, 1.2, 1.7));
     }
 
     // Alter Holzsteg am ruhigen Waldsee mit Stützpfählen & vertäutem Fischerboot!
@@ -3597,10 +3727,13 @@ export function buildWorld(): WorldData {
     walkableMeshes.push(lakePier);
     for (const pxOff of [-4.4, -0.4, 3.4]) {
       for (const pzOff of [-1.45, 1.45]) {
+        const pilingX = LAKE_CX + LAKE_R - 2.5 + pxOff;
+        const pilingZ = LAKE_CZ + pzOff;
         const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.65, 6), darkTimberMat);
-        piling.position.set(LAKE_CX + LAKE_R - 2.5 + pxOff, -0.15, LAKE_CZ + pzOff);
+        piling.position.set(pilingX, -0.15, pilingZ);
         piling.castShadow = true;
         worldGroup.add(piling);
+        trunkColliders.push({ x: pilingX, z: pilingZ, radius: 0.2, minY: -0.9, maxY: 0.75 });
       }
     }
     boats.push({ x: LAKE_CX + LAKE_R - 4.2, z: LAKE_CZ - 3.6, ry: 0.38, hasSail: false, phase: 0.65, waterY: -0.14 });
@@ -4106,35 +4239,12 @@ export function buildWorld(): WorldData {
   // 9. UMLAND: DICHTE NEBLIGE TANNENWALD-ALLEE, RUINEN & BODENNEBEL (INSTANCED!)
   // =========================================================================
   {
-    const trunkInsts: InstanceTransform[] = [];
-    const pineTier1Insts: InstanceTransform[] = [];
-    const pineTier2Insts: InstanceTransform[] = [];
-    const pineTier3Insts: InstanceTransform[] = [];
     const pineGlbInsts: InstanceTransform[] = [];
     const pineFoliageInsts: InstanceTransform[] = [];
     const rockInsts: InstanceTransform[] = [];
     const oakInsts: InstanceTransform[] = [];
     const oakFoliageInsts: InstanceTransform[] = [];
     const bushInsts: InstanceTransform[] = [];
-
-    const pineDarkMat = createAnimeToonMaterial({
-      color: 0x20352b,
-      roughness: 0.91,
-      rimColor: 0x62807a,
-      rimStrength: 0.22,
-    });
-    const pineMidMat = createAnimeToonMaterial({
-      color: 0x294235,
-      roughness: 0.89,
-      rimColor: 0x71928e,
-      rimStrength: 0.24,
-    });
-    const pineTipMat = createAnimeToonMaterial({
-      color: 0x314e3f,
-      roughness: 0.87,
-      rimColor: 0x89aab0,
-      rimStrength: 0.28,
-    });
 
     const isNearVillageStructure = (
       x: number,
@@ -4202,8 +4312,6 @@ export function buildWorld(): WorldData {
       const ry = (seed * 1.37) % (Math.PI * 2);
       const leanX = Math.sin(seed * 2.17) * 0.045;
       const leanZ = Math.cos(seed * 1.73) * 0.045;
-      const tintA = seed % 3 === 0 ? 0xffffff : seed % 3 === 1 ? 0xdde7e0 : 0xc7d6cd;
-      const tintB = seed % 2 === 0 ? 0xffffff : 0xd5e2db;
       const pineTint = seed % 4 === 0 ? 0xf2f0e6 : seed % 4 === 1 ? 0xe0e6da : seed % 4 === 2 ? 0xd6dfd2 : 0xebe6d6;
 
       pineGlbInsts.push({
@@ -4229,62 +4337,6 @@ export function buildWorld(): WorldData {
         rx: leanX,
         rz: leanZ,
         color: pineTint,
-      });
-      // Proportionale Stamm-Kollision passend zur Tannen-Instanzskalierung
-      trunkColliders.push({
-        x,
-        z,
-        radius: THREE.MathUtils.clamp(0.32 * (1.18 * effScale), 0.28, 0.62),
-        minY: ty - 0.5,
-        maxY: ty + 7.5 * (1.28 * effScale),
-      });
-
-      trunkInsts.push({
-        x,
-        y: ty + 2.5 * effScale,
-        z,
-        sx: 0.68 * effScale,
-        sy: 5.2 * effScale,
-        sz: 0.68 * effScale,
-        ry,
-        rx: leanX,
-        rz: leanZ,
-      });
-      pineTier1Insts.push({
-        x,
-        y: ty + 4.35 * effScale,
-        z,
-        sx: 2.55 * effScale,
-        sy: 3.9 * effScale,
-        sz: 2.55 * effScale,
-        ry,
-        rx: leanX,
-        rz: leanZ,
-        color: tintA,
-      });
-      pineTier2Insts.push({
-        x: x + leanZ * 0.6,
-        y: ty + 6.45 * effScale,
-        z: z - leanX * 0.6,
-        sx: 2.4 * effScale,
-        sy: 3.55 * effScale,
-        sz: 2.4 * effScale,
-        ry: ry + 0.55,
-        rx: leanX,
-        rz: leanZ,
-        color: tintB,
-      });
-      pineTier3Insts.push({
-        x: x + leanZ * 1.1,
-        y: ty + 8.45 * effScale,
-        z: z - leanX * 1.1,
-        sx: 2.05 * effScale,
-        sy: 3.25 * effScale,
-        sz: 2.05 * effScale,
-        ry: ry + 1.15,
-        rx: leanX,
-        rz: leanZ,
-        color: tintA,
       });
     };
 
@@ -4422,29 +4474,8 @@ export function buildWorld(): WorldData {
       addPine(tx, tz, 1.0 + (i % 5) * 0.18, 900 + i);
     }
 
-    const pinePhGroup = new THREE.Group();
-    pinePhGroup.userData.noMerge = true;
-    const pinePhTrunk = buildInstancedMesh(new THREE.CylinderGeometry(0.24, 0.48, 1, 6), treeTrunkMat, trunkInsts, false, true);
-    const pinePhT1 = buildInstancedMesh(new THREE.ConeGeometry(1, 1, 7), pineDarkMat, pineTier1Insts, false, true);
-    const pinePhT2 = buildInstancedMesh(new THREE.ConeGeometry(0.82, 1, 7), pineMidMat, pineTier2Insts, false, true);
-    const pinePhT3 = buildInstancedMesh(new THREE.ConeGeometry(0.58, 1, 7), pineTipMat, pineTier3Insts, false, true);
-    pinePhGroup.add(pinePhTrunk, pinePhT1, pinePhT2, pinePhT3);
-    worldGroup.add(pinePhGroup);
-
-    // Prozedurale 9-11-Etagen-Tanne (2 Draw-Calls: Rinde + Nadelzweige mit Alpha-Cutout)
-    loadMultiPartGlb('assets/models/pine_tree.glb', (parts) => {
-      worldGroup.remove(pinePhGroup);
-      pinePhTrunk.geometry.dispose();
-      pinePhT1.geometry.dispose();
-      pinePhT2.geometry.dispose();
-      pinePhT3.geometry.dispose();
-      for (const part of parts) {
-        const inst = buildInstancedMesh(part.geo, part.mat, part.isFoliage ? pineFoliageInsts : pineGlbInsts, false, true);
-        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
-        inst.userData.noMerge = true;
-        worldGroup.add(inst);
-      }
-    });
+    // Tannen über zentrale Registry (Stamm-Radius automatisch aus unterem Stamm-Querschnitt 5–35%!)
+    placeWorldProp('pine_tree', pineGlbInsts, { foliageTransforms: pineFoliageInsts });
 
     // Eichen (oak_tree.glb, gedämpfte warme Grüntöne) rund um Dorf Aschenbach, Flusswiese & Südtor
     const warmOakTints = [0xd4c9aa, 0xc8c0a0, 0xded3b2, 0xc2b998];
@@ -4478,14 +4509,6 @@ export function buildWorld(): WorldData {
         rz,
         color: warmOakTints[seed % warmOakTints.length],
       });
-      // Proportionale Stamm-Kollision passend zur Eichen-Instanzskalierung
-      trunkColliders.push({
-        x,
-        z,
-        radius: THREE.MathUtils.clamp(0.42 * scale, 0.34, 0.72),
-        minY: ty - 0.5,
-        maxY: ty + 5.5 * scale,
-      });
     };
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2;
@@ -4513,14 +4536,7 @@ export function buildWorld(): WorldData {
     ] as [number, number, number][]) {
       addOak(ox, oz, sc, Math.round(Math.abs(ox * 3 + oz)));
     }
-    loadMultiPartGlb('assets/models/oak_tree.glb', (parts) => {
-      for (const part of parts) {
-        const inst = buildInstancedMesh(part.geo, part.mat, part.isFoliage ? oakFoliageInsts : oakInsts, false, true);
-        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
-        inst.userData.noMerge = true;
-        worldGroup.add(inst);
-      }
-    });
+    placeWorldProp('oak_tree', oakInsts, { foliageTransforms: oakFoliageInsts });
 
     // Büsche (forest_bush.glb, 10-15 cm im Boden versenkt, gedeckte warme Grüntöne)
     const warmBushTints = [0xcfc5a4, 0xc3bc9a, 0xd8cea9, 0xbab490];
@@ -4580,15 +4596,7 @@ export function buildWorld(): WorldData {
       const bx = getRoadCenterX(bz) + side * (6.2 + (i % 5) * 1.1);
       addBush(bx, bz, 0.82 + (i % 4) * 0.16, 520 + i);
     }
-    loadMultiPartGlb('assets/models/forest_bush.glb', (parts) => {
-      for (const part of parts) {
-        const inst = buildInstancedMesh(part.geo, part.mat, bushInsts, false, true);
-        if (part.customDepthMaterial) inst.customDepthMaterial = part.customDepthMaterial;
-        inst.userData.noMerge = true;
-        worldGroup.add(inst);
-        forestSmallPropMeshes.push(inst);
-      }
-    });
+    placeWorldProp('forest_bush', bushInsts, { registerSmallProp: true });
 
     // Bemooste Felsen (mossy_rock.glb, H=0.80m, min_y=0.0 -> 20-30% im Boden versenkt + leichte Neigung!)
     const mossyRockInsts: InstanceTransform[] = rockInsts.map((it, idx) => {
@@ -4607,46 +4615,46 @@ export function buildWorld(): WorldData {
         color: idx % 3 === 0 ? 0xf4f2ea : idx % 3 === 1 ? 0xe0dfd8 : 0xd4d2c8,
       };
     });
-    // Proportionale OBB-Collider für alle mossy_rock.glb-Instanzen (Büsche bleiben begehbar!)
-    for (const mr of mossyRockInsts) {
-      orientedColliders.push({
-        cx: mr.x,
-        cz: mr.z,
-        halfW: 0.88 * mr.sx,
-        halfD: 0.54 * mr.sz,
-        rotY: mr.ry,
-        minY: mr.y,
-        maxY: mr.y + 0.78 * mr.sy,
-      });
-    }
-    const rockPh = addCompactSmallPropMesh(new THREE.DodecahedronGeometry(1, 0), castleRockMat, rockInsts, false);
-    loadMultiPartGlb('assets/models/mossy_rock.glb', (parts) => {
-      if (rockPh.forestMesh) {
-        worldGroup.remove(rockPh.forestMesh);
-        rockPh.forestMesh.geometry.dispose();
-        const fi = forestSmallPropMeshes.indexOf(rockPh.forestMesh);
-        if (fi >= 0) forestSmallPropMeshes.splice(fi, 1);
-      }
-      if (rockPh.cityMesh) {
-        worldGroup.remove(rockPh.cityMesh);
-        rockPh.cityMesh.geometry.dispose();
-        const ci = citySmallPropMeshes.indexOf(rockPh.cityMesh);
-        if (ci >= 0) citySmallPropMeshes.splice(ci, 1);
-      }
-      for (const part of parts) {
-        const swapped = addCompactSmallPropMesh(part.geo, part.mat, mossyRockInsts, false);
-        if (swapped.forestMesh) swapped.forestMesh.userData.noMerge = true;
-        if (swapped.cityMesh) swapped.cityMesh.userData.noMerge = true;
-      }
-    });
+    placeWorldProp('mossy_rock', mossyRockInsts, { compactSmallProp: true });
     if (ruinInsts.length > 0) {
       worldGroup.add(buildInstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 1, 8), castleMossyMat, ruinInsts, false, false));
+      for (const r of ruinInsts) {
+        trunkColliders.push({
+          x: r.x,
+          z: r.z,
+          radius: 0.62 * r.sx,
+          minY: r.y - r.sy * 0.5,
+          maxY: r.y + r.sy * 0.5,
+        });
+      }
     }
     if (signInsts.length > 0) {
       addCompactSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), darkTimberMat, signInsts, false);
+      for (const s of signInsts) {
+        if (s.sy > 1.5) {
+          trunkColliders.push({
+            x: s.x,
+            z: s.z,
+            radius: 0.22,
+            minY: s.y - s.sy * 0.5,
+            maxY: s.y + s.sy * 0.5,
+          });
+        }
+      }
     }
     if (cartInsts.length > 0) {
       addCompactSmallPropMesh(new THREE.BoxGeometry(1, 1, 1), woodMat, cartInsts, false);
+      for (const c of cartInsts) {
+        orientedColliders.push({
+          cx: c.x,
+          cz: c.z,
+          halfW: c.sx * 0.48,
+          halfD: c.sz * 0.48,
+          rotY: c.ry,
+          minY: c.y - c.sy * 0.5,
+          maxY: c.y + c.sy * 0.5,
+        });
+      }
     }
 
     // Dichter Bodennebel-Schleier in der Tannen-Allee (38 weiche radiale Nebel-Scheiben mit frustumCulled=true!)
