@@ -965,14 +965,45 @@ export function buildWorld(): WorldData {
   repeatPBR(tex.castleWallMossy, 2, 1.4);
   repeatPBR(tex.roofTile, 2, 2);
 
-  const grassMat = new THREE.MeshLambertMaterial({
-    map: tex.grass.map,
+  const loadGroundTex = (
+    relativePath: string,
+    isSrgb: boolean,
+    repeatX = 1,
+    repeatY = 1
+  ): THREE.Texture => {
+    const t = new THREE.TextureLoader().load(resolveAssetUrl(relativePath));
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeatX, repeatY);
+    t.anisotropy = 8;
+    t.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.needsUpdate = true;
+    return t;
+  };
+
+  const groundGrassBase = loadGroundTex('assets/textures/ground/meadow_grass_base.jpg', true, 390, 571);
+  const groundGrassNormal = loadGroundTex('assets/textures/ground/meadow_grass_normal.png', false, 390, 571);
+  const groundGrassRough = loadGroundTex('assets/textures/ground/meadow_grass_rough.jpg', false, 390, 571);
+  const groundDirtBase = loadGroundTex('assets/textures/ground/forest_dirt_base.jpg', true, 1, 1);
+  const groundCobbleBase = loadGroundTex('assets/textures/ground/village_cobble_base.jpg', true, 1, 1);
+  const groundPebbleBase = loadGroundTex('assets/textures/ground/river_pebbles_base.jpg', true, 1, 1);
+  const groundRoadDirt = loadGroundTex('assets/textures/ground/forest_dirt_base.jpg', true, 1.8, 22);
+
+  const grassMat = new THREE.MeshStandardMaterial({
+    map: groundGrassBase,
+    normalMap: groundGrassNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: groundGrassRough,
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.28,
   });
-  // Welt-Raum Splat- & Makro-Noise-Blending: Gras <-> Erdweg <-> Dorfplatz-Kopfsteinpflaster (0 extra Draw-Calls!)
-  grassMat.customProgramCacheKey = () => 'terrain-splat-blend-v1';
+  // Welt-Raum Splat- & Makro-Noise-Blending: scharfes Gras <-> Walderde <-> feines Dorf-Kopfsteinpflaster <-> Uferkiesel
+  grassMat.customProgramCacheKey = () => 'terrain-splat-blend-v2';
   grassMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uDirtMap = { value: tex.earthPath.map };
-    shader.uniforms.uStoneMap = { value: tex.stonePlaza.map };
+    shader.uniforms.uDirtMap = { value: groundDirtBase };
+    shader.uniforms.uStoneMap = { value: groundCobbleBase };
+    shader.uniforms.uPebbleMap = { value: groundPebbleBase };
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
       `
@@ -993,6 +1024,7 @@ export function buildWorld(): WorldData {
       #include <common>
       uniform sampler2D uDirtMap;
       uniform sampler2D uStoneMap;
+      uniform sampler2D uPebbleMap;
       varying vec3 vTerrainWorldPos;
       float tHash( vec2 p ) {
         return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453123 );
@@ -1024,8 +1056,8 @@ export function buildWorld(): WorldData {
       float nEdge = ( tNoise( wpXZ * 0.28 ) - 0.5 ) * 2.8;
 
       // Sanfte Wiesen-Makro-Variation gegen Kachel-Wiederholung (wärmere Lichtungen <-> moosigere Schatten)
-      vec3 meadowWarm = vec3( 1.02, 0.98, 0.84 );
-      vec3 meadowCool = vec3( 0.72, 0.80, 0.68 );
+      vec3 meadowWarm = vec3( 1.02, 0.98, 0.86 );
+      vec3 meadowCool = vec3( 0.74, 0.81, 0.70 );
       diffuseColor.rgb *= mix( meadowCool, meadowWarm, smoothstep( 0.22, 0.78, nMacro ) );
 
       // Weiche Erd-Schultern entlang der Königsstraße (verschmilzt nahtlos mit der Straßen-Alpha-Kante)
@@ -1036,10 +1068,10 @@ export function buildWorld(): WorldData {
         dirtRoadMask = 1.0 - smoothstep( 2.2, 6.2, dRoad );
       }
 
-      // Dorf Aschenbach: organisches Dorfplatz-Pflaster + ausgetretener Erdring um das Lagerfeuer
+      // Dorf Aschenbach: feines mittelalterliches Dorfplatz-Pflaster + ausgetretener Erdring um das Lagerfeuer
       float dVillage = length( wpXZ - vec2( 0.0, 1352.0 ) ) + nEdge * 1.45;
       float dCampfire = length( wpXZ - vec2( -3.8, 1361.5 ) ) + nEdge * 0.9;
-      float villagePlazaMask = ( 1.0 - smoothstep( 7.5, 19.5, dVillage ) ) * 0.68;
+      float villagePlazaMask = ( 1.0 - smoothstep( 7.5, 19.5, dVillage ) ) * 0.82;
       float campfireDirtMask = ( 1.0 - smoothstep( 2.0, 6.2, dCampfire ) ) * 0.88;
 
       // Schmaler Trampelpfad von Kaels Randhütte (-20, 1373.5) zur Dorfkreuzung (-4, 1356)
@@ -1048,7 +1080,7 @@ export function buildWorld(): WorldData {
       vec2 fpAB = fpB - fpA;
       float fpT = clamp( dot( wpXZ - fpA, fpAB ) / dot( fpAB, fpAB ), 0.0, 1.0 );
       float dFootpath = length( wpXZ - ( fpA + fpAB * fpT ) ) + nEdge * 0.42;
-      float footpathMask = ( 1.0 - smoothstep( 1.0, 2.5, dFootpath ) ) * 0.78;
+      float footpathMask = ( 1.0 - smoothstep( 1.0, 2.5, dFootpath ) ) * 0.80;
 
       // Kurzer Querweg über die Dorfkreuzung (Ost-West-Achse bei z = 1352)
       vec2 crA = vec2( -22.0, 1352.0 );
@@ -1056,25 +1088,28 @@ export function buildWorld(): WorldData {
       vec2 crAB = crB - crA;
       float crT = clamp( dot( wpXZ - crA, crAB ) / dot( crAB, crAB ), 0.0, 1.0 );
       float dCrossLane = length( wpXZ - ( crA + crAB * crT ) ) + nEdge * 0.50;
-      float crossLaneMask = ( 1.0 - smoothstep( 1.8, 3.8, dCrossLane ) ) * 0.65;
+      float crossLaneMask = ( 1.0 - smoothstep( 1.8, 3.8, dCrossLane ) ) * 0.68;
 
-      // Ufer-Sand/Erde rund um den Waldsee
+      // Feuchte Uferkiesel rund um den Waldsee
       float dLake = length( wpXZ - vec2( -48.0, 1362.0 ) ) + nEdge * 0.9;
-      float lakeBankMask = ( 1.0 - smoothstep( 26.5, 34.5, dLake ) ) * 0.72;
+      float lakeBankMask = ( 1.0 - smoothstep( 26.5, 34.5, dLake ) ) * 0.86;
 
-      vec3 dirtTex = texture2D( uDirtMap, wpXZ * 0.14 ).rgb * vec3( 0.90, 0.85, 0.78 );
-      vec3 stoneTex = texture2D( uStoneMap, wpXZ * 0.16 ).rgb * vec3( 0.92, 0.89, 0.84 );
+      // Feine Welt-Kachelung: forest_dirt ~4.0 m, village_cobble ~2.94 m, river_pebbles ~3.85 m
+      vec3 dirtTex = texture2D( uDirtMap, wpXZ * 0.25 ).rgb * vec3( 0.94, 0.90, 0.84 );
+      vec3 stoneTex = texture2D( uStoneMap, wpXZ * 0.34 ).rgb * vec3( 0.95, 0.93, 0.89 );
+      vec3 pebbleTex = texture2D( uPebbleMap, wpXZ * 0.26 ).rgb * vec3( 0.90, 0.92, 0.93 );
 
-      float dirtBlend = clamp( max( max( max( dirtRoadMask * 0.82, campfireDirtMask ), max( footpathMask, crossLaneMask ) ), lakeBankMask ), 0.0, 1.0 );
+      float dirtBlend = clamp( max( max( dirtRoadMask * 0.84, campfireDirtMask ), max( footpathMask, crossLaneMask ) ), 0.0, 1.0 );
       diffuseColor.rgb = mix( diffuseColor.rgb, dirtTex, dirtBlend );
-      diffuseColor.rgb = mix( diffuseColor.rgb, stoneTex, villagePlazaMask * ( 1.0 - campfireDirtMask * 0.65 ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, stoneTex, villagePlazaMask * ( 1.0 - campfireDirtMask * 0.68 ) );
+      diffuseColor.rgb = mix( diffuseColor.rgb, pebbleTex, lakeBankMask );
       `
     );
   };
 
   const roadEdgeAlphaTex = createRoadEdgeAlphaTexture();
   const mudRoadMat = new THREE.MeshLambertMaterial({
-    map: tex.earthPath.map,
+    map: groundRoadDirt,
     alphaMap: roadEdgeAlphaTex,
     transparent: true,
     depthWrite: false,
@@ -3063,13 +3098,21 @@ export function buildWorld(): WorldData {
       tableHelmetProp.visible = false;
       kaelInteriorGroup.add(tableHelmetProp);
 
-      // Warme Eisen-Laterne neben dem Helm auf dem Tisch
-      const lanternPos = new THREE.Vector3(hutX + 2.24, 1.32, hutZ - 1.7);
+      // Warme Eisen-Laterne neben dem Helm auf dem Tisch (weicher gedämpfter Docht statt grellem Fleck!)
+      const lanternPos = new THREE.Vector3(hutX + 2.24, 1.18, hutZ - 1.72);
       const kLanternGroup = new THREE.Group();
       const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), ironMat);
       lanternBase.position.set(hutX + 2.24, 1.03, hutZ - 1.72);
-      const lanternGlow = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), flameInnerMat);
-      lanternGlow.position.set(hutX + 2.24, 1.07, hutZ - 1.72);
+      const lanternGlow = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.026, 0),
+        new THREE.MeshBasicMaterial({
+          color: 0xffbe73,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+        })
+      );
+      lanternGlow.position.set(hutX + 2.24, 1.03, hutZ - 1.72);
       const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.1, 6), ironMat);
       lanternCap.position.set(hutX + 2.24, 1.24, hutZ - 1.72);
       kLanternGroup.add(lanternBase, lanternCap);

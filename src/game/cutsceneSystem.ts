@@ -163,7 +163,11 @@ function disposeObjectTree(root: THREE.Object3D): void {
       if (!m) continue;
       materials.add(m);
       const mapTex = (m as THREE.MeshBasicMaterial).map;
-      if (mapTex) textures.add(mapTex);
+      if (mapTex && !mapTex.userData?.shared) textures.add(mapTex);
+      const nrmTex = (m as THREE.MeshStandardMaterial).normalMap;
+      if (nrmTex && !nrmTex.userData?.shared) textures.add(nrmTex);
+      const rghTex = (m as THREE.MeshStandardMaterial).roughnessMap;
+      if (rghTex && !rghTex.userData?.shared) textures.add(rghTex);
     }
   });
 
@@ -325,32 +329,90 @@ function addInstancedGlbToGroup(
   }
 }
 
-function createGravelBankTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#383d3f';
-  ctx.fillRect(0, 0, 256, 256);
+const cutsceneGroundTexCache = new Map<string, THREE.Texture>();
+let sharedCutsceneTexLoader: THREE.TextureLoader | null = null;
 
-  for (let i = 0; i < 240; i++) {
-    const x = (i * 71 + 19) % 256;
-    const y = (i * 43 + 11) % 256;
-    const r = 2 + (i % 5) * 1.8;
-    const tone = 42 + (i % 6) * 7;
-    ctx.fillStyle =
-      i % 7 === 0 ? `rgb(${tone - 4}, ${tone + 6}, ${tone - 2})` : `rgb(${tone}, ${tone + 2}, ${tone + 4})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r * 1.2, r * 0.85, (i % 5) * 0.6, 0, Math.PI * 2);
-    ctx.fill();
+function loadCutsceneGroundTex(
+  relativePath: string,
+  repeatX: number,
+  repeatY: number,
+  isSrgb: boolean
+): THREE.Texture {
+  const key = `${relativePath}|${repeatX}|${repeatY}|${isSrgb ? 1 : 0}`;
+  const cached = cutsceneGroundTexCache.get(key);
+  if (cached) return cached;
+  if (!sharedCutsceneTexLoader) {
+    sharedCutsceneTexLoader = new THREE.TextureLoader();
   }
-
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = sharedCutsceneTexLoader.load(resolveAssetUrl(relativePath));
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 10);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 8;
+  tex.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.userData.shared = true;
+  tex.needsUpdate = true;
+  cutsceneGroundTexCache.set(key, tex);
   return tex;
+}
+
+function buildGrassTuftsInstanced(
+  tufts: { x: number; y: number; z: number; s: number; ry: number }[],
+  colorHex: number
+): THREE.InstancedMesh {
+  // Lightweight 3-crossed-blade curved grass tuft (18 tris per tuft, matte DoubleSide)
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const bladeCount = 3;
+  for (let b = 0; b < bladeCount; b++) {
+    const yaw = (b / bladeCount) * Math.PI + (b === 1 ? 0.14 : -0.08);
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const halfW = 0.085;
+    const midY = 0.24;
+    const tipY = 0.44 + (b % 2) * 0.08;
+    const lean = 0.08 * (b % 2 === 0 ? 1 : -1);
+    const base = positions.length / 3;
+    // Bottom pair, mid pair, tip
+    positions.push(
+      -halfW * cosY, 0, -halfW * sinY,
+      halfW * cosY, 0, halfW * sinY,
+      -halfW * 0.55 * cosY + lean * 0.4 * -sinY, midY, -halfW * 0.55 * sinY + lean * 0.4 * cosY,
+      halfW * 0.55 * cosY + lean * 0.4 * -sinY, midY, halfW * 0.55 * sinY + lean * 0.4 * cosY,
+      lean * -sinY, tipY, lean * cosY
+    );
+    uvs.push(0, 0, 1, 0, 0.2, 0.55, 0.8, 0.55, 0.5, 1);
+    indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, tufts.length));
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < tufts.length; i++) {
+    const it = tufts[i]!;
+    dummy.position.set(it.x, it.y, it.z);
+    dummy.rotation.set(0, it.ry, 0);
+    dummy.scale.set(it.s, it.s, it.s);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+  }
+  inst.count = tufts.length;
+  inst.instanceMatrix.needsUpdate = true;
+  inst.castShadow = false;
+  inst.receiveShadow = true;
+  inst.frustumCulled = false;
+  return inst;
 }
 
 export class CutsceneDirector {
@@ -368,6 +430,7 @@ export class CutsceneDirector {
 
   // Isolated Nightmare Diorama (created on startIntro, fully disposed on cleanup!)
   private nightmareGroup: THREE.Group | null = null;
+  private nightmareCoreReady = false;
   private nightmareDoorPivot: THREE.Group | null = null;
   private nightmareCabLeftPivot: THREE.Object3D | null = null;
   private nightmareCabRightPivot: THREE.Object3D | null = null;
@@ -501,9 +564,17 @@ export class CutsceneDirector {
       const rMesh = new THREE.Mesh(rainGeo, rainMat);
       rMesh.rotation.z = 0.14;
       rMesh.frustumCulled = true;
-      const ox = ((i * 37) % 26) - 13;
+      let ox = ((i * 37) % 26) - 13;
       const oy = (i * 0.43) % 11;
-      const oz = ((i * 43) % 26) - 13;
+      let oz = ((i * 43) % 26) - 13;
+      // Keep every rain streak strictly outside the cottage roof footprint (no rain indoors!)
+      if (Math.abs(ox) < 4.5 && Math.abs(oz) < 4.1) {
+        if (Math.abs(ox) >= Math.abs(oz)) {
+          ox = ox >= 0 ? ox + 4.8 : ox - 4.8;
+        } else {
+          oz = oz >= 0 ? oz + 4.4 : oz - 4.4;
+        }
+      }
       rMesh.position.set(ox, oy, oz);
       this.rainGroup.add(rMesh);
       this.raindrops.push({ mesh: rMesh, ox, oy, oz, speed: 16 + (i % 4) * 2.6 });
@@ -523,23 +594,74 @@ export class CutsceneDirector {
     const nz = NIGHTMARE_CENTER.z;
     const root = new THREE.Group();
     this.nightmareGroup = root;
+    this.nightmareCoreReady = false;
     this.nightmareFlamePlanes = [];
 
-    const groundMat = createAnimeToonMaterial({ color: 0x2c3629, roughness: 0.96, side: THREE.DoubleSide });
     const darkTimberMat = createAnimeToonMaterial({ color: 0x3d2d20, roughness: 0.92, side: THREE.DoubleSide });
     const ironMat = createAnimeToonMaterial({ color: 0x27272e, roughness: 0.72 });
     const rugMat = createAnimeToonMaterial({ color: 0x5f2726, roughness: 0.95 });
 
-    // 1. Dark valley ground
+    // 1. Sharp seamless valley ground (forest_dirt PBR blended into meadow_grass outside r > 6.5m)
+    const dirtBase = loadCutsceneGroundTex('assets/textures/ground/forest_dirt_base.jpg', 26, 26, true);
+    const dirtNormal = loadCutsceneGroundTex('assets/textures/ground/forest_dirt_normal.png', 26, 26, false);
+    const dirtRough = loadCutsceneGroundTex('assets/textures/ground/forest_dirt_rough.jpg', 26, 26, false);
+    const meadowBase = loadCutsceneGroundTex('assets/textures/ground/meadow_grass_base.jpg', 1, 1, true);
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: dirtBase,
+      normalMap: dirtNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: dirtRough,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.25,
+      side: THREE.DoubleSide,
+    });
+    groundMat.customProgramCacheKey = () => 'nightmare-ground-blend-v1';
+    groundMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uMeadowMap = { value: meadowBase };
+      shader.uniforms.uCenterXZ = { value: new THREE.Vector2(nx, nz) };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vNmWorldPos;')
+        .replace(
+          '#include <project_vertex>',
+          'vNmWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\n#include <project_vertex>'
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform sampler2D uMeadowMap;\nuniform vec2 uCenterXZ;\nvarying vec3 vNmWorldPos;'
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          float dNm = length( vNmWorldPos.xz - uCenterXZ );
+          float grassMix = smoothstep( 5.8, 12.5, dNm );
+          vec3 mCol = texture2D( uMeadowMap, vNmWorldPos.xz * 0.24 ).rgb * vec3( 0.86, 0.90, 0.82 );
+          diffuseColor.rgb = mix( diffuseColor.rgb * vec3( 0.90, 0.88, 0.84 ), mCol, grassMix );`
+        );
+    };
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(nx, 0, nz);
     ground.receiveShadow = true;
     root.add(ground);
 
+    // Lightweight instanced valley grass tufts around cottage perimeter, rocks & treeline
+    const nmTufts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
+    for (let i = 0; i < 185; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const dist = 5.4 + ((i * 13) % 16) * 0.85 + Math.sin(i * 1.9) * 0.6;
+      const gx = nx + Math.cos(ang) * dist;
+      const gz = nz + Math.sin(ang) * dist;
+      if (Math.abs(gx - nx) < 4.3 && Math.abs(gz - nz) < 3.8) continue;
+      if (Math.abs(gx - nx) < 2.2 && gz >= nz - 10.5 && gz <= nz - 3.2) continue;
+      nmTufts.push({ x: gx, y: 0.0, z: gz, s: 0.72 + (i % 5) * 0.16, ry: i * 1.71 });
+    }
+    root.add(buildGrassTuftsInstanced(nmTufts, 0x45583a));
+
     // 2. Real medieval house GLB (medieval_house_a.glb: native W=5.5, D=4.8, floorY=0.36, doorLocalX=-0.18, doorW=1.34, doorH=2.26)
     // Scaled (1.35, 1.25, 1.35) -> W=7.42, D=6.48, floorY=0.08m exact at y=-0.37, rotated PI so doorway faces North (-Z)
-    void loadCutsceneGlbParts('assets/models/medieval_house_a.glb', {
+    const houseP = loadCutsceneGlbParts('assets/models/medieval_house_a.glb', {
       tintHex: 0xc9bfb0,
       tintStrength: 0.28,
       doubleSideAll: true,
@@ -654,7 +776,7 @@ export class CutsceneDirector {
     });
 
     // 4. Real interior GLB props (medieval_table, iron_lantern, wooden_barrel, wooden_chest)
-    void loadCutsceneGlbParts('assets/models/medieval_table.glb').then((parts) => {
+    const tableP = loadCutsceneGlbParts('assets/models/medieval_table.glb').then((parts) => {
       if (this.nightmareGroup !== root || parts.length === 0) return;
       const g = new THREE.Group();
       for (const p of parts) g.add(new THREE.Mesh(p.geo, p.mat));
@@ -692,7 +814,7 @@ export class CutsceneDirector {
     // Local front doors face +Z -> rotated Math.PI so they face North (-Z) into the room.
     // door_left (hinge -X): -openRad opens outward; door_right (hinge +X): +openRad opens outward.
     const cabPos = this.nightmareCabPos;
-    void loadCutsceneGlbScene('assets/models/wooden_cabinet.glb', { doubleSideAll: true }).then((cabRoot) => {
+    const cabP = loadCutsceneGlbScene('assets/models/wooden_cabinet.glb', { doubleSideAll: true }).then((cabRoot) => {
       if (this.nightmareGroup !== root || !cabRoot) return;
       cabRoot.position.copy(cabPos);
       cabRoot.rotation.y = Math.PI;
@@ -705,7 +827,7 @@ export class CutsceneDirector {
     });
 
     // Real stone_hearth.glb (firebox opens +Z -> rotated -Math.PI/2 so it faces West (-X) into the room)
-    void loadCutsceneGlbParts('assets/models/stone_hearth.glb').then((parts) => {
+    const hearthP = loadCutsceneGlbParts('assets/models/stone_hearth.glb').then((parts) => {
       if (this.nightmareGroup !== root || parts.length === 0) return;
       const g = new THREE.Group();
       for (const p of parts) {
@@ -747,7 +869,7 @@ export class CutsceneDirector {
     const rug = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.025, 2.2), rugMat);
     rug.position.set(nx, 0.095, nz - 0.25);
     root.add(rug);
-    void loadCutsceneGlbParts('assets/models/wooden_bed.glb').then((parts) => {
+    const bedP = loadCutsceneGlbParts('assets/models/wooden_bed.glb').then((parts) => {
       if (this.nightmareGroup !== root || parts.length === 0) return;
       const g = new THREE.Group();
       for (const p of parts) {
@@ -759,6 +881,15 @@ export class CutsceneDirector {
       g.position.set(nx + 2.45, 0.08, nz - 1.9);
       g.rotation.y = 0;
       root.add(g);
+    });
+
+    // Keep blackout curtain raised until cottage & core interior GLBs finish loading (no floating door!)
+    const coreFallback = window.setTimeout(() => {
+      if (this.nightmareGroup === root) this.nightmareCoreReady = true;
+    }, 5000);
+    void Promise.all([houseP, cabP, hearthP, bedP, tableP]).then(() => {
+      window.clearTimeout(coreFallback);
+      if (this.nightmareGroup === root) this.nightmareCoreReady = true;
     });
 
     // Subtle dark burgundy floor pools beneath parents (faded in only after collapse — no bright red!)
@@ -798,6 +929,7 @@ export class CutsceneDirector {
     this.scene.remove(this.nightmareGroup);
     disposeObjectTree(this.nightmareGroup);
     this.nightmareGroup = null;
+    this.nightmareCoreReady = false;
     this.nightmareDoorPivot = null;
     this.nightmareCabLeftPivot = null;
     this.nightmareCabRightPivot = null;
@@ -818,13 +950,47 @@ export class CutsceneDirector {
     const root = new THREE.Group();
     this.riverGroup = root;
 
-    const gravelTex = createGravelBankTexture();
-    const bankMat = createAnimeToonMaterial({
-      color: 0xffffff,
-      map: gravelTex,
-      roughness: 0.96,
+    const pebbleBase = loadCutsceneGroundTex('assets/textures/ground/river_pebbles_base.jpg', 18, 23, true);
+    const pebbleNormal = loadCutsceneGroundTex('assets/textures/ground/river_pebbles_normal.png', 18, 23, false);
+    const pebbleRough = loadCutsceneGroundTex('assets/textures/ground/river_pebbles_rough.jpg', 18, 23, false);
+    const bankDirtBase = loadCutsceneGroundTex('assets/textures/ground/forest_dirt_base.jpg', 1, 1, true);
+    const bankGrassBase = loadCutsceneGroundTex('assets/textures/ground/meadow_grass_base.jpg', 1, 1, true);
+    const bankMat = new THREE.MeshStandardMaterial({
+      map: pebbleBase,
+      normalMap: pebbleNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: pebbleRough,
+      roughness: 0.85,
+      metalness: 0.0,
+      envMapIntensity: 0.3,
       side: THREE.DoubleSide,
     });
+    bankMat.customProgramCacheKey = () => 'river-bank-blend-v1';
+    bankMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDirtMap = { value: bankDirtBase };
+      shader.uniforms.uGrassMap = { value: bankGrassBase };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRvWorldPos;')
+        .replace(
+          '#include <project_vertex>',
+          'vRvWorldPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\n#include <project_vertex>'
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform sampler2D uDirtMap;\nuniform sampler2D uGrassMap;\nvarying vec3 vRvWorldPos;'
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec2 rvXZ = vRvWorldPos.xz;
+          float h = vRvWorldPos.y;
+          vec3 dCol = texture2D( uDirtMap, rvXZ * 0.25 ).rgb * vec3( 0.88, 0.86, 0.82 );
+          vec3 gCol = texture2D( uGrassMap, rvXZ * 0.24 ).rgb * vec3( 0.82, 0.88, 0.80 );
+          diffuseColor.rgb = mix( diffuseColor.rgb * vec3( 0.88, 0.90, 0.92 ), dCol, smoothstep( 0.16, 0.52, h ) );
+          diffuseColor.rgb = mix( diffuseColor.rgb, gCol, smoothstep( 0.42, 0.92, h ) * 0.85 );`
+        );
+    };
 
     // 1. Sculpted terrain spanning BOTH riverbanks (rotated ONLY -Math.PI/2 around X -> rock-solid visible ground!)
     const terrainGeo = new THREE.PlaneGeometry(70, 90, 32, 32);
@@ -841,6 +1007,19 @@ export class CutsceneDirector {
     terrainMesh.receiveShadow = true;
     root.add(terrainMesh);
 
+    // Lightweight instanced riverbank grass tufts along both upper shores (rescue clearing kept open!)
+    const rvTufts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
+    for (let i = 0; i < 165; i++) {
+      const isNear = i < 110;
+      const gx = isNear
+        ? rx + 2.1 + ((i * 7) % 11) * 0.65 + Math.sin(i * 1.9) * 0.35
+        : rx - 13.8 - ((i * 5) % 6) * 0.7;
+      const gz = isNear ? rz - 18 + (i / 110) * 34 : rz - 18 + ((i - 110) / 55) * 34;
+      if (isNear && Math.hypot(gx - (rx + 2.65), gz - rz) < 2.2) continue;
+      rvTufts.push({ x: gx, y: getRiverBankHeight(gx, gz) - 0.02, z: gz, s: 0.7 + (i % 4) * 0.16, ry: i * 1.63 });
+    }
+    root.add(buildGrassTuftsInstanced(rvTufts, 0x3b4e38));
+
     // 2. Real animated river shader (createCanalWaterMaterial tuned for calm misty twilight river!)
     const waterBundle = createCanalWaterMaterial(0, 42);
     const u = waterBundle.material.uniforms;
@@ -856,16 +1035,19 @@ export class CutsceneDirector {
     riverPlane.position.set(rx - 4.8, -0.05, rz);
     root.add(riverPlane);
 
-    // 3. Real GLB boulders, pines & shore bushes (NO Dodecahedrons, NO primitive cones, NO reed sticks!)
+    // 3. Real GLB boulders, pines & shore bushes — strict stone-free drift & camera corridor!
     const dummy = new THREE.Object3D();
     const rockMatrices: THREE.Matrix4[] = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 22; i++) {
       const isStream = i < 6;
       const px = isStream
-        ? rx - 6.2 + (i % 3) * 2.5 + Math.sin(i * 1.8) * 0.4
-        : rx + 1.8 + (i % 5) * 1.15 + Math.sin(i * 2.1) * 0.35;
-      const pz = isStream ? rz - 10 + i * 3.1 : rz - 18 + (i - 6) * 2.1;
-      const s = isStream ? 1.1 + (i % 3) * 0.35 : 0.72 + (i % 4) * 0.28;
+        ? rx - 7.8 + (i % 2) * 1.85 + Math.sin(i * 1.8) * 0.35
+        : rx + 3.4 + (i % 4) * 1.15 + Math.sin(i * 2.1) * 0.35;
+      const pz = isStream ? rz - 14 + i * 4.8 : rz - 18 + (i - 6) * 2.2;
+      // Keep Kael's drift path & water-side camera corridor completely rock-free!
+      if (px > rx - 4.4 && px < rx + 1.8 && pz > rz - 11.5 && pz < rz + 4.5) continue;
+      if (Math.hypot(px - (rx + 2.65), pz - rz) < 2.1) continue;
+      const s = isStream ? 1.05 + (i % 3) * 0.3 : 0.72 + (i % 4) * 0.25;
       const baseY = isStream ? -0.18 : getRiverBankHeight(px, pz) - 0.16 * s;
       dummy.position.set(px, baseY, pz);
       dummy.rotation.set(Math.sin(i * 2.1) * 0.12, i * 1.1, Math.cos(i * 1.7) * 0.1);
@@ -983,8 +1165,12 @@ export class CutsceneDirector {
       this.scene.add(this.stormDoorLight);
     }
     if (!this.lanternLight) {
-      this.lanternLight = new THREE.PointLight(0xffaa55, 0, 9.0, 1.5);
-      this.lanternLight.position.copy(this.world.kaelHut.lanternPos);
+      this.lanternLight = new THREE.PointLight(0xffba78, 0, 7.5, 1.8);
+      this.lanternLight.position.set(
+        this.world.kaelHut.lanternPos.x,
+        this.world.kaelHut.lanternPos.y + 0.12,
+        this.world.kaelHut.lanternPos.z
+      );
       this.scene.add(this.lanternLight);
     }
 
@@ -1354,7 +1540,7 @@ export class CutsceneDirector {
     const nx = NIGHTMARE_CENTER.x;
     const nz = NIGHTMARE_CENTER.z;
 
-    if (!this.introActorsReady && this.introLoadingStarted) {
+    if ((!this.introActorsReady || !this.nightmareCoreReady) && this.introLoadingStarted) {
       this.setAtmosphereMood('nightmare_calm', dt);
       camera.position.set(nx - 4.2, 2.0, nz - 13.5);
       camera.lookAt(nx, 1.1, nz - 4.0);
@@ -1365,6 +1551,7 @@ export class CutsceneDirector {
           kind: 'intro',
           subtitleSpeaker: tr('speaker_narrator'),
           subtitleText: tr('cs_intro_boot'),
+          blackoutAlpha: 1,
           progress: 0.01,
         },
       };
@@ -1503,8 +1690,8 @@ export class CutsceneDirector {
       this.camDesiredLook.set(nx, 1.12, nz - 3.0);
       this.applySmoothCamera('act2_run_ext', dt, camera, 6.0, 0.055, 60);
     } else if (beat.index === 3) {
-      // Beat 3: Clean CUT inside! Kael hides deep in cabinet (zero hand clipping!), parents brace closed door
-      this.rainGroup.visible = true;
+      // Beat 3: Clean CUT inside! Rain strictly hidden indoors; Kael hides in cabinet, parents brace door
+      this.rainGroup.visible = false;
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
       if (this.hearthLight) {
         this.hearthLight.intensity = 3.4 + Math.sin(t * 10.2) * 0.3;
@@ -1569,13 +1756,14 @@ export class CutsceneDirector {
       this.poseGlbActor(intruderA, nx, -20, nz, 0, 0, dt, t, false);
       this.poseGlbActor(intruderB, nx, -20, nz, 0, 0, dt, t, false);
 
-      this.camDesiredPos.set(nx + 1.3, 1.36, nz + 0.55);
+      // Clear West interior side so Father (+X) never clips close to the lens
+      this.camDesiredPos.set(nx - 1.95, 1.44, nz - 0.15);
       this.camDesiredLook.set(
         THREE.MathUtils.lerp(cab.x, nx, smooth01(0.45, 0.75, beatP)),
-        1.12,
-        THREE.MathUtils.lerp(cab.z - 0.2, nz - 2.4, smooth01(0.45, 0.75, beatP))
+        1.14,
+        THREE.MathUtils.lerp(cab.z - 0.2, nz - 2.6, smooth01(0.45, 0.75, beatP))
       );
-      this.applySmoothCamera('act2_hide', dt, camera, 5.5, -0.025, 54);
+      this.applySmoothCamera('act2_hide', dt, camera, 5.5, -0.02, 56);
     } else if (beat.index === 4 || beat.index === 5 || beat.index === 6) {
       // Beats 4-6: Wider readable cabinet POV (~38% open center view, doors ajar outward at ±0.72 rad)
       showCabinetSlit = true;
@@ -1766,9 +1954,9 @@ export class CutsceneDirector {
       this.camDesiredLook.set(nx, 1.12, nz - 1.65);
       this.applySmoothCamera('act3_slit', dt, camera, 10.0, slitRoll, slitFov);
     } else if (beat.index === 7) {
-      // Beat 7: NEW AFTERMATH — silence + rain, cabinet creaks open, child Kael kneels between fallen parents
+      // Beat 7: NEW AFTERMATH — quiet interior (no indoor rain streaks!), cabinet creaks open, child Kael kneels
       showCabinetSlit = false;
-      this.rainGroup.visible = true;
+      this.rainGroup.visible = false;
       this.setAtmosphereMood('storm', dt, 0);
       this.setNightmareDoorAngle(-1.48);
       if (this.hearthLight) {
@@ -1855,7 +2043,7 @@ export class CutsceneDirector {
 
         this.setAtmosphereMood('village', dt, 0);
         if (this.lanternLight) {
-          this.lanternLight.intensity = 2.4 + Math.sin(t * 6.5) * 0.14;
+          this.lanternLight.intensity = 1.15 + Math.sin(t * 6.5) * 0.08;
         }
 
         const px = THREE.MathUtils.lerp(hx + 2.85, hx + 2.08, sitP);
@@ -1894,7 +2082,7 @@ export class CutsceneDirector {
       this.world.kaelHut.tableHelmProp.visible = false;
 
       if (this.lanternLight) {
-        this.lanternLight.intensity = 2.4 + Math.sin(t * 6.5) * 0.14;
+        this.lanternLight.intensity = 1.15 + Math.sin(t * 6.5) * 0.08;
       }
 
       this.player.root.visible = true;
@@ -2096,8 +2284,8 @@ export class CutsceneDirector {
 
     if (!this.riverActorsReady && this.riverLoadingStarted) {
       this.setAtmosphereMood('river_mist', dt);
-      camera.position.set(rx - 2.4, 1.0, rz - 8.8);
-      camera.lookAt(rx - 1.5, 0.2, rz);
+      camera.position.set(rx + 1.5, 0.95, rz - 6.2);
+      camera.lookAt(rx - 2.0, 0.12, rz - 3.5);
       return {
         done: false,
         hud: {
@@ -2105,6 +2293,7 @@ export class CutsceneDirector {
           kind: 'river',
           subtitleSpeaker: tr('speaker_narrator'),
           subtitleText: tr('cs_river_boot'),
+          blackoutAlpha: 1,
           progress: 0.02,
         },
       };
@@ -2139,16 +2328,17 @@ export class CutsceneDirector {
       this.poseGlbActor(bram, rx, -20, rz, 0, 0, dt, t, false);
       this.poseGlbActor(lin, rx, -20, rz, 0, 0, dt, t, false);
 
+      // Oblique side medium-wide shot from near shore (no foot-frontal view, clear rock-free corridor!)
       const camP = easeInOutCubic(beatP);
       this.camDesiredPos.set(
-        THREE.MathUtils.lerp(rx - 3.6, rx - 2.6, camP),
-        THREE.MathUtils.lerp(0.52, 0.6, camP),
-        THREE.MathUtils.lerp(rz - 8.5, rz - 3.0, camP)
+        THREE.MathUtils.lerp(rx + 1.65, rx + 1.35, camP),
+        THREE.MathUtils.lerp(0.92, 0.82, camP),
+        THREE.MathUtils.lerp(rz - 6.2, rz - 3.4, camP)
       );
-      this.camDesiredLook.set(driftX + 0.2, 0.08, driftZ + 0.3);
-      this.applySmoothCamera('river_drift', dt, camera, 5.2, 0, 50);
+      this.camDesiredLook.set(driftX, 0.06, driftZ + 0.15);
+      this.applySmoothCamera('river_drift', dt, camera, 5.2, 0, 48);
     } else if (beat.index === 1) {
-      // Beat 1: Grounded shoreline rescue — real Bram & Lin rush down, Bram kneels & tends, Lin holds lantern close
+      // Beat 1: Grounded shoreline rescue — Kael unobstructed in front, BOTH Bram & Lin behind on upland shore (+X)
       this.setAtmosphereMood('river_mist', dt, 0);
       blackoutAlpha = localT < 0.32 ? 1 - easeOutCubic(localT / 0.32) : 0;
       subtitleSpeaker = tr('npc_elder_bram_name');
@@ -2158,18 +2348,18 @@ export class CutsceneDirector {
       }
 
       const { youngKael, bram, lin } = this.riverActors;
-      const kx = rx + 2.85;
-      const ky = getRiverBankHeight(kx, rz);
-      this.poseGlbActor(youngKael, kx, ky, rz, -1.15, 0, dt, t, true, 'lying_drift', 1);
+      const kx = rx + 2.45;
+      const ky = getRiverBankHeight(kx, rz) + 0.02;
+      this.poseGlbActor(youngKael, kx, ky, rz, -0.35, 0, dt, t, true, 'lying_drift', 1);
 
       const approachP = easeInOutCubic(Math.min(1, beatP / 0.42));
       const kneelP = THREE.MathUtils.clamp((beatP - 0.42) / 0.34, 0, 1);
-      const kaelBodyX = kx + 1.0;
-      const kaelBodyZ = rz - 0.45;
+      const kaelBodyX = kx + 0.25;
+      const kaelBodyZ = rz;
 
-      // Side-positioned clearly OUTSIDE Kael's supine bounding box (zero hip/head overlap!)
-      const bx = THREE.MathUtils.lerp(rx + 8.4, rx + 4.12, approachP);
-      const bz = THREE.MathUtils.lerp(rz + 3.2, rz + 0.62, approachP);
+      // Both rescuers stay strictly on the upland side (+X, behind Kael away from water-side camera!)
+      const bx = THREE.MathUtils.lerp(rx + 8.5, rx + 3.85, approachP);
+      const bz = THREE.MathUtils.lerp(rz + 2.6, rz + 0.75, approachP);
       const by = getRiverBankHeight(bx, bz);
       const bramYaw = Math.atan2(kaelBodyX - bx, kaelBodyZ - bz);
       this.poseGlbActor(
@@ -2186,8 +2376,8 @@ export class CutsceneDirector {
         kneelP
       );
 
-      const lx = THREE.MathUtils.lerp(rx + 8.8, rx + 3.22, approachP);
-      const lz = THREE.MathUtils.lerp(rz - 2.6, rz - 1.38, approachP);
+      const lx = THREE.MathUtils.lerp(rx + 8.8, rx + 4.15, approachP);
+      const lz = THREE.MathUtils.lerp(rz - 0.5, rz - 0.75, approachP);
       const ly = getRiverBankHeight(lx, lz);
       const linYaw = Math.atan2(kaelBodyX - lx, kaelBodyZ - lz);
       this.poseGlbActor(
@@ -2211,12 +2401,12 @@ export class CutsceneDirector {
 
       const camP = easeInOutCubic(beatP);
       this.camDesiredPos.set(
-        THREE.MathUtils.lerp(rx + 0.75, rx + 1.85, camP),
-        THREE.MathUtils.lerp(0.85, 1.05, camP),
-        THREE.MathUtils.lerp(rz - 6.8, rz - 2.9, camP)
+        THREE.MathUtils.lerp(rx - 0.15, rx + 0.55, camP),
+        THREE.MathUtils.lerp(1.05, 1.18, camP),
+        THREE.MathUtils.lerp(rz - 4.6, rz - 2.8, camP)
       );
-      this.camDesiredLook.set(rx + 3.45, ky + 0.45, rz + 0.05);
-      this.applySmoothCamera('river_bank', dt, camera, 5.2, 0, 52);
+      this.camDesiredLook.set(rx + 2.95, ky + 0.45, rz + 0.05);
+      this.applySmoothCamera('river_bank', dt, camera, 5.2, 0, 50);
     } else {
       // Beat 2: Mist fade + ~0.7s breathing pause -> heroic low angle on Kael beside poster!
       if (localT < 0.35) {
