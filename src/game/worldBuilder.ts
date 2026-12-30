@@ -3077,16 +3077,23 @@ export function buildWorld(): WorldData {
       kaelLanternPlaceholderGroup = kLanternGroup;
       kaelLanternPos = new THREE.Vector3(hutX + 2.24, 0.92, hutZ - 1.72);
 
-      // Schlichte Pritsche an der Südost-Wand
-      const kCot = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.32, 2.15), darkTimberMat);
-      kCot.position.set(hutX + 2.85, 0.24, hutZ + 1.55);
-      const kBlanket = new THREE.Mesh(
-        new THREE.BoxGeometry(1.2, 0.12, 1.95),
-        createAnimeToonMaterial({ color: 0x2c323d, roughness: 0.92 })
-      );
-      kBlanket.position.set(hutX + 2.85, 0.44, hutZ + 1.55);
-      kaelInteriorGroup.add(kCot, kBlanket);
-      colliders.push(createBoxCollider(hutX + 2.85, 0.35, hutZ + 1.55, 1.28, 0.55, 2.10));
+      // Echtes wooden_bed.glb an der Südost-Wand (min_y = 0 bündig auf Boden y = 0.08,
+      // rotation.y = Math.PI -> Kopfende/Kissen im Süden (+Z), Fußende im Norden (-Z) Richtung Tür!)
+      colliders.push(createBoxCollider(hutX + 2.85, 0.46, hutZ + 1.55, 1.14, 0.82, 2.14));
+      loadMultiPartGlb('assets/models/wooden_bed.glb', (parts) => {
+        if (!kaelHutInteriorRef || parts.length === 0) return;
+        const bedGroup = new THREE.Group();
+        bedGroup.userData.noMerge = true;
+        for (const p of parts) {
+          const m = new THREE.Mesh(p.geo, p.mat);
+          m.castShadow = false;
+          m.receiveShadow = true;
+          bedGroup.add(m);
+        }
+        bedGroup.position.set(hutX + 2.85, 0.08, hutZ + 1.55);
+        bedGroup.rotation.y = Math.PI;
+        kaelHutInteriorRef.add(bedGroup);
+      });
 
       // Waffenständer, Fass & Reise-Truhe entlang der Westwand (exakte Einzel-Collider statt großer Sammel-Box!)
       const rackStand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.65, 1.25), darkTimberMat);

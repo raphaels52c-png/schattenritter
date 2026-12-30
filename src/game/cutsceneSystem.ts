@@ -251,6 +251,61 @@ function loadCutsceneGlbParts(
   });
 }
 
+function loadCutsceneGlbScene(
+  relativePath: string,
+  opts?: { tintHex?: number; tintStrength?: number; doubleSideAll?: boolean }
+): Promise<THREE.Group | null> {
+  const url = resolveAssetUrl(relativePath);
+  let tplPromise = cutsceneGlbCache.get(url);
+  if (!tplPromise) {
+    tplPromise = new Promise<GLTF | null>((resolve) => {
+      getCutsceneGlbLoader().load(
+        url,
+        (gltf) => resolve(gltf),
+        undefined,
+        (err) => {
+          console.warn(`[Cutscene GLB] Failed to load "${url}":`, err);
+          resolve(null);
+        }
+      );
+    });
+    cutsceneGlbCache.set(url, tplPromise);
+  }
+  return tplPromise.then((gltf) => {
+    if (!gltf) return null;
+    const cloned = gltf.scene.clone(true);
+    const tintAmt = opts?.tintStrength ?? 0;
+    const tintColor = opts?.tintHex !== undefined ? new THREE.Color(opts.tintHex) : null;
+    cloned.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      mesh.geometry = mesh.geometry.clone();
+      const applyMat = (rawMat: THREE.Material): THREE.Material => {
+        const mat = rawMat.clone();
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.metalness = 0.0;
+          mat.roughness = Math.max(mat.roughness ?? 0.9, 0.85);
+          mat.envMapIntensity = 0.42;
+          if (tintColor && tintAmt > 0) {
+            mat.color.lerp(tintColor, tintAmt);
+          }
+          mat.side = opts?.doubleSideAll ? THREE.DoubleSide : THREE.FrontSide;
+          mat.needsUpdate = true;
+        }
+        return mat;
+      };
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map(applyMat)
+        : mesh.material
+          ? applyMat(mesh.material)
+          : new THREE.MeshStandardMaterial({ color: 0x6b6b6b, roughness: 0.9, metalness: 0.0 });
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+    });
+    return cloned;
+  });
+}
+
 function addInstancedGlbToGroup(
   parent: THREE.Group,
   parts: CutsceneGlbPart[],
@@ -314,12 +369,14 @@ export class CutsceneDirector {
   // Isolated Nightmare Diorama (created on startIntro, fully disposed on cleanup!)
   private nightmareGroup: THREE.Group | null = null;
   private nightmareDoorPivot: THREE.Group | null = null;
-  private nightmareCabLeftPivot: THREE.Group | null = null;
-  private nightmareCabRightPivot: THREE.Group | null = null;
+  private nightmareCabLeftPivot: THREE.Object3D | null = null;
+  private nightmareCabRightPivot: THREE.Object3D | null = null;
+  private nightmareCabLeftAngle = 0;
+  private nightmareCabRightAngle = 0;
   private nightmareBloodMat: THREE.MeshBasicMaterial | null = null;
   private nightmareFlamePlanes: THREE.Mesh[] = [];
   private readonly nightmareCabPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 0.15, 0.08, NIGHTMARE_CENTER.z + 2.32);
-  private readonly nightmareHearthPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 2.85, 0.85, NIGHTMARE_CENTER.z - 0.25);
+  private readonly nightmareHearthPos = new THREE.Vector3(NIGHTMARE_CENTER.x + 2.75, 0.72, NIGHTMARE_CENTER.z - 0.25);
 
   // Isolated River Rescue Diorama (created on startRiverFlashback, fully disposed on cleanup!)
   private riverGroup: THREE.Group | null = null;
@@ -469,12 +526,9 @@ export class CutsceneDirector {
     this.nightmareFlamePlanes = [];
 
     const groundMat = createAnimeToonMaterial({ color: 0x2c3629, roughness: 0.96, side: THREE.DoubleSide });
-    const woodMat = createAnimeToonMaterial({ color: 0x6b5038, roughness: 0.9, side: THREE.DoubleSide });
     const darkTimberMat = createAnimeToonMaterial({ color: 0x3d2d20, roughness: 0.92, side: THREE.DoubleSide });
-    const stoneMat = createAnimeToonMaterial({ color: 0x52525b, roughness: 0.92 });
     const ironMat = createAnimeToonMaterial({ color: 0x27272e, roughness: 0.72 });
     const rugMat = createAnimeToonMaterial({ color: 0x5f2726, roughness: 0.95 });
-    const quiltMat = createAnimeToonMaterial({ color: 0x4d2c31, roughness: 0.94 });
 
     // 1. Dark valley ground
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), groundMat);
@@ -634,56 +688,44 @@ export class CutsceneDirector {
       root.add(g);
     });
 
-    // TEMP PLACEHOLDER (Phase 2: wooden_cabinet.glb)
+    // Real wooden_cabinet.glb (hollow interior + hinged child nodes door_left & door_right)
+    // Local front doors face +Z -> rotated Math.PI so they face North (-Z) into the room.
+    // door_left (hinge -X): -openRad opens outward; door_right (hinge +X): +openRad opens outward.
     const cabPos = this.nightmareCabPos;
-    const cabW = 1.48;
-    const cabH = 2.06;
-    const cabD = 0.86;
-    const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.1), darkTimberMat);
-    cabBack.position.set(cabPos.x, cabPos.y + cabH / 2, cabPos.z + cabD / 2 - 0.04);
-    const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.08, 0.12, cabD + 0.06), darkTimberMat);
-    cabTop.position.set(cabPos.x, cabPos.y + cabH, cabPos.z);
-    const cabBase = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.08, cabD), darkTimberMat);
-    cabBase.position.set(cabPos.x, cabPos.y + 0.04, cabPos.z);
-    root.add(cabBack, cabTop, cabBase);
-    for (const s of [-1, 1]) {
-      const cabSide = new THREE.Mesh(new THREE.BoxGeometry(0.1, cabH, cabD), darkTimberMat);
-      cabSide.position.set(cabPos.x + s * (cabW / 2 - 0.05), cabPos.y + cabH / 2, cabPos.z);
-      root.add(cabSide);
-    }
+    void loadCutsceneGlbScene('assets/models/wooden_cabinet.glb', { doubleSideAll: true }).then((cabRoot) => {
+      if (this.nightmareGroup !== root || !cabRoot) return;
+      cabRoot.position.copy(cabPos);
+      cabRoot.rotation.y = Math.PI;
+      cabRoot.scale.setScalar(1.16);
+      this.nightmareCabLeftPivot = cabRoot.getObjectByName('door_left') ?? null;
+      this.nightmareCabRightPivot = cabRoot.getObjectByName('door_right') ?? null;
+      if (this.nightmareCabLeftPivot) this.nightmareCabLeftPivot.rotation.y = this.nightmareCabLeftAngle;
+      if (this.nightmareCabRightPivot) this.nightmareCabRightPivot.rotation.y = this.nightmareCabRightAngle;
+      root.add(cabRoot);
+    });
 
-    const cabLeftPivot = new THREE.Group();
-    cabLeftPivot.position.set(cabPos.x - 0.66, cabPos.y, cabPos.z - cabD / 2 + 0.04);
-    const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
-    cabDoorL.position.set(0.325, cabH / 2, 0);
-    const cabHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-    cabHandleL.position.set(0.58, 1.02, -0.02);
-    cabLeftPivot.add(cabDoorL, cabHandleL);
-    root.add(cabLeftPivot);
-    this.nightmareCabLeftPivot = cabLeftPivot;
+    // Real stone_hearth.glb (firebox opens +Z -> rotated -Math.PI/2 so it faces West (-X) into the room)
+    void loadCutsceneGlbParts('assets/models/stone_hearth.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) {
+        const m = new THREE.Mesh(p.geo, p.mat);
+        m.castShadow = false;
+        m.receiveShadow = true;
+        g.add(m);
+      }
+      g.position.set(nx + 2.95, 0.08, nz - 0.25);
+      g.rotation.y = -Math.PI * 0.5;
+      g.scale.setScalar(1.06);
+      root.add(g);
+    });
 
-    const cabRightPivot = new THREE.Group();
-    cabRightPivot.position.set(cabPos.x + 0.66, cabPos.y, cabPos.z - cabD / 2 + 0.04);
-    const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
-    cabDoorR.position.set(-0.325, cabH / 2, 0);
-    const cabHandleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-    cabHandleR.position.set(-0.58, 1.02, -0.02);
-    cabRightPivot.add(cabDoorR, cabHandleR);
-    root.add(cabRightPivot);
-    this.nightmareCabRightPivot = cabRightPivot;
-
-    // TEMP PLACEHOLDER (Phase 2: stone_hearth.glb) — REAL animated flame planes inside!
-    const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 1.75), stoneMat);
-    hearthBase.position.set(nx + 3.05, 0.2, nz - 0.25);
-    const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.3, 1.45), stoneMat);
-    hearthHood.position.set(nx + 3.15, 2.35, nz - 0.25);
-    root.add(hearthBase, hearthHood);
-
+    // Animated flame planes positioned cleanly INSIDE the soot-blackened firebox above cold ash stones
     const flameTex = createCampfireFlameTexture();
-    const flameGeo = new THREE.PlaneGeometry(0.92, 1.18);
-    flameGeo.translate(0, 0.52, 0);
+    const flameGeo = new THREE.PlaneGeometry(0.7, 0.86);
+    flameGeo.translate(0, 0.42, 0);
     const flamesGroup = new THREE.Group();
-    flamesGroup.position.set(nx + 2.95, 0.28, nz - 0.25);
+    flamesGroup.position.set(nx + 2.86, 0.27, nz - 0.25);
     for (let k = 0; k < 3; k++) {
       const fMat = new THREE.MeshBasicMaterial({
         map: flameTex,
@@ -701,14 +743,23 @@ export class CutsceneDirector {
     }
     root.add(flamesGroup);
 
-    // TEMP PLACEHOLDER (Phase 2: wooden_bed.glb)
+    // Flat floor rug + real wooden_bed.glb (headboard local -Z against North wall)
     const rug = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.025, 2.2), rugMat);
     rug.position.set(nx, 0.095, nz - 0.25);
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 1.9), darkTimberMat);
-    bed.position.set(nx + 2.45, 0.25, nz - 1.9);
-    const quilt = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.72), quiltMat);
-    quilt.position.set(nx + 2.45, 0.45, nz - 1.9);
-    root.add(rug, bed, quilt);
+    root.add(rug);
+    void loadCutsceneGlbParts('assets/models/wooden_bed.glb').then((parts) => {
+      if (this.nightmareGroup !== root || parts.length === 0) return;
+      const g = new THREE.Group();
+      for (const p of parts) {
+        const m = new THREE.Mesh(p.geo, p.mat);
+        m.castShadow = false;
+        m.receiveShadow = true;
+        g.add(m);
+      }
+      g.position.set(nx + 2.45, 0.08, nz - 1.9);
+      g.rotation.y = 0;
+      root.add(g);
+    });
 
     // Subtle dark burgundy floor pools beneath parents (faded in only after collapse — no bright red!)
     const bloodMat = new THREE.MeshBasicMaterial({
@@ -736,6 +787,8 @@ export class CutsceneDirector {
   }
 
   private setNightmareCabinetOpen(leftRad: number, rightRad: number): void {
+    this.nightmareCabLeftAngle = leftRad;
+    this.nightmareCabRightAngle = rightRad;
     if (this.nightmareCabLeftPivot) this.nightmareCabLeftPivot.rotation.y = leftRad;
     if (this.nightmareCabRightPivot) this.nightmareCabRightPivot.rotation.y = rightRad;
   }
@@ -748,6 +801,8 @@ export class CutsceneDirector {
     this.nightmareDoorPivot = null;
     this.nightmareCabLeftPivot = null;
     this.nightmareCabRightPivot = null;
+    this.nightmareCabLeftAngle = 0;
+    this.nightmareCabRightAngle = 0;
     this.nightmareBloodMat = null;
     this.nightmareFlamePlanes = [];
   }
@@ -853,6 +908,32 @@ export class CutsceneDirector {
     }
     void loadCutsceneGlbParts('assets/models/pine_tree.glb', { tintHex: 0x28383a, tintStrength: 0.3 }).then((parts) => {
       if (this.riverGroup === root) addInstancedGlbToGroup(root, parts, pineMatrices);
+    });
+
+    // Real river_reed_cluster.glb along BOTH banks, sunk ~4.5 cm so octagonal earth mound vanishes into terrain!
+    const reedMatrices: THREE.Matrix4[] = [];
+    for (let i = 0; i < 26; i++) {
+      const isNear = i < 15;
+      const px = isNear
+        ? rx + 0.55 + (i % 3) * 0.85 + Math.sin(i * 2.3) * 0.25
+        : rx - 12.8 + (i % 3) * 0.95 + Math.cos(i * 1.9) * 0.25;
+      const pz = isNear
+        ? rz - 17.0 + i * 2.15 + Math.sin(i * 1.7) * 0.45
+        : rz - 16.5 + (i - 15) * 2.85 + Math.cos(i * 2.1) * 0.45;
+      if (isNear && Math.hypot(px - (rx + 2.0), pz - rz) < 2.2) continue;
+      const sc = 0.78 + (i % 4) * 0.16;
+      dummy.position.set(px, getRiverBankHeight(px, pz) - 0.045, pz);
+      dummy.rotation.set(Math.sin(i * 1.3) * 0.04, i * 1.73, Math.cos(i * 1.9) * 0.04);
+      dummy.scale.set(sc, sc * (0.9 + (i % 3) * 0.12), sc);
+      dummy.updateMatrix();
+      reedMatrices.push(dummy.matrix.clone());
+    }
+    void loadCutsceneGlbParts('assets/models/river_reed_cluster.glb', {
+      doubleSideAll: true,
+      tintHex: 0x263832,
+      tintStrength: 0.2,
+    }).then((parts) => {
+      if (this.riverGroup === root) addInstancedGlbToGroup(root, parts, reedMatrices);
     });
 
     this.riverMoonLight = new THREE.PointLight(0x8ec5fc, 1.9, 26, 1.3);
@@ -1449,11 +1530,11 @@ export class CutsceneDirector {
       this.poseGlbActor(childKael, kx, cab.y, kz, beatP > 0.36 ? Math.PI : 0, beatP < 0.4 ? 2.4 : 0, dt, t, beatP < 0.45);
 
       if (beatP < 0.36) {
-        this.setNightmareCabinetOpen(1.42, -1.42);
+        this.setNightmareCabinetOpen(-1.42, 1.42);
       } else {
         const closeP = easeInOutCubic(Math.min(1, (beatP - 0.36) / 0.2));
         const ang = THREE.MathUtils.lerp(1.42, 0.72, closeP);
-        this.setNightmareCabinetOpen(ang, -ang);
+        this.setNightmareCabinetOpen(-ang, ang);
       }
 
       const doorCloseP = THREE.MathUtils.clamp((beatP - 0.25) / 0.22, 0, 1);
@@ -1496,10 +1577,10 @@ export class CutsceneDirector {
       );
       this.applySmoothCamera('act2_hide', dt, camera, 5.5, -0.025, 54);
     } else if (beat.index === 4 || beat.index === 5 || beat.index === 6) {
-      // Beats 4-6: Wider readable cabinet POV (~38% open center view, doors ajar at ±0.72 rad)
+      // Beats 4-6: Wider readable cabinet POV (~38% open center view, doors ajar outward at ±0.72 rad)
       showCabinetSlit = true;
       this.rainGroup.visible = true;
-      this.setNightmareCabinetOpen(0.72, -0.72);
+      this.setNightmareCabinetOpen(-0.72, 0.72);
       this.poseGlbActor(childKael, nx, -20, nz, 0, 0, dt, t, false);
       this.setAtmosphereMood('storm', dt, this.lightningFlash);
 
@@ -1515,7 +1596,7 @@ export class CutsceneDirector {
       const swayY = Math.cos(t * 2.9) * 0.007;
       let slitFov = 56;
       let slitRoll = 0;
-      let slitZ = cab.z - 0.34;
+      let slitZ = cab.z - 0.28;
 
       if (beat.index === 4) {
         // Beat 4: Parents hold closed door against muffled blows; Kael whispers
@@ -1706,7 +1787,7 @@ export class CutsceneDirector {
 
       const openP = easeOutCubic(Math.min(1, localT / 1.1));
       const ang = THREE.MathUtils.lerp(0.72, 1.48, openP);
-      this.setNightmareCabinetOpen(ang, -ang);
+      this.setNightmareCabinetOpen(-ang, ang);
 
       this.poseGlbActor(intruderA, nx, -20, nz, 0, 0, dt, t, false);
       this.poseGlbActor(intruderB, nx, -20, nz, 0, 0, dt, t, false);
@@ -1734,7 +1815,7 @@ export class CutsceneDirector {
       this.camDesiredLook.set(nx, 0.78, nz - 0.7);
       this.applySmoothCamera('act3_aftermath', dt, camera, 5.2, 0, 54);
     } else if (beat.index === 8) {
-      // Beat 8: Hard shock cut (0.85s black + boom/heartbeat) -> Kael wakes IN HIS BED (kCot at hx+2.85, 0.44, hz+1.55)!
+      // Beat 8: Hard shock cut (0.85s black + boom/heartbeat) -> Kael wakes IN HIS BED (wooden_bed.glb at hx+2.85, 0.08, hz+1.55)!
       showCabinetSlit = false;
       this.rainGroup.visible = false;
       subtitleSpeaker = tr('speaker_kael');
@@ -1749,7 +1830,7 @@ export class CutsceneDirector {
 
         this.player.setHelmVisible(false);
         this.player.setSwordVisible(false);
-        this.player.root.position.set(hx + 2.85, 0.5, hz + 0.85);
+        this.player.root.position.set(hx + 2.85, 0.46, hz + 0.65);
         this.player.root.rotation.set(0, Math.PI, 0);
         this.player.setCutsceneBodyTilt(-Math.PI * 0.45, 0);
         this.player.root.visible = true;
@@ -1777,9 +1858,9 @@ export class CutsceneDirector {
           this.lanternLight.intensity = 2.4 + Math.sin(t * 6.5) * 0.14;
         }
 
-        const px = THREE.MathUtils.lerp(hx + 2.85, hx + 2.15, sitP);
-        const py = THREE.MathUtils.lerp(0.5, 0.12, sitP);
-        const pz = THREE.MathUtils.lerp(hz + 0.85, hz + 1.48, sitP);
+        const px = THREE.MathUtils.lerp(hx + 2.85, hx + 2.08, sitP);
+        const py = THREE.MathUtils.lerp(0.46, 0.08, sitP);
+        const pz = THREE.MathUtils.lerp(hz + 0.65, hz + 1.42, sitP);
         this.player.root.visible = true;
         this.player.root.position.set(px, py, pz);
         this.player.root.rotation.set(0, THREE.MathUtils.lerp(Math.PI, Math.PI + 0.55, sitP), 0);
