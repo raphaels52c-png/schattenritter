@@ -2018,12 +2018,21 @@ export async function parseVRMCharacterBuffer(
 // Gepuffertes GLB-Rigging & SkeletonUtils.clone() für animierte Dorf-NPCs
 // ---------------------------------------------------------------------------
 
+export type GLBCutscenePose =
+  | 'none'
+  | 'brace_door'
+  | 'fall_down'
+  | 'kneel_tend'
+  | 'attack_slash'
+  | 'lying_drift';
+
 export interface AnimatedNPCGLBOptions {
   baseHeight: number;
   scaleMultiplier?: number;
   clothingTintHex?: number;
   topColorHex?: number;
   hairTintHex?: number;
+  tintStrength?: number;
   rimRole?: 'npc';
 }
 
@@ -2031,6 +2040,7 @@ export interface AnimatedNPCRig {
   wrapper: THREE.Group;
   setShadowCasting: (enabled: boolean) => void;
   attachToRightHand: (obj: THREE.Object3D) => void;
+  setCutscenePose: (pose: GLBCutscenePose, progress: number, elapsed?: number) => void;
   animator: {
     update: (
       dt: number,
@@ -2089,9 +2099,10 @@ export async function loadAnimatedNPCFromGLB(
   const clonedMaterials: THREE.Material[] = [];
   const shadowMeshes: THREE.Mesh[] = [];
   const tintHex = options.clothingTintHex ?? options.topColorHex;
+  const tintAmount = options.tintStrength ?? 0.24;
   const bodyTintColor =
     tintHex !== undefined
-      ? new THREE.Color(0xffffff).lerp(new THREE.Color(tintHex), 0.24)
+      ? new THREE.Color(0xffffff).lerp(new THREE.Color(tintHex), tintAmount)
       : new THREE.Color(0xffffff);
 
   cloned.traverse((obj) => {
@@ -2149,13 +2160,19 @@ export async function loadAnimatedNPCFromGLB(
   const scaledBox = new THREE.Box3().setFromObject(cloned);
   const scaledCenter = new THREE.Vector3();
   scaledBox.getCenter(scaledCenter);
-  cloned.position.set(-scaledCenter.x, -scaledBox.min.y, -scaledCenter.z);
+  const baseClonedY = -scaledBox.min.y;
+  cloned.position.set(-scaledCenter.x, baseClonedY, -scaledCenter.z);
 
   wrapper.add(cloned);
 
-  // Knochen für Sockets & dezenten Kopf-Blick sammeln
+  // Knochen für Sockets, Cutscene-Posen & dezenten Kopf-Blick sammeln
   let rightHandBone: THREE.Bone | undefined;
   let headBone: THREE.Bone | undefined;
+  let spineBone: THREE.Bone | undefined;
+  let leftUpperArmBone: THREE.Bone | undefined;
+  let rightUpperArmBone: THREE.Bone | undefined;
+  let leftThighBone: THREE.Bone | undefined;
+  let rightThighBone: THREE.Bone | undefined;
   cloned.traverse((o) => {
     const b = o as THREE.Bone;
     if (!b.isBone) return;
@@ -2163,6 +2180,16 @@ export async function loadAnimatedNPCFromGLB(
       rightHandBone = b;
     } else if (!headBone && /head(?!.*end|.*top)/i.test(b.name)) {
       headBone = b;
+    } else if (!spineBone && /spine(?![12])|waist/i.test(b.name)) {
+      spineBone = b;
+    } else if (!leftUpperArmBone && /(left|l[._-]).*(upper.?arm|arm$)/i.test(b.name)) {
+      leftUpperArmBone = b;
+    } else if (!rightUpperArmBone && /(right|r[._-]).*(upper.?arm|arm$)/i.test(b.name)) {
+      rightUpperArmBone = b;
+    } else if (!leftThighBone && /(left|l[._-]).*(up.?leg|thigh)/i.test(b.name)) {
+      leftThighBone = b;
+    } else if (!rightThighBone && /(right|r[._-]).*(up.?leg|thigh)/i.test(b.name)) {
+      rightThighBone = b;
     }
   });
 
@@ -2170,6 +2197,7 @@ export async function loadAnimatedNPCFromGLB(
   const mixer = new THREE.AnimationMixer(cloned);
   let idleAction: THREE.AnimationAction | null = null;
   let walkAction: THREE.AnimationAction | null = null;
+  let attackAction: THREE.AnimationAction | null = null;
   let idleDuration = 0;
 
   for (const clip of gltf.animations ?? []) {
@@ -2179,6 +2207,8 @@ export async function loadAnimatedNPCFromGLB(
       idleDuration = clip.duration;
     } else if (!walkAction && /^walk$|walk/.test(lower)) {
       walkAction = mixer.clipAction(clip);
+    } else if (!attackAction && /^attack$|attack|slash|swing|sword|hit|combo/.test(lower)) {
+      attackAction = mixer.clipAction(clip);
     }
   }
   if (!idleAction && gltf.animations && gltf.animations.length > 0) {
@@ -2194,10 +2224,15 @@ export async function loadAnimatedNPCFromGLB(
     }
   }
 
-  // Head-look additive yaw (nach mixer.update auf den aktuellen Frame gelegt)
+  // Head-look & Cutscene-Pose-State (ohne per-frame Allokationen)
   const headYawQuat = new THREE.Quaternion();
+  const poseQuat = new THREE.Quaternion();
+  const poseEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const upAxis = new THREE.Vector3(0, 1, 0);
   let smoothedHeadYaw = 0;
+  let activePose: GLBCutscenePose = 'none';
+  let activePoseProgress = 0;
+  let activePoseElapsed = 0;
 
   return {
     wrapper,
@@ -2217,19 +2252,91 @@ export async function loadAnimatedNPCFromGLB(
       obj.scale.multiplyScalar(invScale);
       rightHandBone.add(obj);
     },
+    setCutscenePose: (pose: GLBCutscenePose, progress: number, elapsed = 0) => {
+      activePose = pose;
+      activePoseProgress = THREE.MathUtils.clamp(progress, 0, 1);
+      activePoseElapsed = elapsed;
+    },
     animator: {
       update: (dt: number, _elapsed: number, moveSpeedNormalized: number, headLookYaw = 0) => {
-        const wantsWalk = moveSpeedNormalized > 0.08 && walkAction !== null;
-        const nextAction = wantsWalk ? walkAction : idleAction;
+        const wantsAttack = activePose === 'attack_slash' && attackAction !== null;
+        const wantsWalk = !wantsAttack && moveSpeedNormalized > 0.08 && walkAction !== null;
+        const nextAction = wantsAttack ? attackAction : wantsWalk ? walkAction : idleAction;
         if (nextAction && nextAction !== currentAction) {
-          if (currentAction) currentAction.fadeOut(0.22);
-          nextAction.reset().fadeIn(0.22).play();
+          if (currentAction) currentAction.fadeOut(0.18);
+          nextAction.reset().fadeIn(0.18).play();
           currentAction = nextAction;
         }
         if (walkAction && wantsWalk) {
           walkAction.timeScale = THREE.MathUtils.clamp(moveSpeedNormalized * 1.45, 0.75, 1.35);
         }
         mixer.update(dt);
+
+        if (activePose === 'none') {
+          cloned.position.y = baseClonedY;
+          cloned.rotation.set(0, 0, 0);
+        } else if (activePose === 'lying_drift') {
+          const bob = Math.sin(activePoseElapsed * 2.2) * 0.04;
+          const roll = Math.sin(activePoseElapsed * 1.9) * 0.08;
+          cloned.position.y = 0.14 + bob;
+          cloned.rotation.set(-Math.PI * 0.47, 0, roll);
+        } else if (activePose === 'fall_down') {
+          const c = THREE.MathUtils.smoothstep(activePoseProgress, 0.15, 0.92);
+          cloned.position.y = THREE.MathUtils.lerp(baseClonedY, 0.14, c);
+          cloned.rotation.set(-Math.PI * 0.48 * c, 0, 0.18 * c);
+        } else if (activePose === 'kneel_tend') {
+          const k = THREE.MathUtils.smoothstep(activePoseProgress, 0.0, 1.0);
+          cloned.position.y = baseClonedY - 0.42 * k;
+          cloned.rotation.set(0.34 * k, 0, 0);
+          if (spineBone) {
+            poseEuler.set(0.28 * k, 0, 0);
+            poseQuat.setFromEuler(poseEuler);
+            spineBone.quaternion.multiply(poseQuat);
+          }
+          if (leftUpperArmBone) {
+            poseEuler.set(-0.35 * k, 0, 0.12 * k);
+            poseQuat.setFromEuler(poseEuler);
+            leftUpperArmBone.quaternion.multiply(poseQuat);
+          }
+          if (rightUpperArmBone) {
+            poseEuler.set(-0.42 * k, 0, -0.12 * k);
+            poseQuat.setFromEuler(poseEuler);
+            rightUpperArmBone.quaternion.multiply(poseQuat);
+          }
+        } else if (activePose === 'brace_door') {
+          const jitter = Math.sin(activePoseElapsed * 9.0) * 0.015;
+          cloned.position.y = baseClonedY - 0.04;
+          cloned.rotation.set(0.16 + jitter, 0, 0);
+          if (leftUpperArmBone) {
+            poseEuler.set(-0.65, 0, 0.1);
+            poseQuat.setFromEuler(poseEuler);
+            leftUpperArmBone.quaternion.multiply(poseQuat);
+          }
+          if (rightUpperArmBone) {
+            poseEuler.set(-0.65, 0, -0.1);
+            poseQuat.setFromEuler(poseEuler);
+            rightUpperArmBone.quaternion.multiply(poseQuat);
+          }
+          if (leftThighBone) {
+            poseEuler.set(-0.2, 0, 0);
+            poseQuat.setFromEuler(poseEuler);
+            leftThighBone.quaternion.multiply(poseQuat);
+          }
+          if (rightThighBone) {
+            poseEuler.set(0.22, 0, 0);
+            poseQuat.setFromEuler(poseEuler);
+            rightThighBone.quaternion.multiply(poseQuat);
+          }
+        } else if (activePose === 'attack_slash') {
+          const s = Math.sin(activePoseProgress * Math.PI);
+          cloned.position.y = baseClonedY - 0.04 * s;
+          cloned.rotation.set(0.18 * s, -0.22 * s, 0);
+          if (rightUpperArmBone && !attackAction) {
+            poseEuler.set(-1.15 * s, 0.35 * s, -0.25 * s);
+            poseQuat.setFromEuler(poseEuler);
+            rightUpperArmBone.quaternion.multiply(poseQuat);
+          }
+        }
 
         if (headBone) {
           smoothedHeadYaw = THREE.MathUtils.lerp(smoothedHeadYaw, headLookYaw, Math.min(1, dt * 6));
@@ -4320,6 +4427,11 @@ export class PlayerCharacterController {
 
   public setHelmVisible(visible: boolean): void {
     this.squireCloak?.setHelmVisible(visible);
+  }
+
+  public setCutsceneBodyTilt(pitchX: number, offsetY = 0): void {
+    this.visualRoot.rotation.x = pitchX;
+    this.visualRoot.position.y = offsetY;
   }
 
   public getHelmWorldPose(outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {

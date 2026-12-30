@@ -1138,6 +1138,38 @@ export class AudioManager {
     this.playTone(58, 30, 0.22, 'sine', 0.28, 0.42, 180);
   }
 
+  public playDistantRaidAmbience(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    // Distant muffled raid chaos: thunder rumble, wood crash, faint horn/shouts & distant steel clangs
+    this.playTone(64, 30, 2.8, 'sine', 0.22, 0.0, 220);
+    this.playTone(115, 78, 1.4, 'sawtooth', 0.055, 0.45, 420);
+    this.playTone(215, 165, 0.65, 'triangle', 0.048, 1.15, 580);
+    this.playTone(188, 138, 0.75, 'triangle', 0.045, 2.25, 540);
+    this.playTone(460, 310, 0.32, 'triangle', 0.04, 1.7, 620);
+    this.playTone(520, 355, 0.28, 'triangle', 0.035, 3.05, 620);
+    this.triggerNoiseBurst(260, 'lowpass', 0.14, 0.75, false, 1.1);
+    window.setTimeout(() => {
+      if (!this.disposed && !this.muted) {
+        this.triggerNoiseBurst(320, 'lowpass', 0.12, 0.55, false, 1.2);
+      }
+    }, 1850);
+    window.setTimeout(() => {
+      if (!this.disposed && !this.muted) {
+        this.playTone(72, 28, 1.6, 'sine', 0.18, 0, 240);
+        this.triggerNoiseBurst(290, 'lowpass', 0.1, 0.6, false, 1.1);
+      }
+    }, 3150);
+  }
+
+  public playDoorBraceThud(): void {
+    this.unlock();
+    if (this.muted) return;
+    this.playTone(72, 28, 0.24, 'sine', 0.36, 0, 210);
+    this.playTone(240, 175, 0.22, 'triangle', 0.09, 0.03, 420);
+    this.triggerNoiseBurst(240, 'lowpass', 0.16, 0.16, false, 1.4);
+  }
+
   public playHelmetEquip(): void {
     this.unlock();
     if (this.muted) return;

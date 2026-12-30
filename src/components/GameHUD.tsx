@@ -398,8 +398,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div
             className="pointer-events-none fixed inset-0 z-20"
             style={{
-              opacity: Math.min(0.85, (cs?.lightningFlash ?? 0) * 0.72),
-              background: 'radial-gradient(circle at 50% 28%, #e0f2fe 0%, #bae6fd 45%, #38bdf8 100%)',
+              opacity: Math.min(0.22, (cs?.lightningFlash ?? 0) * 0.22),
+              background:
+                'radial-gradient(circle at 50% 24%, rgba(238,246,255,0.95) 0%, rgba(205,222,240,0.45) 45%, rgba(160,185,210,0) 100%)',
             }}
           />
         )}

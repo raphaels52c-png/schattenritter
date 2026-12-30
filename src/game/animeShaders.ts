@@ -787,19 +787,19 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       baseState.hemiInt += (target.hemiInt - baseState.hemiInt) * alpha;
       baseState.fogDens += (target.fogDens - baseState.fogDens) * alpha;
 
-      const flash = Math.max(0, Math.min(1.5, lightningFlash));
-      skyUniforms.uTopColor.value.copy(baseState.top).lerp(lightningTint, flash * 0.25);
-      skyUniforms.uMidColor.value.copy(baseState.mid).lerp(lightningTint, flash * 0.45);
-      skyUniforms.uHorizonColor.value.copy(baseState.horizon).lerp(lightningTint, flash * 0.55);
-      skyUniforms.uHorizonGlow.value.copy(baseState.glow).lerp(lightningTint, flash * 0.72);
+      const flash = Math.max(0, Math.min(0.8, lightningFlash));
+      skyUniforms.uTopColor.value.copy(baseState.top).lerp(lightningTint, flash * 0.14);
+      skyUniforms.uMidColor.value.copy(baseState.mid).lerp(lightningTint, flash * 0.18);
+      skyUniforms.uHorizonColor.value.copy(baseState.horizon).lerp(lightningTint, flash * 0.22);
+      skyUniforms.uHorizonGlow.value.copy(baseState.glow).lerp(lightningTint, flash * 0.22);
       skyUniforms.uNadirColor.value.copy(baseState.nadir);
       skyUniforms.uSunColor.value.copy(baseState.sunCol);
 
-      sunLight.color.copy(baseState.sunLightCol).lerp(lightningTint, flash * 0.75);
-      sunLight.intensity = baseState.sunInt + flash * 4.2;
-      ambientLight.color.copy(baseState.hemiSky).lerp(lightningTint, flash * 0.5);
-      ambientLight.intensity = baseState.hemiInt * 0.9 + flash * 1.1;
-      fog.color.copy(baseState.fogCol).lerp(lightningTint, flash * 0.28);
+      sunLight.color.copy(baseState.sunLightCol).lerp(lightningTint, flash * 0.45);
+      sunLight.intensity = baseState.sunInt + flash * 1.0;
+      ambientLight.color.copy(baseState.hemiSky).lerp(lightningTint, flash * 0.25);
+      ambientLight.intensity = baseState.hemiInt * 0.9 + flash * 0.35;
+      fog.color.copy(baseState.fogCol).lerp(lightningTint, flash * 0.18);
       fog.density = baseState.fogDens;
     },
   };
