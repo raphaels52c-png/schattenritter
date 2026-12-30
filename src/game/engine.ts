@@ -307,7 +307,7 @@ export class SchattenritterEngine {
     // camera.near = 0.5, camera.far = 1400 für maximale Depth-Precision & Laptop-Performance
     this.camera = new THREE.PerspectiveCamera(58, width / height, 0.5, 1400);
     this.renderer = createConfiguredRenderer(this.canvas, width, height, this.graphicsQuality);
-    this.skyRig = setupLightingAndSky(this.scene);
+    this.skyRig = setupLightingAndSky(this.scene, this.renderer);
 
     beginNewVRMGeneration();
     this.world = buildWorld();
@@ -2542,6 +2542,7 @@ export class SchattenritterEngine {
 
   private update(rawDt: number, actionDt: number, worldDt: number): void {
     if (this.gamePhase === 'title' || this.gamePhase === 'prologue_complete') {
+      this.waypointGroup.visible = false;
       this.cutscene.updateTitleScreen(rawDt, this.rawElapsed, this.camera);
       this.skyRig.updateSky(this.worldElapsed, this.camera.position);
       this.camera.updateMatrixWorld();
@@ -2558,6 +2559,7 @@ export class SchattenritterEngine {
     }
 
     if (this.gamePhase === 'intro_cutscene') {
+      this.waypointGroup.visible = false;
       const res = this.cutscene.updateIntro(rawDt, this.camera);
       this.cutsceneHUD = res.hud;
       this.skyRig.updateSky(this.worldElapsed, this.camera.position);
@@ -2575,6 +2577,7 @@ export class SchattenritterEngine {
     }
 
     if (this.gamePhase === 'river_flashback') {
+      this.waypointGroup.visible = false;
       const res = this.cutscene.updateRiverFlashback(rawDt, this.camera);
       this.cutsceneHUD = res.hud;
       this.skyRig.updateSky(this.worldElapsed, this.camera.position);
@@ -2592,6 +2595,7 @@ export class SchattenritterEngine {
     }
 
     if (this.gamePhase === 'finale_cutscene') {
+      this.waypointGroup.visible = false;
       const res = this.cutscene.updateFinale(rawDt, this.camera);
       this.cutsceneHUD = res.hud;
       this.skyRig.updateSky(this.worldElapsed, this.camera.position);
@@ -4299,6 +4303,7 @@ export class SchattenritterEngine {
     this.unbindEvents();
     this.audio.dispose();
     this.cutscene.dispose();
+    this.skyRig.dispose?.();
     if (this.colliderDebugGroup) {
       this.colliderDebugGroup.traverse((child) => {
         const line = child as THREE.LineSegments;

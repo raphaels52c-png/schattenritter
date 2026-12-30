@@ -584,6 +584,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
+      {/* Subtile kinematische Rand-Vignette (leichtgewichtig, kein Bloom / Motion-Blur) */}
+      <div
+        className="pointer-events-none fixed inset-0 z-[5]"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 50%, rgba(6,8,14,0) 56%, rgba(6,8,14,0.28) 100%)',
+        }}
+      />
+
       {/* Schatten-Teleportation Vignette (nur aktiv bei Shift-Zeitlupe) */}
       {hud.isShadowAiming && (
         <div

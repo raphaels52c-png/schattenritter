@@ -34,6 +34,7 @@ export interface SkyAndLightingRig {
   fog: THREE.FogExp2;
   updateSky: (time: number, cameraPos?: THREE.Vector3) => void;
   setAtmosphereMood: (mood: AtmosphereMood, dt: number, lightningFlash?: number) => void;
+  dispose?: () => void;
 }
 
 export interface PBRTextureBundle {
@@ -81,6 +82,117 @@ export interface ClothingTextureOptions {
 let cachedGradientTexture: THREE.DataTexture | null = null;
 let cachedWhiteTexture: THREE.DataTexture | null = null;
 let cachedGlowTexture: THREE.CanvasTexture | null = null;
+let cachedContactShadowTexture: THREE.CanvasTexture | null = null;
+
+// Global mood-aware rim-light attenuation (damps glaring white outlines in storm/mist!)
+const globalRimScaleUniform = { value: 0.85 };
+const globalRimTintUniform = { value: new THREE.Color(0xffffff) };
+
+export function createContactShadowMesh(
+  radiusX = 0.55,
+  radiusZ = 0.55,
+  opacity = 0.42
+): THREE.Mesh {
+  if (!cachedContactShadowTexture) {
+    const s = 128;
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(s / 2, s / 2, 4, s / 2, s / 2, s / 2);
+    g.addColorStop(0.0, 'rgba(6, 8, 14, 0.92)');
+    g.addColorStop(0.45, 'rgba(6, 8, 14, 0.52)');
+    g.addColorStop(0.78, 'rgba(6, 8, 14, 0.14)');
+    g.addColorStop(1.0, 'rgba(6, 8, 14, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+    cachedContactShadowTexture = new THREE.CanvasTexture(c);
+    cachedContactShadowTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  const mat = new THREE.MeshBasicMaterial({
+    map: cachedContactShadowTexture,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.018;
+  mesh.renderOrder = 2;
+  mesh.userData.noMerge = true;
+  return mesh;
+}
+
+function buildProceduralSkyEnvTexture(
+  pmrem: THREE.PMREMGenerator,
+  topHex: string,
+  horizonHex: string,
+  groundHex: string,
+  sunHex: string,
+  sunStrength: number
+): THREE.Texture {
+  const w = 64;
+  const h = 32;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, topHex);
+  grad.addColorStop(0.48, horizonHex);
+  grad.addColorStop(0.55, groundHex);
+  grad.addColorStop(1.0, groundHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  if (sunStrength > 0.01) {
+    const sx = w * 0.28;
+    const sy = h * 0.34;
+    const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, w * 0.22);
+    sg.addColorStop(0.0, sunHex);
+    sg.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = Math.min(1, sunStrength);
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
+
+  const eqTex = new THREE.CanvasTexture(c);
+  eqTex.mapping = THREE.EquirectangularReflectionMapping;
+  eqTex.colorSpace = THREE.SRGBColorSpace;
+  eqTex.needsUpdate = true;
+  const envRT = pmrem.fromEquirectangular(eqTex);
+  eqTex.dispose();
+  return envRT.texture;
+}
+
+type EnvBucketKey = 'daylight' | 'village' | 'storm' | 'river_mist';
+
+function createMoodEnvironmentMaps(renderer: THREE.WebGLRenderer): {
+  maps: Record<EnvBucketKey, THREE.Texture>;
+  dispose: () => void;
+} {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const maps: Record<EnvBucketKey, THREE.Texture> = {
+    daylight: buildProceduralSkyEnvTexture(pmrem, '#4a7fb5', '#d9d8c9', '#384232', '#fff0c8', 0.85),
+    village: buildProceduralSkyEnvTexture(pmrem, '#283254', '#d48d5d', '#2b242c', '#ffd29a', 0.72),
+    storm: buildProceduralSkyEnvTexture(pmrem, '#0b101c', '#26324a', '#0c0f15', '#7d98c4', 0.35),
+    river_mist: buildProceduralSkyEnvTexture(pmrem, '#142436', '#46617a', '#101820', '#9ec5e6', 0.45),
+  };
+  pmrem.dispose();
+  return {
+    maps,
+    dispose: () => {
+      for (const tex of Object.values(maps)) {
+        tex.dispose();
+      }
+    },
+  };
+}
 
 function getWhiteTexture(): THREE.DataTexture {
   if (cachedWhiteTexture) return cachedWhiteTexture;
@@ -254,7 +366,7 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     uSunDir: { value: new THREE.Vector3(-120, 74, -85).normalize() },
   };
 
-  mat.customProgramCacheKey = () => 'anime-cel-rim-wet-v4';
+  mat.customProgramCacheKey = () => 'anime-cel-rim-wet-v5';
 
   mat.onBeforeCompile = (shader) => {
     const u = mat.userData.animeUniforms;
@@ -262,6 +374,8 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
     shader.uniforms.uRimStrength = u.uRimStrength;
     shader.uniforms.uRimPower = u.uRimPower;
     shader.uniforms.uRimThreshold = u.uRimThreshold;
+    shader.uniforms.uGlobalRimScale = globalRimScaleUniform;
+    shader.uniforms.uGlobalRimTint = globalRimTintUniform;
     shader.uniforms.uRoughness = u.uRoughness;
     shader.uniforms.uRoughnessMap = u.uRoughnessMap;
     shader.uniforms.uWetReflect = u.uWetReflect;
@@ -303,6 +417,8 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
       uniform float uRimStrength;
       uniform float uRimPower;
       uniform float uRimThreshold;
+      uniform float uGlobalRimScale;
+      uniform vec3 uGlobalRimTint;
       uniform float uRoughness;
       uniform sampler2D uRoughnessMap;
       uniform float uWetReflect;
@@ -350,7 +466,7 @@ export function createAnimeToonMaterial(options: AnimeToonOptions = {}): THREE.M
       float rimPowVal = pow( rimNdotV, max( 0.5, uRimPower ) );
       float rimBand = smoothstep( uRimThreshold, uRimThreshold + 0.28, rimPowVal );
       float rimCore = smoothstep( uRimThreshold + 0.18, min( 0.99, uRimThreshold + 0.52 ), rimPowVal );
-      vec3 rimLight = uRimColor * ( rimBand * 0.85 + rimCore * 0.45 ) * uRimStrength * ( 0.72 + 0.58 * smoothness );
+      vec3 rimLight = uRimColor * uGlobalRimTint * ( rimBand * 0.85 + rimCore * 0.45 ) * uRimStrength * uGlobalRimScale * ( 0.72 + 0.58 * smoothness );
 
       vec3 viewSunDir = normalize( ( viewMatrix * vec4( uSunDir, 0.0 ) ).xyz + vec3( 0.0, 0.0, 1e-5 ) );
       vec3 halfDir = normalize( viewSunDir + rimViewDir );
@@ -459,10 +575,12 @@ export function createConfiguredRenderer(
   renderer.setPixelRatio(getQualityPixelRatio(quality));
   renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.14;
-  renderer.shadowMap.enabled = false;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = false;
+  renderer.toneMappingExposure = 1.12;
+  const useShadows = quality !== 'low';
+  renderer.shadowMap.enabled = useShadows;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = useShadows;
+  renderer.shadowMap.needsUpdate = useShadows;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   return renderer;
 }
@@ -489,11 +607,33 @@ export function applyGraphicsQualityPreset(
   skyRig.fog.density = quality === 'low' ? 0.00108 : quality === 'high' ? 0.00072 : 0.00085;
 
   const sun = skyRig.sunLight;
-  renderer.shadowMap.enabled = false;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = false;
-  sun.castShadow = false;
-  if (sun.shadow.map) {
+  const useShadows = quality !== 'low';
+  renderer.shadowMap.enabled = useShadows;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = useShadows;
+  renderer.shadowMap.needsUpdate = useShadows;
+  sun.castShadow = useShadows;
+  if (useShadows) {
+    const mapSize = quality === 'high' ? 2048 : 1024;
+    if (sun.shadow.mapSize.x !== mapSize || sun.shadow.mapSize.y !== mapSize) {
+      sun.shadow.mapSize.set(mapSize, mapSize);
+      if (sun.shadow.map) {
+        sun.shadow.map.dispose();
+        sun.shadow.map = null;
+      }
+    }
+    const frustum = 26;
+    sun.shadow.camera.left = -frustum;
+    sun.shadow.camera.right = frustum;
+    sun.shadow.camera.top = frustum;
+    sun.shadow.camera.bottom = -frustum;
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 180;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.035;
+    sun.shadow.radius = 2.8;
+    sun.shadow.camera.updateProjectionMatrix();
+  } else if (sun.shadow.map) {
     sun.shadow.map.dispose();
     sun.shadow.map = null;
   }
@@ -518,16 +658,24 @@ export function handleViewportResize(
  * Wuthering Waves / Feuerkönigreich Abendhimmel + atmosphärischer Tiefennebel (`FogExp2`).
  * Sky-Dome Radius 1150 (< camera.far 1400) folgt der Kamera ohne Clipping!
  */
-export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
+export function setupLightingAndSky(scene: THREE.Scene, renderer?: THREE.WebGLRenderer): SkyAndLightingRig {
   const fog = new THREE.FogExp2(0x1b1224, 0.00085);
   scene.fog = fog;
   scene.background = new THREE.Color(0x1b1224);
 
-  // Warmes goldenes Nachmittags-/Abendlicht aus West-Nordwest (ohne ShadowMap für 60 FPS)
-  const sunDirection = new THREE.Vector3(-120, 74, -85);
+  const envRig = renderer ? createMoodEnvironmentMaps(renderer) : null;
+  let activeEnvKey: EnvBucketKey | null = null;
+
+  // Warmes goldenes Nachmittags-/Abendlicht aus West-Nordwest mit PCFSoftShadowMap-Frustum
+  const sunOffset = new THREE.Vector3(-42, 48, -32);
+  const sunDirection = sunOffset.clone().normalize();
   const sunLight = new THREE.DirectionalLight(0xffcf90, 2.55);
-  sunLight.position.copy(sunDirection);
+  sunLight.position.copy(sunOffset);
   sunLight.castShadow = false;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.035;
+  sunLight.shadow.radius = 2.8;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -803,6 +951,32 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
   };
   const tmpColor = new THREE.Color();
   const lightningTint = new THREE.Color(0xdbe8ff);
+  const rimTintTarget = new THREE.Color(0xffffff);
+  let curExposure = 1.12;
+  let curEnvInt = 0.42;
+
+  const getMoodLookDev = (mood: AtmosphereMood): { envKey: EnvBucketKey; envInt: number; exposure: number; rimScale: number; rimTint: number } => {
+    switch (mood) {
+      case 'storm':
+        return { envKey: 'storm', envInt: 0.26, exposure: 0.96, rimScale: 0.14, rimTint: 0x5b6f8a };
+      case 'river_mist':
+        return { envKey: 'river_mist', envInt: 0.34, exposure: 1.0, rimScale: 0.3, rimTint: 0x7fa2bf };
+      case 'forest':
+        return { envKey: 'river_mist', envInt: 0.34, exposure: 1.04, rimScale: 0.42, rimTint: 0xa0b4c4 };
+      case 'nightmare_calm':
+        return { envKey: 'daylight', envInt: 0.42, exposure: 1.08, rimScale: 0.72, rimTint: 0xf4ead8 };
+      case 'daylight':
+        return { envKey: 'daylight', envInt: 0.46, exposure: 1.12, rimScale: 0.85, rimTint: 0xffffff };
+      default:
+        return { envKey: 'village', envInt: 0.42, exposure: 1.12, rimScale: 0.82, rimTint: 0xffffff };
+    }
+  };
+
+  if (envRig) {
+    scene.environment = envRig.maps.village;
+    scene.environmentIntensity = curEnvInt;
+    activeEnvKey = 'village';
+  }
 
   return {
     sunLight,
@@ -813,10 +987,17 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       skyUniforms.uTime.value = time;
       if (cameraPos) {
         skyMesh.position.copy(cameraPos);
+        // Snap shadow frustum center to 0.5m grid to avoid shadow-edge shimmering during camera motion
+        const sx = Math.round(cameraPos.x * 2) * 0.5;
+        const sz = Math.round(cameraPos.z * 2) * 0.5;
+        sunLight.target.position.set(sx, 0, sz);
+        sunLight.position.set(sx + sunOffset.x, sunOffset.y, sz + sunOffset.z);
+        sunLight.target.updateMatrixWorld();
       }
     },
     setAtmosphereMood: (mood: AtmosphereMood, dt: number, lightningFlash = 0) => {
       const target = MOOD_PRESETS[mood] ?? MOOD_PRESETS.city;
+      const lookDev = getMoodLookDev(mood);
       const alpha = dt <= 0 || dt > 1 ? 1 : Math.min(1, dt * 2.2);
 
       baseState.top.lerp(tmpColor.setHex(target.top), alpha);
@@ -833,7 +1014,23 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       baseState.hemiInt += (target.hemiInt - baseState.hemiInt) * alpha;
       baseState.fogDens += (target.fogDens - baseState.fogDens) * alpha;
 
+      curExposure += (lookDev.exposure - curExposure) * alpha;
+      curEnvInt += (lookDev.envInt - curEnvInt) * alpha;
+      globalRimScaleUniform.value += (lookDev.rimScale - globalRimScaleUniform.value) * alpha;
+      globalRimTintUniform.value.lerp(rimTintTarget.setHex(lookDev.rimTint), alpha);
+
       const flash = Math.max(0, Math.min(0.8, lightningFlash));
+      if (envRig && activeEnvKey !== lookDev.envKey) {
+        scene.environment = envRig.maps[lookDev.envKey];
+        activeEnvKey = lookDev.envKey;
+      }
+      if (envRig) {
+        scene.environmentIntensity = curEnvInt + flash * 0.16;
+      }
+      if (renderer) {
+        renderer.toneMappingExposure = curExposure + flash * 0.1;
+      }
+
       skyUniforms.uTopColor.value.copy(baseState.top).lerp(lightningTint, flash * 0.14);
       skyUniforms.uMidColor.value.copy(baseState.mid).lerp(lightningTint, flash * 0.18);
       skyUniforms.uHorizonColor.value.copy(baseState.horizon).lerp(lightningTint, flash * 0.22);
@@ -847,6 +1044,9 @@ export function setupLightingAndSky(scene: THREE.Scene): SkyAndLightingRig {
       ambientLight.intensity = baseState.hemiInt * 0.9 + flash * 0.35;
       fog.color.copy(baseState.fogCol).lerp(lightningTint, flash * 0.18);
       fog.density = baseState.fogDens;
+    },
+    dispose: () => {
+      envRig?.dispose();
     },
   };
 }
@@ -929,6 +1129,105 @@ export function createCanalWaterMaterial(
         waterCol = mix(waterCol, vec3(0.96, 0.89, 0.82), foamLine * 0.45);
 
         gl_FragColor = vec4(waterCol, 0.92);
+      }
+    `,
+  });
+  return { material, timeUniform };
+}
+
+/**
+ * Tiefes, leicht transparentes Flusswasser für den Fluss-Flashback:
+ * - Zwei gegeneinander laufende Wellen-/Normal-Layer
+ * - Fresnel-Himmelsreflexion (IBL-abgestimmt, kein schwerer Planar-Reflector nötig!)
+ * - Welt-X-basierter weicher Ufer-Alpha-Übergang (behebt den alten r=length(xz)-Bug & Z-Fighting!)
+ */
+export function createRiverWaterMaterial(
+  riverCenterX: number,
+  shoreRightX: number,
+  shoreLeftX: number
+): { material: THREE.ShaderMaterial; timeUniform: { value: number } } {
+  const timeUniform = { value: 0 };
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: timeUniform,
+      uCenterX: { value: riverCenterX },
+      uShoreRightX: { value: shoreRightX },
+      uShoreLeftX: { value: shoreLeftX },
+      uDeepColor: { value: new THREE.Color(0x06131c) },
+      uShallowColor: { value: new THREE.Color(0x133040) },
+      uSkyReflectColor: { value: new THREE.Color(0x4b6d8a) },
+      uMoonColor: { value: new THREE.Color(0xa9cef0) },
+      uMoonDir: { value: new THREE.Vector3(-0.35, 0.52, -0.78).normalize() },
+    },
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      varying float vWave;
+      void main() {
+        vec3 pos = position;
+        vec4 wp = modelMatrix * vec4(pos, 1.0);
+        float w1 = sin(wp.z * 0.55 - uTime * 1.9 + wp.x * 0.25) * 0.032;
+        float w2 = cos(wp.z * 0.88 - uTime * 2.4 - wp.x * 0.62) * 0.018;
+        pos.y += w1 + w2;
+        vWave = w1 + w2;
+        vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uCenterX;
+      uniform float uShoreRightX;
+      uniform float uShoreLeftX;
+      uniform vec3 uDeepColor;
+      uniform vec3 uShallowColor;
+      uniform vec3 uSkyReflectColor;
+      uniform vec3 uMoonColor;
+      uniform vec3 uMoonDir;
+      varying vec3 vWorldPos;
+      varying float vWave;
+      void main() {
+        // Two counter-flowing procedural normal layers (zero tiling stripes!)
+        float wx = vWorldPos.x - uCenterX;
+        float wz = vWorldPos.z;
+        float d1x = cos(wx * 1.45 + wz * 0.65 - uTime * 1.55) * 0.065;
+        float d1z = sin(wz * 1.25 - wx * 0.45 - uTime * 2.15) * 0.075;
+        float d2x = -sin(wx * 2.6 - wz * 1.15 + uTime * 1.18) * 0.038;
+        float d2z = cos(wz * 2.3 + wx * 1.4 - uTime * 1.72) * 0.044;
+        vec3 nrm = normalize(vec3(d1x + d2x, 1.0, d1z + d2z));
+
+        vec3 viewDir = normalize(cameraPosition - vWorldPos + vec3(0.0, 0.0, 1e-5));
+        float fresnel = pow(clamp(1.0 - max(dot(nrm, viewDir), 0.0), 0.0001, 1.0), 3.1);
+
+        // Soft moonlight sparkle along ripples
+        vec3 halfVec = normalize(uMoonDir + viewDir);
+        float specDot = clamp(dot(nrm, halfVec), 0.0001, 1.0);
+        float moonSpec = pow(specDot, 48.0) * 0.85 + smoothstep(0.955, 0.996, specDot) * 0.55;
+
+        // Distance from both banks -> smooth shallow depth & feathered shoreline alpha (ZERO Z-fighting!)
+        float distRight = uShoreRightX - vWorldPos.x;
+        float distLeft = vWorldPos.x - uShoreLeftX;
+        float bankDist = min(distRight, distLeft);
+        float shallowMask = 1.0 - smoothstep(0.2, 3.2, bankDist);
+        float edgeAlpha = smoothstep(0.0, 1.25, bankDist);
+
+        // Subtle organic foam ribbon strictly right at shoreline edge
+        float foamNoise = sin(wz * 1.9 + uTime * 1.6) * 0.5 + cos(wz * 3.4 - uTime * 1.1) * 0.5;
+        float foam = (1.0 - smoothstep(0.08, 0.72 + foamNoise * 0.22, bankDist)) * smoothstep(-0.05, 0.22, bankDist);
+
+        vec3 col = mix(uDeepColor, uShallowColor, shallowMask * 0.65 + clamp(vWave * 4.5 + 0.18, 0.0, 0.28));
+        col = mix(col, uSkyReflectColor, fresnel * 0.68);
+        col += uMoonColor * moonSpec * (0.45 + 0.55 * fresnel);
+        col = mix(col, vec3(0.72, 0.82, 0.90), foam * 0.36);
+
+        float alpha = edgeAlpha * mix(0.68, 0.92, clamp(1.0 - shallowMask * 0.5 + fresnel * 0.45, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });

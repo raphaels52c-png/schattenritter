@@ -3,7 +3,8 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   createAnimeToonMaterial,
   createCampfireFlameTexture,
-  createCanalWaterMaterial,
+  createRiverWaterMaterial,
+  getSoftGlowTexture,
 } from './animeShaders';
 import type { AudioManager, VoicePersona } from './audioManager';
 import {
@@ -69,7 +70,7 @@ const INTRO_BEATS: readonly CutsceneBeatSpec[] = [
   { id: 'act2_raiders', voiceId: 'voice_intro_2', persona: 'mother', minDuration: 3.8, breathPause: 0.4 },
   { id: 'act2_hide', voiceId: 'voice_intro_3', persona: 'father', minDuration: 6.2, breathPause: 0.45 },
   { id: 'act3_whisper', voiceId: 'voice_intro_4', persona: 'kael', minDuration: 3.2, breathPause: 0.45 },
-  { id: 'act3_assault', voiceId: 'voice_intro_5', persona: 'intruder', minDuration: 9.2, breathPause: 0.45 },
+  { id: 'act3_assault', voiceId: 'voice_intro_5', persona: 'intruder', minDuration: 7.4, breathPause: 0.45 },
   { id: 'act3_search', voiceId: 'voice_intro_6', persona: 'intruder', minDuration: 6.8, breathPause: 0.35 },
   { id: 'act3_aftermath', voiceId: 'voice_intro_aftermath', persona: 'kael', minDuration: 6.5, breathPause: 0.5 },
   { id: 'act4_wake', voiceId: 'voice_intro_7', persona: 'kael', minDuration: 5.0, breathPause: 0.5 },
@@ -77,7 +78,7 @@ const INTRO_BEATS: readonly CutsceneBeatSpec[] = [
 ];
 
 const RIVER_BEATS: readonly CutsceneBeatSpec[] = [
-  { id: 'river_drift', voiceId: 'voice_river_boot', persona: 'narrator', minDuration: 4.3, breathPause: 0.35 },
+  { id: 'river_drift', voiceId: 'voice_river_boot', persona: 'narrator', minDuration: 5.0, breathPause: 0.35 },
   { id: 'river_rescue', voiceId: 'voice_river_1', persona: 'npc', minDuration: 6.2, breathPause: 0.45 },
   { id: 'river_resolve', voiceId: 'voice_river_2', persona: 'kael', minDuration: 5.5, breathPause: 0.5 },
 ];
@@ -451,10 +452,13 @@ export class CutsceneDirector {
   private stormDoorLight: THREE.PointLight | null = null;
   private lanternLight: THREE.PointLight | null = null;
 
-  // Temporary 3D spark & wood splinter FX inside nightmare cottage (no flat 2D ring!)
+  // Soft sprite sparks & dust/smoke puffs inside nightmare cottage (no retro octahedron diamonds!)
   private cutsceneFxGroup: THREE.Group | null = null;
-  private bladeSparks: { mesh: THREE.Mesh; vel: THREE.Vector3 }[] = [];
+  private bladeSparks: { sprite: THREE.Sprite; vel: THREE.Vector3; baseScale: number }[] = [];
+  private dustPuffs: { sprite: THREE.Sprite; vel: THREE.Vector3; baseScale: number }[] = [];
   private bladeBurstAge = 999;
+  private sparkSpriteTex: THREE.CanvasTexture | null = null;
+  private dustSpriteTex: THREE.CanvasTexture | null = null;
 
   private introActors: IntroGlbActors = {
     childKael: null,
@@ -596,9 +600,9 @@ export class CutsceneDirector {
     this.nightmareCoreReady = false;
     this.nightmareFlamePlanes = [];
 
-    const darkTimberMat = createAnimeToonMaterial({ color: 0x3d2d20, roughness: 0.92, side: THREE.DoubleSide });
-    const ironMat = createAnimeToonMaterial({ color: 0x27272e, roughness: 0.72 });
-    const rugMat = createAnimeToonMaterial({ color: 0x5f2726, roughness: 0.95 });
+    const darkTimberMat = createAnimeToonMaterial({ color: 0x3a2a1e, roughness: 0.94, rimStrength: 0.05, side: THREE.DoubleSide });
+    const ironMat = createAnimeToonMaterial({ color: 0x25252b, roughness: 0.72, rimStrength: 0.08 });
+    const rugMat = createAnimeToonMaterial({ color: 0x572423, roughness: 0.96, rimStrength: 0.04 });
 
     // 1. Sharp seamless valley ground (forest_dirt PBR blended into meadow_grass outside r > 6.5m)
     const dirtBase = loadCutsceneGroundTex('assets/textures/ground/forest_dirt_base.jpg', 26, 26, true);
@@ -1019,19 +1023,14 @@ export class CutsceneDirector {
     }
     root.add(buildGrassTuftsInstanced(rvTufts, 0x3b4e38));
 
-    // 2. Real animated river shader (createCanalWaterMaterial tuned for calm misty twilight river!)
-    const waterBundle = createCanalWaterMaterial(0, 42);
-    const u = waterBundle.material.uniforms;
-    (u.uDeepColor.value as THREE.Color).setHex(0x0b1c26);
-    (u.uShallowColor.value as THREE.Color).setHex(0x183747);
-    (u.uSkyReflectColor.value as THREE.Color).setHex(0x3b5870);
-    (u.uSunColor.value as THREE.Color).setHex(0x8fb5d4);
-    waterBundle.material.side = THREE.DoubleSide;
+    // 2. Deep translucent flowing river (dual counter-flowing waves + Fresnel sky reflection + X-edge feathering, ZERO Z-fighting!)
+    const waterBundle = createRiverWaterMaterial(rx - 4.8, rx + 2.0, rx - 12.8);
     this.riverWaterTime = waterBundle.timeUniform;
 
-    const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 90), waterBundle.material);
+    const riverPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 90, 28, 36), waterBundle.material);
     riverPlane.rotation.x = -Math.PI / 2;
     riverPlane.position.set(rx - 4.8, -0.05, rz);
+    riverPlane.renderOrder = 3;
     root.add(riverPlane);
 
     // 3. Real GLB boulders, pines & shore bushes — strict stone-free drift & camera corridor!
@@ -1175,21 +1174,64 @@ export class CutsceneDirector {
 
     if (!this.cutsceneFxGroup) {
       const fxGroup = new THREE.Group();
-      const sparkGeo = new THREE.OctahedronGeometry(0.055, 0);
-      const sparkMat = new THREE.MeshBasicMaterial({
-        color: 0xfef08a,
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
+      const sCanvas = document.createElement('canvas');
+      sCanvas.width = 64;
+      sCanvas.height = 64;
+      const sCtx = sCanvas.getContext('2d')!;
+      const sg = sCtx.createRadialGradient(32, 32, 1, 32, 32, 30);
+      sg.addColorStop(0.0, 'rgba(255, 250, 224, 1.0)');
+      sg.addColorStop(0.32, 'rgba(255, 204, 108, 0.78)');
+      sg.addColorStop(0.7, 'rgba(245, 118, 36, 0.18)');
+      sg.addColorStop(1.0, 'rgba(200, 60, 12, 0.0)');
+      sCtx.fillStyle = sg;
+      sCtx.fillRect(0, 0, 64, 64);
+      this.sparkSpriteTex = new THREE.CanvasTexture(sCanvas);
+      this.sparkSpriteTex.colorSpace = THREE.SRGBColorSpace;
+
+      const dCanvas = document.createElement('canvas');
+      dCanvas.width = 64;
+      dCanvas.height = 64;
+      const dCtx = dCanvas.getContext('2d')!;
+      const dg = dCtx.createRadialGradient(32, 32, 3, 32, 32, 30);
+      dg.addColorStop(0.0, 'rgba(130, 118, 104, 0.55)');
+      dg.addColorStop(0.55, 'rgba(92, 82, 72, 0.24)');
+      dg.addColorStop(1.0, 'rgba(60, 52, 46, 0.0)');
+      dCtx.fillStyle = dg;
+      dCtx.fillRect(0, 0, 64, 64);
+      this.dustSpriteTex = new THREE.CanvasTexture(dCanvas);
+      this.dustSpriteTex.colorSpace = THREE.SRGBColorSpace;
+
       this.bladeSparks = [];
-      for (let i = 0; i < 14; i++) {
-        const mesh = new THREE.Mesh(sparkGeo, sparkMat);
-        mesh.visible = false;
-        fxGroup.add(mesh);
-        this.bladeSparks.push({ mesh, vel: new THREE.Vector3() });
+      for (let i = 0; i < 16; i++) {
+        const spMat = new THREE.SpriteMaterial({
+          map: this.sparkSpriteTex,
+          color: 0xffd78c,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(spMat);
+        sprite.visible = false;
+        fxGroup.add(sprite);
+        this.bladeSparks.push({ sprite, vel: new THREE.Vector3(), baseScale: 0.18 + (i % 3) * 0.06 });
       }
+
+      this.dustPuffs = [];
+      for (let i = 0; i < 8; i++) {
+        const duMat = new THREE.SpriteMaterial({
+          map: this.dustSpriteTex,
+          color: 0xa69888,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(duMat);
+        sprite.visible = false;
+        fxGroup.add(sprite);
+        this.dustPuffs.push({ sprite, vel: new THREE.Vector3(), baseScale: 0.42 + (i % 3) * 0.14 });
+      }
+
       this.cutsceneFxGroup = fxGroup;
       this.bladeBurstAge = 999;
       this.scene.add(fxGroup);
@@ -1211,11 +1253,14 @@ export class CutsceneDirector {
     }
     if (this.cutsceneFxGroup) {
       this.scene.remove(this.cutsceneFxGroup);
-      if (this.bladeSparks.length > 0) {
-        this.bladeSparks[0].mesh.geometry.dispose();
-        (this.bladeSparks[0].mesh.material as THREE.Material).dispose();
-      }
+      for (const sp of this.bladeSparks) sp.sprite.material.dispose();
+      for (const du of this.dustPuffs) du.sprite.material.dispose();
+      this.sparkSpriteTex?.dispose();
+      this.dustSpriteTex?.dispose();
+      this.sparkSpriteTex = null;
+      this.dustSpriteTex = null;
       this.bladeSparks = [];
+      this.dustPuffs = [];
       this.cutsceneFxGroup = null;
     }
   }
@@ -1223,34 +1268,56 @@ export class CutsceneDirector {
   private triggerBladeBurst(worldPos: THREE.Vector3, isWoodSplinters = false): void {
     if (!this.cutsceneFxGroup || this.bladeSparks.length === 0) return;
     this.bladeBurstAge = 0;
-    const mat = this.bladeSparks[0].mesh.material as THREE.MeshBasicMaterial;
-    mat.color.setHex(isWoodSplinters ? 0x8b6239 : 0xfef08a);
+    const sparkColor = isWoodSplinters ? 0xc29263 : 0xffd78c;
 
     for (let i = 0; i < this.bladeSparks.length; i++) {
-      const sp = this.bladeSparks[i];
-      sp.mesh.position.copy(worldPos);
-      sp.mesh.visible = true;
-      sp.mesh.scale.setScalar(isWoodSplinters ? 1.35 : 1.0);
-      const ang = (i / this.bladeSparks.length) * Math.PI * 2 + Math.random() * 0.4;
-      const spd = 2.0 + Math.random() * 2.8;
+      const sp = this.bladeSparks[i]!;
+      sp.sprite.position.copy(worldPos);
+      sp.sprite.visible = true;
+      sp.sprite.material.color.setHex(sparkColor);
+      sp.sprite.material.opacity = isWoodSplinters ? 0.68 : 0.92;
+      sp.sprite.scale.setScalar(sp.baseScale * (isWoodSplinters ? 1.25 : 1.0));
+      const ang = (i / this.bladeSparks.length) * Math.PI * 2 + Math.random() * 0.45;
+      const spd = 1.6 + Math.random() * 2.5;
       sp.vel.set(
-        Math.cos(ang) * spd * (isWoodSplinters ? 0.65 : 1),
-        1.2 + Math.random() * 2.4,
-        isWoodSplinters ? 2.4 + Math.random() * 2.2 : Math.sin(ang) * spd
+        Math.cos(ang) * spd * (isWoodSplinters ? 0.65 : 1.0),
+        0.9 + Math.random() * 2.1,
+        isWoodSplinters ? 2.0 + Math.random() * 1.8 : Math.sin(ang) * spd
       );
+    }
+    for (let i = 0; i < this.dustPuffs.length; i++) {
+      const du = this.dustPuffs[i]!;
+      du.sprite.position.set(
+        worldPos.x + (Math.random() - 0.5) * 0.35,
+        worldPos.y + (Math.random() - 0.5) * 0.25,
+        worldPos.z + (Math.random() - 0.5) * 0.35
+      );
+      du.sprite.visible = true;
+      du.sprite.material.opacity = isWoodSplinters ? 0.48 : 0.28;
+      du.sprite.scale.setScalar(du.baseScale * 0.6);
+      du.vel.set((Math.random() - 0.5) * 0.8, 0.35 + Math.random() * 0.5, isWoodSplinters ? 0.8 + Math.random() * 0.6 : (Math.random() - 0.5) * 0.7);
     }
   }
 
   private updateBladeBurst(dt: number): void {
-    if (this.bladeBurstAge > 0.48) return;
+    if (this.bladeBurstAge > 0.65) return;
     this.bladeBurstAge += dt;
-    const p = THREE.MathUtils.clamp(this.bladeBurstAge / 0.38, 0, 1);
+    const spP = THREE.MathUtils.clamp(this.bladeBurstAge / 0.36, 0, 1);
+    const duP = THREE.MathUtils.clamp(this.bladeBurstAge / 0.6, 0, 1);
 
     for (const sp of this.bladeSparks) {
-      sp.vel.y -= 9.5 * dt;
-      sp.mesh.position.addScaledVector(sp.vel, dt);
-      sp.mesh.scale.setScalar(Math.max(0.01, 1 - p));
-      if (p >= 1) sp.mesh.visible = false;
+      sp.vel.y -= 7.8 * dt;
+      sp.sprite.position.addScaledVector(sp.vel, dt);
+      sp.sprite.material.opacity = Math.max(0, (1 - spP) * 0.92);
+      sp.sprite.scale.setScalar(Math.max(0.02, sp.baseScale * (1 - spP * 0.65)));
+      if (spP >= 1) sp.sprite.visible = false;
+    }
+    for (const du of this.dustPuffs) {
+      du.vel.multiplyScalar(Math.max(0, 1 - dt * 2.4));
+      du.sprite.position.addScaledVector(du.vel, dt);
+      du.sprite.material.opacity = Math.max(0, (1 - duP) * 0.42);
+      du.sprite.scale.setScalar(du.baseScale * (0.6 + duP * 1.45));
+      if (duP >= 1) du.sprite.visible = false;
     }
   }
 
@@ -1450,6 +1517,7 @@ export class CutsceneDirector {
 
     this.player.root.visible = false;
     this.player.setHelmVisible(false);
+    this.player.setCutsceneMode(true);
     this.player.stopCutsceneClip(0);
     this.setNightmareDoorAngle(0);
     this.setNightmareCabinetOpen(0, 0);
@@ -1485,15 +1553,19 @@ export class CutsceneDirector {
       loadAnimatedNPCFromGLB('assets/models/npc_villager_male_animated.glb', {
         baseHeight: 1.8,
         scaleMultiplier: 1.94 / 1.8,
-        clothingTintHex: 0x141218,
-        tintStrength: 0.78,
+        clothingTintHex: 0x0b0a10,
+        tintStrength: 0.9,
+        darkenFace: true,
+        rimStrength: 0.04,
         rimRole: 'npc',
       }),
       loadAnimatedNPCFromGLB('assets/models/npc_villager_male_animated.glb', {
         baseHeight: 1.8,
         scaleMultiplier: 1.78 / 1.8,
-        clothingTintHex: 0x1a1720,
-        tintStrength: 0.76,
+        clothingTintHex: 0x0f0c14,
+        tintStrength: 0.88,
+        darkenFace: true,
+        rimStrength: 0.04,
         rimRole: 'npc',
       }),
     ])
@@ -1836,25 +1908,25 @@ export class CutsceneDirector {
           const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * smooth01(0.62, 1.0, openP);
           this.setNightmareDoorAngle(openAngle);
 
-          // Step-in & tense confrontation (0.45s..2.65s)
-          const confrontP = easeInOutCubic(THREE.MathUtils.clamp((localT - 0.45) / 2.2, 0, 1));
-          const mX = THREE.MathUtils.lerp(nx - 0.16, nx - 0.62, smooth01(0.35, 1.4, localT));
-          const fX = THREE.MathUtils.lerp(nx + 0.64, nx + 0.62, smooth01(0.35, 1.4, localT));
-          const mZ = THREE.MathUtils.lerp(nz - 2.52, nz - 0.72, smooth01(0.35, 1.4, localT));
-          const fZ = THREE.MathUtils.lerp(nz - 2.47, nz - 0.85, smooth01(0.35, 1.4, localT));
+          // Tightened advance immediately after door smash (0.38s..1.65s — zero stiff idle pause!)
+          const confrontP = easeInOutCubic(THREE.MathUtils.clamp((localT - 0.38) / 1.27, 0, 1));
+          const mX = THREE.MathUtils.lerp(nx - 0.16, nx - 0.62, smooth01(0.35, 1.35, localT));
+          const fX = THREE.MathUtils.lerp(nx + 0.64, nx + 0.62, smooth01(0.35, 1.35, localT));
+          const mZ = THREE.MathUtils.lerp(nz - 2.52, nz - 0.72, smooth01(0.35, 1.35, localT));
+          const fZ = THREE.MathUtils.lerp(nz - 2.47, nz - 0.85, smooth01(0.35, 1.35, localT));
 
           const ax = nx + THREE.MathUtils.lerp(-0.2, 0.16, confrontP);
-          const az = THREE.MathUtils.lerp(nz - 3.8, nz - 1.65, confrontP);
+          const az = THREE.MathUtils.lerp(nz - 3.6, nz - 1.65, confrontP);
           const bx = nx + THREE.MathUtils.lerp(0.5, -0.28, confrontP);
-          const bz = THREE.MathUtils.lerp(nz - 4.5, nz - 1.58, confrontP);
+          const bz = THREE.MathUtils.lerp(nz - 4.2, nz - 1.58, confrontP);
 
-          if (localT >= 3.7) {
+          if (localT >= 1.8) {
             this.fireCue('act3_slash_a', () => {
               intruderA?.playCutsceneClip('sword_slash', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
             });
           }
           // Clash & father collapse right at ~48% impact peak of 1.1s sword_slash clip!
-          if (localT >= 4.22) {
+          if (localT >= 2.32) {
             this.fireCue('act3_clash1', () => {
               this.lightningFlash = 0.55;
               this.shakeIntensity = 0.22;
@@ -1863,17 +1935,17 @@ export class CutsceneDirector {
               father?.playCutsceneClip('fall_collapse', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
             });
           }
-          if (localT >= 4.95) {
+          if (localT >= 3.05) {
             this.fireCue('act3_slash_a_end', () => {
               intruderA?.stopCutsceneClip(0.18);
             });
           }
-          if (localT >= 5.3) {
+          if (localT >= 3.1) {
             this.fireCue('act3_slash_b', () => {
               intruderB?.playCutsceneClip('sword_slash', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
             });
           }
-          if (localT >= 5.82) {
+          if (localT >= 3.62) {
             this.fireCue('act3_clash2', () => {
               this.lightningFlash = 0.5;
               this.shakeIntensity = 0.22;
@@ -1882,27 +1954,24 @@ export class CutsceneDirector {
               mother?.playCutsceneClip('fall_collapse', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
             });
           }
-          if (localT >= 6.55) {
+          if (localT >= 4.35) {
             this.fireCue('act3_slash_b_end', () => {
               intruderB?.stopCutsceneClip(0.18);
             });
           }
 
-          const punch1 = localT >= 4.15 && localT < 4.55 ? 1 - Math.abs(localT - 4.35) / 0.2 : 0;
-          const punch2 = localT >= 5.75 && localT < 6.15 ? 1 - Math.abs(localT - 5.95) / 0.2 : 0;
+          const punch1 = localT >= 2.25 && localT < 2.65 ? 1 - Math.abs(localT - 2.45) / 0.2 : 0;
+          const punch2 = localT >= 3.55 && localT < 3.95 ? 1 - Math.abs(localT - 3.75) / 0.2 : 0;
           slitFov = 56 - Math.max(0, Math.max(punch1, punch2)) * 5;
 
           if (this.nightmareBloodMat) {
-            this.nightmareBloodMat.opacity = smooth01(4.8, 7.6, localT) * 0.68;
+            this.nightmareBloodMat.opacity = smooth01(2.9, 5.8, localT) * 0.68;
           }
 
-          // Subtle -0.04m floor settle for npc_female so her lower back sits flush after fall_collapse
-          const motherY = THREE.MathUtils.lerp(0.08, 0.04, smooth01(7.4, 8.4, localT));
-
-          this.poseGlbActor(intruderA, ax, 0.08, az, 0.2, confrontP < 0.95 ? 2.8 : 0, dt, t, true);
-          this.poseGlbActor(intruderB, bx, 0.08, bz, -0.2, confrontP < 0.95 ? 2.8 : 0, dt, t, true);
+          this.poseGlbActor(intruderA, ax, 0.08, az, 0.2, confrontP < 0.95 ? 3.5 : 0, dt, t, true);
+          this.poseGlbActor(intruderB, bx, 0.08, bz, -0.2, confrontP < 0.95 ? 3.5 : 0, dt, t, true);
           this.poseGlbActor(father, fX, 0.08, fZ, Math.PI, 0, dt, t, true);
-          this.poseGlbActor(mother, mX, motherY, mZ, Math.PI, 0, dt, t, true);
+          this.poseGlbActor(mother, mX, 0.08, mZ, Math.PI, 0, dt, t, true);
         }
       } else {
         // Beat 6: Raiders scan room, stalk near cabinet, then depart into the storm
@@ -1912,7 +1981,7 @@ export class CutsceneDirector {
         if (this.nightmareBloodMat) this.nightmareBloodMat.opacity = 0.68;
 
         this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true);
-        this.poseGlbActor(mother, nx - 0.62, 0.04, nz - 0.72, Math.PI, 0, dt, t, true);
+        this.poseGlbActor(mother, nx - 0.62, 0.08, nz - 0.72, Math.PI, 0, dt, t, true);
 
         const zoomP = easeInOutCubic(Math.min(1, localT / 3.6));
         slitFov = THREE.MathUtils.lerp(56, 48, zoomP);
@@ -1927,15 +1996,16 @@ export class CutsceneDirector {
 
         if (localT < 3.8) {
           const pScan = easeInOutCubic(THREE.MathUtils.clamp(localT / 1.7, 0, 1));
-          this.poseGlbActor(intruderA, nx + THREE.MathUtils.lerp(0.16, -0.18, pScan), 0.08, THREE.MathUtils.lerp(nz - 1.65, nz + 1.05, pScan), 0.05, pScan < 0.85 ? 1.8 : 0, dt, t, true);
-          this.poseGlbActor(intruderB, nx + 0.55, 0.08, nz - 1.85, -0.3, 0, dt, t, true);
+          // Keep Raider A in center-left aisle (clear of Father at nx+0.62 and clear of left cabinet lens!)
+          this.poseGlbActor(intruderA, nx + THREE.MathUtils.lerp(0.12, -0.12, pScan), 0.08, THREE.MathUtils.lerp(nz - 1.65, nz + 0.55, pScan), 0.04, pScan < 0.85 ? 1.8 : 0, dt, t, true);
+          this.poseGlbActor(intruderB, nx + 0.52, 0.08, nz - 2.05, -0.25, 0, dt, t, true);
         } else {
           this.fireCue('act3_leave', () => {
             this.audio.playHeavyBootStep();
           });
           const pOut = easeInOutCubic(THREE.MathUtils.clamp((localT - 3.8) / 2.6, 0, 1));
-          this.poseGlbActor(intruderA, nx + THREE.MathUtils.lerp(-0.18, -0.25, pOut), 0.08, THREE.MathUtils.lerp(nz + 1.05, nz - 5.2, pOut), Math.PI, 3.1, dt, t, true);
-          this.poseGlbActor(intruderB, nx + THREE.MathUtils.lerp(0.55, 0.25, pOut), 0.08, THREE.MathUtils.lerp(nz - 1.85, nz - 5.9, pOut), Math.PI, 3.3, dt, t, true);
+          this.poseGlbActor(intruderA, nx + THREE.MathUtils.lerp(-0.12, -0.18, pOut), 0.08, THREE.MathUtils.lerp(nz + 0.55, nz - 5.2, pOut), Math.PI, 3.1, dt, t, true);
+          this.poseGlbActor(intruderB, nx + THREE.MathUtils.lerp(0.52, 0.28, pOut), 0.08, THREE.MathUtils.lerp(nz - 2.05, nz - 5.9, pOut), Math.PI, 3.3, dt, t, true);
         }
       }
 
@@ -1969,7 +2039,7 @@ export class CutsceneDirector {
       this.poseGlbActor(intruderA, nx, -20, nz, 0, 0, dt, t, false);
       this.poseGlbActor(intruderB, nx, -20, nz, 0, 0, dt, t, false);
       this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true);
-      this.poseGlbActor(mother, nx - 0.62, 0.04, nz - 0.72, Math.PI, 0, dt, t, true);
+      this.poseGlbActor(mother, nx - 0.62, 0.08, nz - 0.72, Math.PI, 0, dt, t, true);
 
       const walkP = easeInOutCubic(smooth01(0.18, 0.56, beatP));
       const kz = THREE.MathUtils.lerp(this.nightmareCabPos.z, nz - 0.05, walkP);
@@ -2174,6 +2244,7 @@ export class CutsceneDirector {
     this.world.kaelHut.tableHelmProp.rotation.set(0, this.world.kaelHut.tableHelmHomeRotY, 0);
     this.world.kaelHut.tableHelmProp.visible = false;
     this.player.stopCutsceneClip(0);
+    this.player.setCutsceneMode(false);
     this.player.setSwordVisible(true);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
@@ -2204,6 +2275,7 @@ export class CutsceneDirector {
     this.riverLoadingStarted = true;
 
     this.player.root.visible = false;
+    this.player.setCutsceneMode(true);
     this.setAtmosphereMood('river_mist', 0);
     this.audio.setMusicZone('river_flashback');
     this.audio.stopSpeech();
@@ -2248,10 +2320,17 @@ export class CutsceneDirector {
         }
         if (bram) {
           const lanternAnchor = new THREE.Group();
-          const lanternGlow = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.04, 0),
-            new THREE.MeshBasicMaterial({ color: 0xffd27a })
+          const lanternGlow = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: getSoftGlowTexture(),
+              color: 0xffc670,
+              transparent: true,
+              opacity: 0.72,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
           );
+          lanternGlow.scale.set(0.32, 0.32, 1);
           lanternGlow.position.set(0, 0.08, 0);
           lanternAnchor.add(lanternGlow);
           lanternAnchor.position.set(0.02, -0.02, 0.04);
@@ -2315,13 +2394,15 @@ export class CutsceneDirector {
     let blackoutAlpha = 0;
 
     if (beat.index === 0) {
-      // Beat 0: Unconscious Kael drifts downstream past wet dark boulders in the mist
+      // Beat 0: ~0.7s mist fade/breathing pause after Bram's nomination before voice_river_boot starts!
       this.setAtmosphereMood('river_mist', dt, 0);
-      blackoutAlpha = Math.max(0, 1 - localT / 0.45);
-      subtitleSpeaker = tr('speaker_narrator');
-      subtitleText = tr('cs_river_boot');
-      if (!beat.started) {
-        this.startBeatVoice(subtitleText, spec, beat.index, 'river');
+      blackoutAlpha = localT < 0.5 ? 1 : Math.max(0, 1 - easeOutCubic((localT - 0.5) / 0.55));
+      if (localT >= 0.7) {
+        subtitleSpeaker = tr('speaker_narrator');
+        subtitleText = tr('cs_river_boot');
+        if (!beat.started) {
+          this.startBeatVoice(subtitleText, spec, beat.index, 'river');
+        }
       }
 
       const { youngKael, bram, lin } = this.riverActors;
@@ -2517,6 +2598,7 @@ export class CutsceneDirector {
     this.disposeRiverDiorama();
     this.resetCameraFov();
     this.player.stopCutsceneClip(0);
+    this.player.setCutsceneMode(false);
     this.player.setSwordVisible(true);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
@@ -2540,6 +2622,7 @@ export class CutsceneDirector {
 
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
+    this.player.setCutsceneMode(true);
     this.player.root.position.set(0, this.world.getGroundHeight(0, 422), 422);
     this.player.root.rotation.set(0, Math.PI, 0);
 
@@ -2650,6 +2733,7 @@ export class CutsceneDirector {
 
   public skipFinale(): void {
     this.finaleSessionToken += 1;
+    this.player.setCutsceneMode(false);
     this.audio.stopSpeech();
   }
 
@@ -2681,6 +2765,7 @@ export class CutsceneDirector {
     this.finaleSessionToken += 1;
     this.audio.stopSpeech();
     this.player.stopCutsceneClip(0);
+    this.player.setCutsceneMode(false);
     this.player.setSwordVisible(true);
     this.disposeIntroActors();
     this.disposeRiverActors();

@@ -8,6 +8,7 @@ import {
   createGodRayMaterial,
   createRoseWindowTexture,
   createWorldTextures,
+  getSoftGlowTexture,
 } from './animeShaders';
 import {
   createSculptedProfileGeometry,
@@ -999,7 +1000,7 @@ export function buildWorld(): WorldData {
     envMapIntensity: 0.28,
   });
   // Welt-Raum Splat- & Makro-Noise-Blending: scharfes Gras <-> Walderde <-> feines Dorf-Kopfsteinpflaster <-> Uferkiesel
-  grassMat.customProgramCacheKey = () => 'terrain-splat-blend-v2';
+  grassMat.customProgramCacheKey = () => 'terrain-splat-blend-v3';
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms.uDirtMap = { value: groundDirtBase };
     shader.uniforms.uStoneMap = { value: groundCobbleBase };
@@ -1068,10 +1069,12 @@ export function buildWorld(): WorldData {
         dirtRoadMask = 1.0 - smoothstep( 2.2, 6.2, dRoad );
       }
 
-      // Dorf Aschenbach: feines mittelalterliches Dorfplatz-Pflaster + ausgetretener Erdring um das Lagerfeuer
-      float dVillage = length( wpXZ - vec2( 0.0, 1352.0 ) ) + nEdge * 1.45;
+      // Dorf Aschenbach: feines mittelalterliches Dorfplatz-Pflaster mit organisch ausgefranstem Erd-/Wiesenrand
+      float nFine = ( tNoise( wpXZ * 0.65 ) - 0.5 ) * 1.4;
+      float dVillage = length( wpXZ - vec2( 0.0, 1352.0 ) ) + nEdge * 2.15 + nFine * 1.15;
       float dCampfire = length( wpXZ - vec2( -3.8, 1361.5 ) ) + nEdge * 0.9;
-      float villagePlazaMask = ( 1.0 - smoothstep( 7.5, 19.5, dVillage ) ) * 0.82;
+      float villagePlazaMask = ( 1.0 - smoothstep( 6.8, 18.8, dVillage ) ) * 0.80;
+      float villageDirtCollar = ( 1.0 - smoothstep( 10.5, 22.8, dVillage ) ) * smoothstep( 4.5, 11.5, dVillage ) * 0.72;
       float campfireDirtMask = ( 1.0 - smoothstep( 2.0, 6.2, dCampfire ) ) * 0.88;
 
       // Schmaler Trampelpfad von Kaels Randhütte (-20, 1373.5) zur Dorfkreuzung (-4, 1356)
@@ -1099,7 +1102,7 @@ export function buildWorld(): WorldData {
       vec3 stoneTex = texture2D( uStoneMap, wpXZ * 0.34 ).rgb * vec3( 0.95, 0.93, 0.89 );
       vec3 pebbleTex = texture2D( uPebbleMap, wpXZ * 0.26 ).rgb * vec3( 0.90, 0.92, 0.93 );
 
-      float dirtBlend = clamp( max( max( dirtRoadMask * 0.84, campfireDirtMask ), max( footpathMask, crossLaneMask ) ), 0.0, 1.0 );
+      float dirtBlend = clamp( max( max( dirtRoadMask * 0.84, max( campfireDirtMask, villageDirtCollar ) ), max( footpathMask, crossLaneMask ) ), 0.0, 1.0 );
       diffuseColor.rgb = mix( diffuseColor.rgb, dirtTex, dirtBlend );
       diffuseColor.rgb = mix( diffuseColor.rgb, stoneTex, villagePlazaMask * ( 1.0 - campfireDirtMask * 0.68 ) );
       diffuseColor.rgb = mix( diffuseColor.rgb, pebbleTex, lakeBankMask );
@@ -2927,9 +2930,16 @@ export function buildWorld(): WorldData {
       const soilPatchMat = createAnimeToonMaterial({ color: 0x4c3a28, roughness: 0.98 });
       const stalkMat = createAnimeToonMaterial({ color: 0x766c3e, roughness: 0.94 });
 
-      // Holzdielen-Boden (Top y = 0.08) + leicht schiefe Eingangsschwelle
-      const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 7.2), woodMat);
+      // Gedämpfter, dunkler Holzdielen-Boden (Top y = 0.08, ohne helle Streifen oder Rand-Blitzen)
+      const hutFloorMat = new THREE.MeshStandardMaterial({
+        color: 0x4b3b2d,
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+      });
+      const hutFloor = new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.16, 6.8), hutFloorMat);
       hutFloor.position.set(hutX, 0.0, hutZ);
+      hutFloor.receiveShadow = true;
       hutGroup.add(hutFloor);
       walkableMeshes.push(hutFloor);
 
@@ -3103,16 +3113,18 @@ export function buildWorld(): WorldData {
       const kLanternGroup = new THREE.Group();
       const lanternBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 6), ironMat);
       lanternBase.position.set(hutX + 2.24, 1.03, hutZ - 1.72);
-      const lanternGlow = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.026, 0),
-        new THREE.MeshBasicMaterial({
+      const lanternGlow = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: getSoftGlowTexture(),
           color: 0xffbe73,
           transparent: true,
-          opacity: 0.62,
+          opacity: 0.52,
+          blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      lanternGlow.position.set(hutX + 2.24, 1.03, hutZ - 1.72);
+      lanternGlow.scale.set(0.28, 0.28, 1);
+      lanternGlow.position.set(hutX + 2.24, 1.06, hutZ - 1.72);
       const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.1, 6), ironMat);
       lanternCap.position.set(hutX + 2.24, 1.24, hutZ - 1.72);
       kLanternGroup.add(lanternBase, lanternCap);
@@ -4255,7 +4267,6 @@ export function buildWorld(): WorldData {
     { x: 18, y: 42.0, z: 218, sx: 12.0, sy: 48.0, sz: 12.0, ry: -0.1, rz: -0.2, rx: 0.18 },
     { x: 0, y: 64.0, z: -28, sx: 16.0, sy: 60.0, sz: 16.0, ry: 0, rz: -0.18, rx: 0.16 },
     { x: LAKE_CX + 6, y: 16.0, z: LAKE_CZ - 4, sx: 8.5, sy: 28.0, sz: 8.5, ry: 0.15, rz: -0.24, rx: 0.16 },
-    { x: -14, y: 15.5, z: VILLAGE_Z + 4, sx: 7.5, sy: 26.0, sz: 7.5, ry: -0.1, rz: -0.22, rx: 0.16 },
     { x: 12, y: 15.5, z: VILLAGE_Z - 6, sx: 7.5, sy: 26.0, sz: 7.5, ry: 0.1, rz: -0.22, rx: 0.16 },
   ];
   // Durch Tannenwipfel brechende Nebel-Lichtschächte entlang des gesamten Waldpfads

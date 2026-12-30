@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
-import { createAnimeToonMaterial, createOutlineMaterial } from './animeShaders';
+import { createAnimeToonMaterial, createContactShadowMesh, createOutlineMaterial } from './animeShaders';
 import type { AnimationMode, CharacterActionState, CharacterModelSource, NPCPoseStyle } from './types';
 
 export type CutsceneActorPose =
@@ -2032,6 +2032,8 @@ export interface AnimatedNPCGLBOptions {
   topColorHex?: number;
   hairTintHex?: number;
   tintStrength?: number;
+  darkenFace?: boolean;
+  rimStrength?: number;
   rimRole?: 'npc';
 }
 
@@ -2123,14 +2125,15 @@ export async function loadAnimatedNPCFromGLB(
       const convertMat = (oldMat: THREE.Material): THREE.MeshToonMaterial => {
         const std = oldMat as THREE.MeshStandardMaterial;
         const isFace = /face/i.test(oldMat.name ?? '');
-        const baseColor = isFace ? 0xffffff : bodyTintColor.getHex();
+        const faceColor = options.darkenFace ? 0x26212b : 0xffffff;
+        const baseColor = isFace ? faceColor : bodyTintColor.getHex();
         const toon = createAnimeToonMaterial({
           color: std.map ? baseColor : (std.color ?? new THREE.Color(baseColor)),
           map: std.map ?? null,
           normalMap: std.normalMap ?? null,
           roughness: 0.96,
-          rimColor: 0xffe4b8,
-          rimStrength: 0.16,
+          rimColor: options.darkenFace ? 0x4b5870 : 0xffe4b8,
+          rimStrength: options.rimStrength ?? 0.16,
           side: THREE.FrontSide,
           transparent: std.transparent,
           opacity: std.opacity ?? 1,
@@ -2164,6 +2167,14 @@ export async function loadAnimatedNPCFromGLB(
   cloned.position.set(-scaledCenter.x, baseClonedY, -scaledCenter.z);
 
   wrapper.add(cloned);
+
+  // Soft ground contact shadow under feet (hidden during fall_collapse / lying_unconscious)
+  const contactShadow = createContactShadowMesh(
+    0.42 * (options.scaleMultiplier ?? 1.0),
+    0.34 * (options.scaleMultiplier ?? 1.0),
+    0.42
+  );
+  wrapper.add(contactShadow);
 
   // Knochen für Sockets & dezenten Kopf-Blick sammeln
   let rightHandBone: THREE.Bone | undefined;
@@ -2209,6 +2220,7 @@ export async function loadAnimatedNPCFromGLB(
 
   let currentAction: THREE.AnimationAction | null = idleAction;
   let cutsceneAction: THREE.AnimationAction | null = null;
+  let cutsceneClipLower = '';
   if (idleAction) {
     idleAction.reset().setEffectiveWeight(1).play();
     if (idleDuration > 0.05) {
@@ -2229,6 +2241,8 @@ export async function loadAnimatedNPCFromGLB(
     }
     const prev = cutsceneAction;
     cutsceneAction = null;
+    cutsceneClipLower = '';
+    contactShadow.visible = true;
     cloned.position.y = baseClonedY;
     cloned.rotation.set(0, 0, 0);
     if (fadeOut > 0) {
@@ -2295,6 +2309,8 @@ export async function loadAnimatedNPCFromGLB(
       }
       action.play();
       cutsceneAction = action;
+      cutsceneClipLower = name.toLowerCase();
+      contactShadow.visible = cutsceneClipLower !== 'fall_collapse' && cutsceneClipLower !== 'lying_unconscious';
       currentAction = action;
       return true;
     },
@@ -2330,10 +2346,13 @@ export async function loadAnimatedNPCFromGLB(
     },
     dispose: () => {
       cutsceneAction = null;
+      cutsceneClipLower = '';
       currentAction = null;
       clipMap.clear();
       mixer.stopAllAction();
       mixer.uncacheRoot(cloned);
+      contactShadow.geometry.dispose();
+      (contactShadow.material as THREE.Material).dispose();
       for (const m of clonedMaterials) m.dispose();
     },
   };
@@ -3822,6 +3841,7 @@ export class PlayerCharacterController {
   private swordGroup: THREE.Group | null = null;
   private swordInHand = false;
   private combatStanceTimer = 0;
+  private cutsceneMode = false;
 
   // Zweischichtige rasiermesserscharfe Energie-Sicheln (Äußere Schatten-Aura + weißglühender Kern)
   private readonly crescentNormalGeo = createCurvedCrescentGeometry(1.05, 2.32, Math.PI * 0.92, 32);
@@ -4312,7 +4332,7 @@ export class PlayerCharacterController {
     this.groundAura.wispRing.rotation.y += dt * (isSprinting || isSkill ? 5.2 : 1.35);
     const auraMat = this.groundAura.wispRing.material as THREE.ShaderMaterial;
     auraMat.uniforms.uAlphaScale.value = THREE.MathUtils.clamp(targetAura * 1.15, 0.18, 0.95);
-    this.groundAura.group.visible = isGrounded || isHovering || isSkill;
+    this.groundAura.group.visible = !this.cutsceneMode && (isGrounded || isHovering || isSkill);
 
     if (this.vrmRig) {
       if (isAttacking || isSkill || hasAmbushBuff) {
@@ -4427,6 +4447,11 @@ export class PlayerCharacterController {
 
   public setHelmVisible(visible: boolean): void {
     this.squireCloak?.setHelmVisible(visible);
+  }
+
+  public setCutsceneMode(active: boolean): void {
+    this.cutsceneMode = active;
+    this.groundAura.group.visible = !active;
   }
 
   public setSwordVisible(visible: boolean): void {
