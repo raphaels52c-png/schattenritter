@@ -12,7 +12,6 @@ import {
   PlayerCharacterController,
   resolveAssetUrl,
   type AnimatedNPCRig,
-  type GLBCutscenePose,
 } from './characterSystem';
 import type { AtmosphereMood, CutsceneHUDState, WorldData } from './types';
 import { t as tr } from './i18n';
@@ -1414,16 +1413,13 @@ export class CutsceneDirector {
     moveSpeed: number,
     dt: number,
     elapsed: number,
-    visible = true,
-    cutscenePose: GLBCutscenePose = 'none',
-    cutscenePoseProgress = 0
+    visible = true
   ): void {
     if (!rig) return;
     rig.wrapper.visible = visible;
     if (!visible) return;
     rig.wrapper.position.set(x, y, z);
     rig.wrapper.rotation.y = yaw;
-    rig.setCutscenePose(cutscenePose, cutscenePoseProgress, elapsed);
     rig.animator.update(dt, elapsed, THREE.MathUtils.clamp(moveSpeed / 4.2, 0, 1), 0);
   }
 
@@ -1454,7 +1450,7 @@ export class CutsceneDirector {
 
     this.player.root.visible = false;
     this.player.setHelmVisible(false);
-    this.player.setCutsceneBodyTilt(0, 0);
+    this.player.stopCutsceneClip(0);
     this.setNightmareDoorAngle(0);
     this.setNightmareCabinetOpen(0, 0);
     this.world.kaelHut.setDoorOpen(true);
@@ -1520,8 +1516,10 @@ export class CutsceneDirector {
         for (const rig of [intruderA, intruderB]) {
           if (!rig) continue;
           const sword = createPlainIronSword().group;
-          sword.position.set(0.01, 0.08, 0.03);
-          sword.rotation.set(0.18, 0, -Math.PI * 0.48);
+          // npc_villager_male RightHand local axes: -X = FORWARD (+Z world), +Y = fingers outward
+          // RotZ(+0.38*PI) points blade 93% forward (-X) and 37% outward (+Y); RotX(-0.18) clears chest!
+          sword.position.set(0.0, 0.08, 0.02);
+          sword.rotation.set(-0.18, 0, Math.PI * 0.38);
           rig.attachToRightHand(sword);
         }
         this.introActorsReady = true;
@@ -1727,17 +1725,25 @@ export class CutsceneDirector {
       const doorCloseP = THREE.MathUtils.clamp((beatP - 0.25) / 0.22, 0, 1);
       this.setNightmareDoorAngle(THREE.MathUtils.lerp(-1.46, 0, easeInOutCubic(doorCloseP)));
 
-      // From p >= 0.52 both parents rush to the closed door & brace against heavy thuds!
+      // From p >= 0.52 both parents rush to the closed door (interior face z = nz - 3.12, center x = nx + 0.245)
       if (beatP < 0.52) {
         this.poseGlbActor(mother, nx - 0.85, 0.08, nz - 0.35, 0.25, 0, dt, t, true);
         this.poseGlbActor(father, nx + 0.75, 0.08, nz + 0.85, 0.55, 0, dt, t, true);
       } else {
         const rushP = easeInOutCubic(Math.min(1, (beatP - 0.52) / 0.2));
-        const mz = THREE.MathUtils.lerp(nz - 0.35, nz - 2.95, rushP);
-        const fz = THREE.MathUtils.lerp(nz + 0.85, nz - 2.95, rushP);
+        const mx = THREE.MathUtils.lerp(nx - 0.85, nx - 0.16, rushP);
+        const fx = THREE.MathUtils.lerp(nx + 0.75, nx + 0.64, rushP);
+        const mz = THREE.MathUtils.lerp(nz - 0.35, nz - 2.52, rushP);
+        const fz = THREE.MathUtils.lerp(nz + 0.85, nz - 2.47, rushP);
         const isBracing = rushP >= 0.92;
-        this.poseGlbActor(mother, nx - 0.48, 0.08, mz, Math.PI, isBracing ? 0 : 3.2, dt, t, true, isBracing ? 'brace_door' : 'none', 1);
-        this.poseGlbActor(father, nx + 0.52, 0.08, fz, Math.PI, isBracing ? 0 : 3.4, dt, t, true, isBracing ? 'brace_door' : 'none', 1);
+        if (isBracing) {
+          this.fireCue('act2_parents_brace', () => {
+            mother?.playCutsceneClip('brace_door', { loop: true, fadeIn: 0.16 });
+            father?.playCutsceneClip('brace_door', { loop: true, fadeIn: 0.16 });
+          });
+        }
+        this.poseGlbActor(mother, mx, 0.08, mz, Math.PI, isBracing ? 0 : 3.2, dt, t, true);
+        this.poseGlbActor(father, fx, 0.08, fz, Math.PI, isBracing ? 0 : 3.4, dt, t, true);
 
         if (beatP >= 0.76) {
           this.fireCue('act2_brace_thud_1', () => {
@@ -1793,13 +1799,17 @@ export class CutsceneDirector {
         if (!beat.started) {
           this.startBeatVoice(subtitleText, spec, beat.index, 'intro');
         }
+        this.fireCue('act3_ensure_brace', () => {
+          mother?.playCutsceneClip('brace_door', { loop: true, fadeIn: 0.12 });
+          father?.playCutsceneClip('brace_door', { loop: true, fadeIn: 0.12 });
+        });
         this.setNightmareDoorAngle(0);
-        this.poseGlbActor(mother, nx - 0.48, 0.08, nz - 2.95, Math.PI, 0, dt, t, true, 'brace_door', 1);
-        this.poseGlbActor(father, nx + 0.52, 0.08, nz - 2.95, Math.PI, 0, dt, t, true, 'brace_door', 1);
+        this.poseGlbActor(mother, nx - 0.16, 0.08, nz - 2.52, Math.PI, 0, dt, t, true);
+        this.poseGlbActor(father, nx + 0.64, 0.08, nz - 2.47, Math.PI, 0, dt, t, true);
         this.poseGlbActor(intruderA, nx, -20, nz, 0, 0, dt, t, false);
         this.poseGlbActor(intruderB, nx, -20, nz, 0, 0, dt, t, false);
       } else if (beat.index === 5) {
-        // Beat 5: Door smashes open (0.35s) -> tense confrontation -> deliberate slashes -> dark pools fade in
+        // Beat 5: Door smashes open (0.35s) -> tense confrontation -> real sword_slash & fall_collapse clips -> dark pools fade in
         subtitleSpeaker = tr('speaker_intruder');
         subtitleText = tr('cs_intro_5');
         if (!beat.started) {
@@ -1808,8 +1818,8 @@ export class CutsceneDirector {
 
         if (localT < 0.35) {
           this.setNightmareDoorAngle(0);
-          this.poseGlbActor(mother, nx - 0.48, 0.08, nz - 2.95, Math.PI, 0, dt, t, true, 'brace_door', 1);
-          this.poseGlbActor(father, nx + 0.52, 0.08, nz - 2.95, Math.PI, 0, dt, t, true, 'brace_door', 1);
+          this.poseGlbActor(mother, nx - 0.16, 0.08, nz - 2.52, Math.PI, 0, dt, t, true);
+          this.poseGlbActor(father, nx + 0.64, 0.08, nz - 2.47, Math.PI, 0, dt, t, true);
         } else {
           this.fireCue('act3_smash', () => {
             this.lightningFlash = 0.65;
@@ -1818,34 +1828,63 @@ export class CutsceneDirector {
             this.audio.playThunderCrack();
             this.triggerBladeBurst(new THREE.Vector3(nx + 0.24, 1.35, nz - 3.05), true);
           });
+          this.fireCue('act3_parents_recoil', () => {
+            mother?.stopCutsceneClip(0.12);
+            father?.stopCutsceneClip(0.12);
+          });
           const openP = THREE.MathUtils.clamp((localT - 0.35) / 0.48, 0, 1);
           const openAngle = -1.62 * easeOutCubic(openP) + 0.14 * smooth01(0.62, 1.0, openP);
           this.setNightmareDoorAngle(openAngle);
 
-          // Step-in & tense confrontation (0.4s..3.2s)
+          // Step-in & tense confrontation (0.45s..2.65s)
           const confrontP = easeInOutCubic(THREE.MathUtils.clamp((localT - 0.45) / 2.2, 0, 1));
-          const mZ = THREE.MathUtils.lerp(nz - 2.95, nz - 0.72, smooth01(0.35, 1.4, localT));
-          const fZ = THREE.MathUtils.lerp(nz - 2.95, nz - 0.85, smooth01(0.35, 1.4, localT));
+          const mX = THREE.MathUtils.lerp(nx - 0.16, nx - 0.62, smooth01(0.35, 1.4, localT));
+          const fX = THREE.MathUtils.lerp(nx + 0.64, nx + 0.62, smooth01(0.35, 1.4, localT));
+          const mZ = THREE.MathUtils.lerp(nz - 2.52, nz - 0.72, smooth01(0.35, 1.4, localT));
+          const fZ = THREE.MathUtils.lerp(nz - 2.47, nz - 0.85, smooth01(0.35, 1.4, localT));
 
           const ax = nx + THREE.MathUtils.lerp(-0.2, 0.16, confrontP);
           const az = THREE.MathUtils.lerp(nz - 3.8, nz - 1.65, confrontP);
           const bx = nx + THREE.MathUtils.lerp(0.5, -0.28, confrontP);
           const bz = THREE.MathUtils.lerp(nz - 4.5, nz - 1.58, confrontP);
 
-          if (localT >= 4.2) {
+          if (localT >= 3.7) {
+            this.fireCue('act3_slash_a', () => {
+              intruderA?.playCutsceneClip('sword_slash', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
+            });
+          }
+          // Clash & father collapse right at ~48% impact peak of 1.1s sword_slash clip!
+          if (localT >= 4.22) {
             this.fireCue('act3_clash1', () => {
               this.lightningFlash = 0.55;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
               this.triggerBladeBurst(new THREE.Vector3(nx + 0.45, 1.18, nz - 0.9), false);
+              father?.playCutsceneClip('fall_collapse', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
             });
           }
-          if (localT >= 5.8) {
+          if (localT >= 4.95) {
+            this.fireCue('act3_slash_a_end', () => {
+              intruderA?.stopCutsceneClip(0.18);
+            });
+          }
+          if (localT >= 5.3) {
+            this.fireCue('act3_slash_b', () => {
+              intruderB?.playCutsceneClip('sword_slash', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
+            });
+          }
+          if (localT >= 5.82) {
             this.fireCue('act3_clash2', () => {
               this.lightningFlash = 0.5;
               this.shakeIntensity = 0.22;
               this.audio.playBladeClash();
               this.triggerBladeBurst(new THREE.Vector3(nx - 0.48, 1.14, nz - 0.8), false);
+              mother?.playCutsceneClip('fall_collapse', { loop: false, clampWhenFinished: true, fadeIn: 0.08 });
+            });
+          }
+          if (localT >= 6.55) {
+            this.fireCue('act3_slash_b_end', () => {
+              intruderB?.stopCutsceneClip(0.18);
             });
           }
 
@@ -1853,67 +1892,17 @@ export class CutsceneDirector {
           const punch2 = localT >= 5.75 && localT < 6.15 ? 1 - Math.abs(localT - 5.95) / 0.2 : 0;
           slitFov = 56 - Math.max(0, Math.max(punch1, punch2)) * 5;
 
-          const strikeA = THREE.MathUtils.clamp((localT - 3.7) / 0.95, 0, 1);
-          const strikeB = THREE.MathUtils.clamp((localT - 5.3) / 0.95, 0, 1);
-          const fatherFallP = localT >= 4.2 ? THREE.MathUtils.clamp((localT - 4.2) / 1.1, 0, 1) : 0;
-          const motherFallP = localT >= 5.8 ? THREE.MathUtils.clamp((localT - 5.8) / 1.1, 0, 1) : 0;
-
           if (this.nightmareBloodMat) {
             this.nightmareBloodMat.opacity = smooth01(4.8, 7.6, localT) * 0.68;
           }
 
-          this.poseGlbActor(
-            intruderA,
-            ax,
-            0.08,
-            az,
-            0.2,
-            confrontP < 0.95 ? 2.8 : 0,
-            dt,
-            t,
-            true,
-            localT >= 3.7 && localT < 4.9 ? 'attack_slash' : 'none',
-            strikeA
-          );
-          this.poseGlbActor(
-            intruderB,
-            bx,
-            0.08,
-            bz,
-            -0.2,
-            confrontP < 0.95 ? 2.8 : 0,
-            dt,
-            t,
-            true,
-            localT >= 5.3 && localT < 6.5 ? 'attack_slash' : 'none',
-            strikeB
-          );
-          this.poseGlbActor(
-            father,
-            nx + 0.62,
-            0.08,
-            fZ,
-            Math.PI,
-            0,
-            dt,
-            t,
-            true,
-            localT >= 4.2 ? 'fall_down' : 'none',
-            fatherFallP
-          );
-          this.poseGlbActor(
-            mother,
-            nx - 0.62,
-            0.08,
-            mZ,
-            Math.PI,
-            0,
-            dt,
-            t,
-            true,
-            localT >= 5.8 ? 'fall_down' : 'none',
-            motherFallP
-          );
+          // Subtle -0.04m floor settle for npc_female so her lower back sits flush after fall_collapse
+          const motherY = THREE.MathUtils.lerp(0.08, 0.04, smooth01(7.4, 8.4, localT));
+
+          this.poseGlbActor(intruderA, ax, 0.08, az, 0.2, confrontP < 0.95 ? 2.8 : 0, dt, t, true);
+          this.poseGlbActor(intruderB, bx, 0.08, bz, -0.2, confrontP < 0.95 ? 2.8 : 0, dt, t, true);
+          this.poseGlbActor(father, fX, 0.08, fZ, Math.PI, 0, dt, t, true);
+          this.poseGlbActor(mother, mX, motherY, mZ, Math.PI, 0, dt, t, true);
         }
       } else {
         // Beat 6: Raiders scan room, stalk near cabinet, then depart into the storm
@@ -1922,8 +1911,8 @@ export class CutsceneDirector {
         this.setNightmareDoorAngle(-1.48);
         if (this.nightmareBloodMat) this.nightmareBloodMat.opacity = 0.68;
 
-        this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true, 'fall_down', 1);
-        this.poseGlbActor(mother, nx - 0.62, 0.08, nz - 0.72, Math.PI, 0, dt, t, true, 'fall_down', 1);
+        this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true);
+        this.poseGlbActor(mother, nx - 0.62, 0.04, nz - 0.72, Math.PI, 0, dt, t, true);
 
         const zoomP = easeInOutCubic(Math.min(1, localT / 3.6));
         slitFov = THREE.MathUtils.lerp(56, 48, zoomP);
@@ -1979,31 +1968,35 @@ export class CutsceneDirector {
 
       this.poseGlbActor(intruderA, nx, -20, nz, 0, 0, dt, t, false);
       this.poseGlbActor(intruderB, nx, -20, nz, 0, 0, dt, t, false);
-      this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true, 'fall_down', 1);
-      this.poseGlbActor(mother, nx - 0.62, 0.08, nz - 0.72, Math.PI, 0, dt, t, true, 'fall_down', 1);
+      this.poseGlbActor(father, nx + 0.62, 0.08, nz - 0.85, Math.PI, 0, dt, t, true);
+      this.poseGlbActor(mother, nx - 0.62, 0.04, nz - 0.72, Math.PI, 0, dt, t, true);
 
       const walkP = easeInOutCubic(smooth01(0.18, 0.56, beatP));
-      const kneelP = smooth01(0.56, 0.82, beatP);
-      const kz = THREE.MathUtils.lerp(this.nightmareCabPos.z, nz - 0.25, walkP);
+      const kz = THREE.MathUtils.lerp(this.nightmareCabPos.z, nz - 0.05, walkP);
+      if (beatP >= 0.56) {
+        this.fireCue('act3_aftermath_kneel', () => {
+          childKael?.playCutsceneClip('kneel_tend', { loop: false, clampWhenFinished: true, fadeIn: 0.18 });
+        });
+      }
       this.poseGlbActor(
         childKael,
-        nx,
+        nx - 0.02,
         0.08,
         kz,
         Math.PI,
         beatP >= 0.18 && beatP < 0.56 ? 1.5 : 0,
         dt,
         t,
-        true,
-        beatP >= 0.56 ? 'kneel_tend' : 'none',
-        kneelP
+        true
       );
 
       this.camDesiredPos.set(nx - 1.85, 1.15, nz + 1.4);
       this.camDesiredLook.set(nx, 0.78, nz - 0.7);
       this.applySmoothCamera('act3_aftermath', dt, camera, 5.2, 0, 54);
     } else if (beat.index === 8) {
-      // Beat 8: Hard shock cut (0.85s black + boom/heartbeat) -> Kael wakes IN HIS BED (wooden_bed.glb at hx+2.85, 0.08, hz+1.55)!
+      // Beat 8: Hard shock cut (0.85s black + boom/heartbeat) -> real wake_up_bed clip on wooden_bed.glb!
+      // Bed origin in worldBuilder.ts: (hx + 2.85, 0.08, hz + 1.55), rotation.y = Math.PI
+      // (headboard South +Z, open West room side -X -> wake_up_bed swings legs out to West -X!).
       showCabinetSlit = false;
       this.rainGroup.visible = false;
       subtitleSpeaker = tr('speaker_kael');
@@ -2018,9 +2011,8 @@ export class CutsceneDirector {
 
         this.player.setHelmVisible(false);
         this.player.setSwordVisible(false);
-        this.player.root.position.set(hx + 2.85, 0.46, hz + 0.65);
+        this.player.root.position.set(hx + 2.85, 0.08, hz + 1.55);
         this.player.root.rotation.set(0, Math.PI, 0);
-        this.player.setCutsceneBodyTilt(-Math.PI * 0.45, 0);
         this.player.root.visible = true;
         this.setAtmosphereMood('village', 0);
         this.audio.setMusicZone('village');
@@ -2030,6 +2022,17 @@ export class CutsceneDirector {
         this.startBeatVoice(subtitleText, spec, beat.index, 'intro');
       }
 
+      if (localT >= 0.8) {
+        this.fireCue('act4_wake_clip', () => {
+          this.player.playCutsceneClip('wake_up_bed', {
+            loop: false,
+            clampWhenFinished: true,
+            fadeIn: 0.04,
+            timeScale: 1.0,
+          });
+        });
+      }
+
       if (localT < 0.85) {
         blackoutAlpha = 1;
         subtitleText = '';
@@ -2037,7 +2040,6 @@ export class CutsceneDirector {
       } else {
         const wakeT = localT - 0.85;
         blackoutAlpha = Math.max(0, 1 - easeOutCubic(wakeT / 0.22));
-        const sitP = easeOutCubic(Math.min(1, wakeT / 1.4));
         const recoil = Math.max(0, 1 - wakeT / 0.55);
         this.shakeIntensity = Math.max(this.shakeIntensity, recoil * 0.06);
 
@@ -2046,13 +2048,10 @@ export class CutsceneDirector {
           this.lanternLight.intensity = 1.15 + Math.sin(t * 6.5) * 0.08;
         }
 
-        const px = THREE.MathUtils.lerp(hx + 2.85, hx + 2.08, sitP);
-        const py = THREE.MathUtils.lerp(0.46, 0.08, sitP);
-        const pz = THREE.MathUtils.lerp(hz + 0.65, hz + 1.42, sitP);
         this.player.root.visible = true;
-        this.player.root.position.set(px, py, pz);
-        this.player.root.rotation.set(0, THREE.MathUtils.lerp(Math.PI, Math.PI + 0.55, sitP), 0);
-        this.player.setCutsceneBodyTilt(THREE.MathUtils.lerp(-Math.PI * 0.45, 0, sitP), 0);
+        this.player.setSwordVisible(false);
+        this.player.root.position.set(hx + 2.85, 0.08, hz + 1.55);
+        this.player.root.rotation.set(0, Math.PI, 0);
         this.player.update({
           dt,
           elapsed: t,
@@ -2070,13 +2069,13 @@ export class CutsceneDirector {
           isSprinting: false,
         });
 
-        this.camDesiredPos.set(hx + 0.35, 1.02, hz + 0.78);
-        this.camDesiredLook.set(hx + 2.35, 0.85, hz + 1.52);
-        this.applySmoothCamera('act4_wake_bed', dt, camera, 6.5, 0, THREE.MathUtils.lerp(52, 57, sitP));
+        this.camDesiredPos.set(hx + 0.35, 1.06, hz + 0.7);
+        this.camDesiredLook.set(hx + 2.45, 0.86, hz + 1.55);
+        this.applySmoothCamera('act4_wake_bed', dt, camera, 6.5, 0, THREE.MathUtils.lerp(52, 57, Math.min(1, wakeT / 2.2)));
       }
     } else {
-      // Beat 9: Kael stands beside the bed facing open doorway & sunlit village square (NO table helm blob!)
-      blackoutAlpha = 0;
+      // Beat 9: Brief fade -> Kael stands beside the bed facing open doorway & sunlit village square
+      blackoutAlpha = localT < 0.24 ? (1 - easeOutCubic(localT / 0.24)) * 0.75 : 0;
       this.setAtmosphereMood('village', dt, 0);
       this.world.kaelHut.setDoorOpen(true);
       this.world.kaelHut.tableHelmProp.visible = false;
@@ -2085,11 +2084,15 @@ export class CutsceneDirector {
         this.lanternLight.intensity = 1.15 + Math.sin(t * 6.5) * 0.08;
       }
 
+      this.fireCue('act5_stand_up', () => {
+        this.player.stopCutsceneClip(0.14);
+        this.player.setSwordVisible(true);
+      });
+
       this.player.root.visible = true;
       this.player.setSwordVisible(true);
       this.player.root.position.set(hx + 1.65, 0.08, hz + 1.15);
       this.player.root.rotation.set(0, Math.PI + 0.3, 0);
-      this.player.setCutsceneBodyTilt(0, 0);
       this.player.update({
         dt,
         elapsed: t,
@@ -2170,7 +2173,7 @@ export class CutsceneDirector {
     this.world.kaelHut.tableHelmProp.position.copy(this.world.kaelHut.tableHelmHomePos);
     this.world.kaelHut.tableHelmProp.rotation.set(0, this.world.kaelHut.tableHelmHomeRotY, 0);
     this.world.kaelHut.tableHelmProp.visible = false;
-    this.player.setCutsceneBodyTilt(0, 0);
+    this.player.stopCutsceneClip(0);
     this.player.setSwordVisible(true);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
@@ -2322,9 +2325,18 @@ export class CutsceneDirector {
       }
 
       const { youngKael, bram, lin } = this.riverActors;
+      this.fireCue(
+        'river_drift_clip',
+        () => {
+          youngKael?.playCutsceneClip('lying_unconscious', { loop: true, fadeIn: 0.06 });
+        },
+        true
+      );
       const driftZ = THREE.MathUtils.lerp(rz - 5.2, rz - 2.2, easeInOutCubic(beatP));
       const driftX = rx - 2.2 + Math.sin(t * 0.7) * 0.35;
-      this.poseGlbActor(youngKael, driftX, -0.04, driftZ, -0.65 + Math.sin(t * 0.5) * 0.22, 0, dt, t, true, 'lying_drift', 1);
+      // Water plane is at y = -0.05; slight immersion (-0.05 offset) with gentle river bobbing
+      const driftY = -0.05 - 0.05 + Math.sin(t * 2.1) * 0.025;
+      this.poseGlbActor(youngKael, driftX, driftY, driftZ, -0.65 + Math.sin(t * 0.5) * 0.18, 0, dt, t, true);
       this.poseGlbActor(bram, rx, -20, rz, 0, 0, dt, t, false);
       this.poseGlbActor(lin, rx, -20, rz, 0, 0, dt, t, false);
 
@@ -2349,50 +2361,37 @@ export class CutsceneDirector {
 
       const { youngKael, bram, lin } = this.riverActors;
       const kx = rx + 2.45;
-      const ky = getRiverBankHeight(kx, rz) + 0.02;
-      this.poseGlbActor(youngKael, kx, ky, rz, -0.35, 0, dt, t, true, 'lying_drift', 1);
+      const ky = getRiverBankHeight(kx, rz) + 0.01;
+      this.poseGlbActor(youngKael, kx, ky, rz, -0.35, 0, dt, t, true);
 
       const approachP = easeInOutCubic(Math.min(1, beatP / 0.42));
       const kneelP = THREE.MathUtils.clamp((beatP - 0.42) / 0.34, 0, 1);
       const kaelBodyX = kx + 0.25;
       const kaelBodyZ = rz;
 
+      if (beatP >= 0.42) {
+        this.fireCue(
+          'river_rescue_kneel',
+          () => {
+            bram?.playCutsceneClip('kneel_tend', { loop: false, clampWhenFinished: true, fadeIn: 0.18 });
+            lin?.playCutsceneClip('kneel_tend', { loop: false, clampWhenFinished: true, fadeIn: 0.18 });
+          },
+          true
+        );
+      }
+
       // Both rescuers stay strictly on the upland side (+X, behind Kael away from water-side camera!)
       const bx = THREE.MathUtils.lerp(rx + 8.5, rx + 3.85, approachP);
       const bz = THREE.MathUtils.lerp(rz + 2.6, rz + 0.75, approachP);
       const by = getRiverBankHeight(bx, bz);
       const bramYaw = Math.atan2(kaelBodyX - bx, kaelBodyZ - bz);
-      this.poseGlbActor(
-        bram,
-        bx,
-        by,
-        bz,
-        bramYaw,
-        approachP < 0.96 ? 3.1 : 0,
-        dt,
-        t,
-        true,
-        beatP >= 0.42 ? 'kneel_tend' : 'none',
-        kneelP
-      );
+      this.poseGlbActor(bram, bx, by, bz, bramYaw, approachP < 0.96 ? 3.1 : 0, dt, t, true);
 
       const lx = THREE.MathUtils.lerp(rx + 8.8, rx + 4.15, approachP);
       const lz = THREE.MathUtils.lerp(rz - 0.5, rz - 0.75, approachP);
       const ly = getRiverBankHeight(lx, lz);
       const linYaw = Math.atan2(kaelBodyX - lx, kaelBodyZ - lz);
-      this.poseGlbActor(
-        lin,
-        lx,
-        ly,
-        lz,
-        linYaw,
-        approachP < 0.96 ? 3.1 : 0,
-        dt,
-        t,
-        true,
-        beatP >= 0.42 ? 'kneel_tend' : 'none',
-        kneelP
-      );
+      this.poseGlbActor(lin, lx, ly, lz, linYaw, approachP < 0.96 ? 3.1 : 0, dt, t, true);
 
       if (this.riverLanternLight) {
         this.riverLanternLight.position.set(bx - 0.35, by + THREE.MathUtils.lerp(1.25, 0.75, kneelP), bz);
@@ -2438,7 +2437,7 @@ export class CutsceneDirector {
             this.disposeRiverDiorama();
             this.setAtmosphereMood('village', 0);
             this.audio.setMusicZone('village');
-            this.player.setCutsceneBodyTilt(0, 0);
+            this.player.stopCutsceneClip(0);
             this.player.root.position.set(kx, ky, kz);
             this.player.root.rotation.set(0, Math.PI - 0.35, 0);
             this.player.root.visible = true;
@@ -2517,7 +2516,8 @@ export class CutsceneDirector {
     this.disposeRiverActors();
     this.disposeRiverDiorama();
     this.resetCameraFov();
-    this.player.setCutsceneBodyTilt(0, 0);
+    this.player.stopCutsceneClip(0);
+    this.player.setSwordVisible(true);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
     this.setAtmosphereMood('village', 0);
@@ -2680,6 +2680,8 @@ export class CutsceneDirector {
     this.riverSessionToken += 1;
     this.finaleSessionToken += 1;
     this.audio.stopSpeech();
+    this.player.stopCutsceneClip(0);
+    this.player.setSwordVisible(true);
     this.disposeIntroActors();
     this.disposeRiverActors();
     this.disposeNightmareDiorama();

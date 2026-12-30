@@ -2018,13 +2018,12 @@ export async function parseVRMCharacterBuffer(
 // Gepuffertes GLB-Rigging & SkeletonUtils.clone() für animierte Dorf-NPCs
 // ---------------------------------------------------------------------------
 
-export type GLBCutscenePose =
-  | 'none'
-  | 'brace_door'
-  | 'fall_down'
-  | 'kneel_tend'
-  | 'attack_slash'
-  | 'lying_drift';
+export interface CutsceneClipOptions {
+  loop?: boolean;
+  clampWhenFinished?: boolean;
+  fadeIn?: number;
+  timeScale?: number;
+}
 
 export interface AnimatedNPCGLBOptions {
   baseHeight: number;
@@ -2040,7 +2039,8 @@ export interface AnimatedNPCRig {
   wrapper: THREE.Group;
   setShadowCasting: (enabled: boolean) => void;
   attachToRightHand: (obj: THREE.Object3D) => void;
-  setCutscenePose: (pose: GLBCutscenePose, progress: number, elapsed?: number) => void;
+  playCutsceneClip: (name: string, options?: CutsceneClipOptions) => boolean;
+  stopCutsceneClip: (fadeOut?: number) => void;
   animator: {
     update: (
       dt: number,
@@ -2165,14 +2165,9 @@ export async function loadAnimatedNPCFromGLB(
 
   wrapper.add(cloned);
 
-  // Knochen für Sockets, Cutscene-Posen & dezenten Kopf-Blick sammeln
+  // Knochen für Sockets & dezenten Kopf-Blick sammeln
   let rightHandBone: THREE.Bone | undefined;
   let headBone: THREE.Bone | undefined;
-  let spineBone: THREE.Bone | undefined;
-  let leftUpperArmBone: THREE.Bone | undefined;
-  let rightUpperArmBone: THREE.Bone | undefined;
-  let leftThighBone: THREE.Bone | undefined;
-  let rightThighBone: THREE.Bone | undefined;
   cloned.traverse((o) => {
     const b = o as THREE.Bone;
     if (!b.isBone) return;
@@ -2180,21 +2175,12 @@ export async function loadAnimatedNPCFromGLB(
       rightHandBone = b;
     } else if (!headBone && /head(?!.*end|.*top)/i.test(b.name)) {
       headBone = b;
-    } else if (!spineBone && /spine(?![12])|waist/i.test(b.name)) {
-      spineBone = b;
-    } else if (!leftUpperArmBone && /(left|l[._-]).*(upper.?arm|arm$)/i.test(b.name)) {
-      leftUpperArmBone = b;
-    } else if (!rightUpperArmBone && /(right|r[._-]).*(upper.?arm|arm$)/i.test(b.name)) {
-      rightUpperArmBone = b;
-    } else if (!leftThighBone && /(left|l[._-]).*(up.?leg|thigh)/i.test(b.name)) {
-      leftThighBone = b;
-    } else if (!rightThighBone && /(right|r[._-]).*(up.?leg|thigh)/i.test(b.name)) {
-      rightThighBone = b;
     }
   });
 
-  // AnimationMixer pro Instanz mit zeitversetztem Start & sanftem Crossfade
+  // AnimationMixer pro Instanz mit zeitversetztem Start, sanftem Crossfade & vollständiger Clip-Map
   const mixer = new THREE.AnimationMixer(cloned);
+  const clipMap = new Map<string, THREE.AnimationAction>();
   let idleAction: THREE.AnimationAction | null = null;
   let walkAction: THREE.AnimationAction | null = null;
   let attackAction: THREE.AnimationAction | null = null;
@@ -2202,21 +2188,27 @@ export async function loadAnimatedNPCFromGLB(
 
   for (const clip of gltf.animations ?? []) {
     const lower = clip.name.toLowerCase();
+    const action = mixer.clipAction(clip);
+    if (!clipMap.has(lower)) {
+      clipMap.set(lower, action);
+    }
     if (!idleAction && /^idle$|idle|stand|breath|wait/.test(lower)) {
-      idleAction = mixer.clipAction(clip);
+      idleAction = action;
       idleDuration = clip.duration;
     } else if (!walkAction && /^walk$|walk/.test(lower)) {
-      walkAction = mixer.clipAction(clip);
+      walkAction = action;
     } else if (!attackAction && /^attack$|attack|slash|swing|sword|hit|combo/.test(lower)) {
-      attackAction = mixer.clipAction(clip);
+      attackAction = action;
     }
   }
   if (!idleAction && gltf.animations && gltf.animations.length > 0) {
-    idleAction = mixer.clipAction(gltf.animations[0]);
+    const firstKey = gltf.animations[0].name.toLowerCase();
+    idleAction = clipMap.get(firstKey) ?? mixer.clipAction(gltf.animations[0]);
     idleDuration = gltf.animations[0].duration;
   }
 
   let currentAction: THREE.AnimationAction | null = idleAction;
+  let cutsceneAction: THREE.AnimationAction | null = null;
   if (idleAction) {
     idleAction.reset().setEffectiveWeight(1).play();
     if (idleDuration > 0.05) {
@@ -2224,15 +2216,37 @@ export async function loadAnimatedNPCFromGLB(
     }
   }
 
-  // Head-look & Cutscene-Pose-State (ohne per-frame Allokationen)
+  // Head-look state (ohne per-frame Allokationen)
   const headYawQuat = new THREE.Quaternion();
-  const poseQuat = new THREE.Quaternion();
-  const poseEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const upAxis = new THREE.Vector3(0, 1, 0);
   let smoothedHeadYaw = 0;
-  let activePose: GLBCutscenePose = 'none';
-  let activePoseProgress = 0;
-  let activePoseElapsed = 0;
+
+  const stopCutsceneClip = (fadeOut = 0.16): void => {
+    if (!cutsceneAction) {
+      cloned.position.y = baseClonedY;
+      cloned.rotation.set(0, 0, 0);
+      return;
+    }
+    const prev = cutsceneAction;
+    cutsceneAction = null;
+    cloned.position.y = baseClonedY;
+    cloned.rotation.set(0, 0, 0);
+    if (fadeOut > 0) {
+      prev.fadeOut(fadeOut);
+    } else {
+      prev.stop();
+    }
+    if (idleAction) {
+      idleAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+      if (fadeOut > 0) {
+        idleAction.fadeIn(fadeOut);
+      }
+      idleAction.play();
+      currentAction = idleAction;
+    } else {
+      currentAction = null;
+    }
+  };
 
   return {
     wrapper,
@@ -2252,16 +2266,47 @@ export async function loadAnimatedNPCFromGLB(
       obj.scale.multiplyScalar(invScale);
       rightHandBone.add(obj);
     },
-    setCutscenePose: (pose: GLBCutscenePose, progress: number, elapsed = 0) => {
-      activePose = pose;
-      activePoseProgress = THREE.MathUtils.clamp(progress, 0, 1);
-      activePoseElapsed = elapsed;
+    playCutsceneClip: (name: string, options: CutsceneClipOptions = {}) => {
+      const action = clipMap.get(name.toLowerCase());
+      if (!action) {
+        console.warn(`[NPC GLB] Cutscene-Clip "${name}" fehlt in "${relativeUrl}"`, Array.from(clipMap.keys()));
+        return false;
+      }
+      const loop = options.loop ?? false;
+      const clampWhenFinished = options.clampWhenFinished ?? !loop;
+      const fadeIn = options.fadeIn ?? 0.14;
+      const timeScale = options.timeScale ?? 1.0;
+
+      const prev = cutsceneAction ?? currentAction;
+      if (prev && prev !== action) {
+        if (fadeIn > 0) prev.fadeOut(fadeIn);
+        else prev.stop();
+      }
+
+      cloned.position.y = baseClonedY;
+      cloned.rotation.set(0, 0, 0);
+      action.reset();
+      action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+      action.clampWhenFinished = clampWhenFinished;
+      action.setEffectiveTimeScale(timeScale);
+      action.setEffectiveWeight(1);
+      if (fadeIn > 0 && prev && prev !== action) {
+        action.fadeIn(fadeIn);
+      }
+      action.play();
+      cutsceneAction = action;
+      currentAction = action;
+      return true;
     },
+    stopCutsceneClip,
     animator: {
       update: (dt: number, _elapsed: number, moveSpeedNormalized: number, headLookYaw = 0) => {
-        const wantsAttack = activePose === 'attack_slash' && attackAction !== null;
-        const wantsWalk = !wantsAttack && moveSpeedNormalized > 0.08 && walkAction !== null;
-        const nextAction = wantsAttack ? attackAction : wantsWalk ? walkAction : idleAction;
+        if (cutsceneAction !== null) {
+          mixer.update(dt);
+          return;
+        }
+        const wantsWalk = moveSpeedNormalized > 0.08 && walkAction !== null;
+        const nextAction = wantsWalk ? walkAction : idleAction;
         if (nextAction && nextAction !== currentAction) {
           if (currentAction) currentAction.fadeOut(0.18);
           nextAction.reset().fadeIn(0.18).play();
@@ -2271,72 +2316,8 @@ export async function loadAnimatedNPCFromGLB(
           walkAction.timeScale = THREE.MathUtils.clamp(moveSpeedNormalized * 1.45, 0.75, 1.35);
         }
         mixer.update(dt);
-
-        if (activePose === 'none') {
-          cloned.position.y = baseClonedY;
-          cloned.rotation.set(0, 0, 0);
-        } else if (activePose === 'lying_drift') {
-          const bob = Math.sin(activePoseElapsed * 2.2) * 0.04;
-          const roll = Math.sin(activePoseElapsed * 1.9) * 0.08;
-          cloned.position.y = 0.14 + bob;
-          cloned.rotation.set(-Math.PI * 0.47, 0, roll);
-        } else if (activePose === 'fall_down') {
-          const c = THREE.MathUtils.smoothstep(activePoseProgress, 0.15, 0.92);
-          cloned.position.y = THREE.MathUtils.lerp(baseClonedY, 0.14, c);
-          cloned.rotation.set(-Math.PI * 0.48 * c, 0, 0.18 * c);
-        } else if (activePose === 'kneel_tend') {
-          const k = THREE.MathUtils.smoothstep(activePoseProgress, 0.0, 1.0);
-          cloned.position.y = baseClonedY - 0.42 * k;
-          cloned.rotation.set(0.34 * k, 0, 0);
-          if (spineBone) {
-            poseEuler.set(0.28 * k, 0, 0);
-            poseQuat.setFromEuler(poseEuler);
-            spineBone.quaternion.multiply(poseQuat);
-          }
-          if (leftUpperArmBone) {
-            poseEuler.set(-0.35 * k, 0, 0.12 * k);
-            poseQuat.setFromEuler(poseEuler);
-            leftUpperArmBone.quaternion.multiply(poseQuat);
-          }
-          if (rightUpperArmBone) {
-            poseEuler.set(-0.42 * k, 0, -0.12 * k);
-            poseQuat.setFromEuler(poseEuler);
-            rightUpperArmBone.quaternion.multiply(poseQuat);
-          }
-        } else if (activePose === 'brace_door') {
-          const jitter = Math.sin(activePoseElapsed * 9.0) * 0.015;
-          cloned.position.y = baseClonedY - 0.04;
-          cloned.rotation.set(0.16 + jitter, 0, 0);
-          if (leftUpperArmBone) {
-            poseEuler.set(-0.65, 0, 0.1);
-            poseQuat.setFromEuler(poseEuler);
-            leftUpperArmBone.quaternion.multiply(poseQuat);
-          }
-          if (rightUpperArmBone) {
-            poseEuler.set(-0.65, 0, -0.1);
-            poseQuat.setFromEuler(poseEuler);
-            rightUpperArmBone.quaternion.multiply(poseQuat);
-          }
-          if (leftThighBone) {
-            poseEuler.set(-0.2, 0, 0);
-            poseQuat.setFromEuler(poseEuler);
-            leftThighBone.quaternion.multiply(poseQuat);
-          }
-          if (rightThighBone) {
-            poseEuler.set(0.22, 0, 0);
-            poseQuat.setFromEuler(poseEuler);
-            rightThighBone.quaternion.multiply(poseQuat);
-          }
-        } else if (activePose === 'attack_slash') {
-          const s = Math.sin(activePoseProgress * Math.PI);
-          cloned.position.y = baseClonedY - 0.04 * s;
-          cloned.rotation.set(0.18 * s, -0.22 * s, 0);
-          if (rightUpperArmBone && !attackAction) {
-            poseEuler.set(-1.15 * s, 0.35 * s, -0.25 * s);
-            poseQuat.setFromEuler(poseEuler);
-            rightUpperArmBone.quaternion.multiply(poseQuat);
-          }
-        }
+        cloned.position.y = baseClonedY;
+        cloned.rotation.set(0, 0, 0);
 
         if (headBone) {
           smoothedHeadYaw = THREE.MathUtils.lerp(smoothedHeadYaw, headLookYaw, Math.min(1, dt * 6));
@@ -2348,6 +2329,9 @@ export async function loadAnimatedNPCFromGLB(
       },
     },
     dispose: () => {
+      cutsceneAction = null;
+      currentAction = null;
+      clipMap.clear();
       mixer.stopAllAction();
       mixer.uncacheRoot(cloned);
       for (const m of clonedMaterials) m.dispose();
@@ -3830,6 +3814,8 @@ export class PlayerCharacterController {
     fallbackFirst?: THREE.AnimationAction;
   } = {};
   private currentClipAction: THREE.AnimationAction | null = null;
+  private allClipActions = new Map<string, THREE.AnimationAction>();
+  private cutsceneClipAction: THREE.AnimationAction | null = null;
   private genericBoneRig: GenericBoneRig | null = null;
   private genericModelScale = 1.0;
 
@@ -3962,6 +3948,8 @@ export class PlayerCharacterController {
     this.squireCloak = null;
     this.mixer = null;
     this.clipActions = {};
+    this.allClipActions.clear();
+    this.cutsceneClipAction = null;
     this.currentClipAction = null;
     this.genericBoneRig = null;
     this.genericModelScale = 1.0;
@@ -4108,14 +4096,19 @@ export class PlayerCharacterController {
     if (hasClips) {
       this.animationMode = 'clips';
       this.mixer = new THREE.AnimationMixer(model);
+      this.allClipActions.clear();
+      this.cutsceneClipAction = null;
       for (const clip of gltf.animations) {
         const lower = clip.name.toLowerCase();
-        if (!this.clipActions.idle && /^idle$|idle|stand|breath|wait/.test(lower)) this.clipActions.idle = this.mixer.clipAction(clip);
-        else if (!this.clipActions.walk && /^walk$|walk/.test(lower)) this.clipActions.walk = this.mixer.clipAction(clip);
-        else if (!this.clipActions.run && /^run$|run|sprint|jog/.test(lower)) this.clipActions.run = this.mixer.clipAction(clip);
-        else if (!this.clipActions.attack && /^attack$|attack|slash|swing|sword|hit|combo/.test(lower)) this.clipActions.attack = this.mixer.clipAction(clip);
+        const action = this.mixer.clipAction(clip);
+        if (!this.allClipActions.has(lower)) this.allClipActions.set(lower, action);
+        if (!this.clipActions.idle && /^idle$|idle|stand|breath|wait/.test(lower)) this.clipActions.idle = action;
+        else if (!this.clipActions.walk && /^walk$|walk/.test(lower)) this.clipActions.walk = action;
+        else if (!this.clipActions.run && /^run$|run|sprint|jog/.test(lower)) this.clipActions.run = action;
+        else if (!this.clipActions.attack && /^attack$|attack|slash|swing|sword|hit|combo/.test(lower)) this.clipActions.attack = action;
       }
-      this.clipActions.fallbackFirst = this.mixer.clipAction(gltf.animations[0]);
+      this.clipActions.fallbackFirst =
+        this.allClipActions.get(gltf.animations[0].name.toLowerCase()) ?? this.mixer.clipAction(gltf.animations[0]);
       const startAction = this.clipActions.idle ?? this.clipActions.fallbackFirst;
       startAction.play();
       this.currentClipAction = startAction;
@@ -4374,6 +4367,13 @@ export class PlayerCharacterController {
 
       this.squireCloak?.update(dt, elapsed, moveSpeedNormalized, isAttacking || isSkill, isGrounded, isHovering);
     } else if (this.animationMode === 'clips' && this.mixer) {
+      if (this.cutsceneClipAction !== null) {
+        this.visualRoot.rotation.set(0, 0, 0);
+        this.visualRoot.position.set(0, 0, 0);
+        this.mixer.update(dt);
+        this.updateSlashArcs(dt);
+        return;
+      }
       if (this.genericBoneRig) {
         if (isAttacking || isSkill || hasAmbushBuff) {
           this.combatStanceTimer = 3.0;
@@ -4435,9 +4435,61 @@ export class PlayerCharacterController {
     }
   }
 
-  public setCutsceneBodyTilt(pitchX: number, offsetY = 0): void {
-    this.visualRoot.rotation.x = pitchX;
-    this.visualRoot.position.y = offsetY;
+  public playCutsceneClip(name: string, options: CutsceneClipOptions = {}): boolean {
+    if (!this.mixer) return false;
+    const action = this.allClipActions.get(name.toLowerCase());
+    if (!action) {
+      console.warn(`[Player] Cutscene-Clip "${name}" nicht gefunden:`, Array.from(this.allClipActions.keys()));
+      return false;
+    }
+    const loop = options.loop ?? false;
+    const clampWhenFinished = options.clampWhenFinished ?? !loop;
+    const fadeIn = options.fadeIn ?? 0.14;
+    const timeScale = options.timeScale ?? 1.0;
+
+    const prev = this.cutsceneClipAction ?? this.currentClipAction;
+    if (prev && prev !== action) {
+      if (fadeIn > 0) prev.fadeOut(fadeIn);
+      else prev.stop();
+    }
+    this.visualRoot.rotation.set(0, 0, 0);
+    this.visualRoot.position.set(0, 0, 0);
+    action.reset();
+    action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    action.clampWhenFinished = clampWhenFinished;
+    action.setEffectiveTimeScale(timeScale);
+    action.setEffectiveWeight(1);
+    if (fadeIn > 0 && prev && prev !== action) {
+      action.fadeIn(fadeIn);
+    }
+    action.play();
+    this.cutsceneClipAction = action;
+    this.currentClipAction = action;
+    return true;
+  }
+
+  public stopCutsceneClip(fadeOut = 0.15): void {
+    this.visualRoot.rotation.set(0, 0, 0);
+    this.visualRoot.position.set(0, 0, 0);
+    if (!this.cutsceneClipAction) return;
+    const prev = this.cutsceneClipAction;
+    this.cutsceneClipAction = null;
+    if (fadeOut > 0) {
+      prev.fadeOut(fadeOut);
+    } else {
+      prev.stop();
+    }
+    const idle = this.clipActions.idle ?? this.clipActions.fallbackFirst;
+    if (idle && this.mixer) {
+      idle.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+      if (fadeOut > 0) {
+        idle.fadeIn(fadeOut);
+      }
+      idle.play();
+      this.currentClipAction = idle;
+    } else {
+      this.currentClipAction = null;
+    }
   }
 
   public getHelmWorldPose(outPos: THREE.Vector3, outQuat: THREE.Quaternion): boolean {
