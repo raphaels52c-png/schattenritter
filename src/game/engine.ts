@@ -238,6 +238,11 @@ export class SchattenritterEngine {
 
   // 3-Kapitel-Hauptstory + Prolog, Quest-Log [J] & Schnellreise-Wegschreine [T]
   private storyStep: StoryStepId = 'prologue_leave_hut';
+  private riverFlashbackSeen = false;
+  private pendingRiverFlashback = false;
+  private villageTutActive = false;
+  private villageTutMovedDist = 0;
+  private villageTutChecks = { moved: false, jumped: false, attacked: false };
   private readonly visitedBridges = new Set<string>();
   private scoutsDefeatedInCh2 = 0;
   private bossDefeated = false;
@@ -442,6 +447,7 @@ export class SchattenritterEngine {
       upgrades: { ...this.upgrades },
       inventory: this.inventory.filter((it) => it.count > 0).map((it) => ({ id: it.id, count: it.count })),
       posterCollected: this.world.recruitmentPoster.collected,
+      riverFlashbackSeen: this.riverFlashbackSeen,
       barricadeDestroyed: this.world.barricade.destroyed,
       prologueStats: { ...this.prologueStats },
     });
@@ -487,6 +493,9 @@ export class SchattenritterEngine {
     }
 
     this.world.recruitmentPoster.collected = save.posterCollected;
+    this.riverFlashbackSeen =
+      Boolean(save.riverFlashbackSeen) ||
+      stepIndex(save.storyStep) >= stepIndex('prologue_forest_journey');
     if (save.barricadeDestroyed && !this.world.barricade.destroyed) {
       this.world.barricade.takeDamage(this.world.barricade.maxHp + 100);
     }
@@ -509,7 +518,6 @@ export class SchattenritterEngine {
     this.player.root.quaternion.copy(this.playerQuat);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
-    this.world.kaelHut.setEra('kael');
     this.world.kaelHut.setDoorOpen(true);
     this.world.kaelHut.tableHelmProp.visible = false;
 
@@ -548,9 +556,9 @@ export class SchattenritterEngine {
     this.cutsceneHUD = null;
     this.cutscene.setTitleEmbersVisible(false);
 
-    this.world.kaelHut.setEra('kael');
     this.world.kaelHut.setDoorOpen(true);
     this.world.kaelHut.tableHelmProp.visible = false;
+    this.riverFlashbackSeen = true;
     this.player.setHelmVisible(true);
     const sy = this.world.getGroundHeight(0, 1364);
     this.playerPos.set(0, sy, 1364);
@@ -576,6 +584,9 @@ export class SchattenritterEngine {
     if (this.gamePhase === 'intro_cutscene') {
       this.cutscene.skipIntro();
       this.enterHutAfterIntro();
+    } else if (this.gamePhase === 'river_flashback') {
+      this.cutscene.skipRiverFlashback();
+      this.finishRiverFlashback();
     } else if (this.gamePhase === 'finale_cutscene') {
       this.cutscene.skipFinale();
       this.enterPrologueComplete();
@@ -590,6 +601,8 @@ export class SchattenritterEngine {
     this.audio.setMusicZone('title');
     if (this.gamePhase === 'intro_cutscene') {
       this.cutscene.skipIntro();
+    } else if (this.gamePhase === 'river_flashback') {
+      this.cutscene.skipRiverFlashback();
     } else if (this.gamePhase === 'finale_cutscene') {
       this.cutscene.skipFinale();
     }
@@ -667,6 +680,11 @@ export class SchattenritterEngine {
     this.shownTutorials.clear();
     this.tutorialBanner = null;
     this.tutorialBannerTimer = 0;
+    this.riverFlashbackSeen = false;
+    this.pendingRiverFlashback = false;
+    this.villageTutActive = false;
+    this.villageTutMovedDist = 0;
+    this.villageTutChecks = { moved: false, jumped: false, attacked: false };
     this.activeDialogue = null;
     this.questLogOpen = false;
     this.fastTravelOpen = false;
@@ -714,19 +732,18 @@ export class SchattenritterEngine {
     this.player.root.quaternion.copy(this.playerQuat);
     this.player.root.visible = true;
     this.player.setHelmVisible(true);
-    this.world.kaelHut.setEra('kael');
     this.world.kaelHut.setDoorOpen(true);
     this.world.kaelHut.tableHelmProp.visible = false;
 
     this.skyRig.setAtmosphereMood('village', 0);
     this.currentMood = 'village';
     this.audio.setMusicZone('village');
-    this.showTutorial(
-      'hut_awakening',
-      t('tut_hut_title'),
-      t('tut_hut_keys'),
-      t('tut_hut_desc')
-    );
+    this.shownTutorials.add('village_basics');
+    this.villageTutActive = true;
+    this.villageTutMovedDist = 0;
+    this.villageTutChecks = { moved: false, jumped: false, attacked: false };
+    this.tutorialBannerTimer = 0;
+    this.refreshVillageTutorialBanner();
     this.requestPointerLock();
     this.emitHUD();
   }
@@ -751,6 +768,41 @@ export class SchattenritterEngine {
     this.tutorialBanner = { id, title, keys, description };
     this.tutorialBannerTimer = 8.0;
     this.emitHUD();
+  }
+
+  private refreshVillageTutorialBanner(): void {
+    this.tutorialBanner = {
+      id: 'village_basics',
+      title: t('tut_village_title'),
+      keys: t('tut_village_keys'),
+      description: t('tut_village_desc'),
+      checklist: [
+        { id: 'move', key: 'WASD', label: t('tut_village_move'), done: this.villageTutChecks.moved },
+        { id: 'jump', key: 'Space', label: t('tut_village_jump'), done: this.villageTutChecks.jumped },
+        { id: 'attack', key: 'LMB', label: t('tut_village_attack'), done: this.villageTutChecks.attacked },
+      ],
+    };
+  }
+
+  private markVillageTutorialCheck(kind: 'moved' | 'jumped' | 'attacked'): void {
+    if (!this.villageTutActive || this.villageTutChecks[kind]) return;
+    this.villageTutChecks[kind] = true;
+    this.audio.playRuneTick();
+    this.refreshVillageTutorialBanner();
+    if (this.villageTutChecks.moved && this.villageTutChecks.jumped && this.villageTutChecks.attacked) {
+      this.villageTutActive = false;
+      this.tutorialBannerTimer = 2.6;
+    }
+    this.emitHUD();
+  }
+
+  private dismissVillageTutorial(): void {
+    if (!this.villageTutActive && this.tutorialBanner?.id !== 'village_basics') return;
+    this.villageTutActive = false;
+    if (this.tutorialBanner?.id === 'village_basics') {
+      this.tutorialBanner = null;
+      this.tutorialBannerTimer = 0;
+    }
   }
 
   public toggleInventory(forceState?: boolean): void {
@@ -816,9 +868,79 @@ export class SchattenritterEngine {
   public closePosterModal(): void {
     this.posterModalOpen = false;
     this.audio.playUiClick();
+    if (this.pendingRiverFlashback && !this.riverFlashbackSeen && this.gamePhase === 'playing') {
+      this.activeDialogue = {
+        npcId: 'village_elder_bram',
+        npcName: t('npc_elder_bram_name'),
+        npcRole: t('npc_elder_bram_role'),
+        accentColor: '#fbbf24',
+        lines: [
+          {
+            speaker: t('npc_elder_bram_name'),
+            role: t('npc_elder_bram_role'),
+            text: t('village_nomination_line'),
+          },
+        ],
+        lineIndex: 0,
+        actionButtonLabel: t('village_nomination_btn'),
+        actionType: 'start_river_flashback',
+      };
+      this.audio.speak(t('village_nomination_line'), 'npc', 'voice_nomination');
+      this.emitHUD();
+      return;
+    }
     if (this.gamePhase === 'playing') {
       this.requestPointerLock();
     }
+    this.emitHUD();
+  }
+
+  private enterRiverFlashback(): void {
+    this.riverFlashbackSeen = true;
+    this.pendingRiverFlashback = false;
+    this.activeDialogue = null;
+    if (this.storyStep === 'prologue_read_poster') {
+      this.storyStep = 'prologue_forest_journey';
+      this.grantXP(35);
+    }
+    this.persistAutoSave();
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.keys.clear();
+    this.isShadowAiming = false;
+    this.worldTimeScale = 1.0;
+    this.gamePhase = 'river_flashback';
+    this.cutscene.startRiverFlashback();
+    this.emitHUD();
+  }
+
+  private finishRiverFlashback(): void {
+    this.gamePhase = 'playing';
+    this.cutsceneHUD = null;
+    const posterPos = this.world.recruitmentPoster.position;
+    const px = posterPos.x + 1.45;
+    const pz = posterPos.z + 1.45;
+    const py = this.world.getGroundHeight(px, pz);
+    this.playerPos.set(px, py, pz);
+    this.lastSafePos.copy(this.playerPos);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.lastSafeYaw = this.playerYaw;
+    this.targetCamYaw = 0;
+    this.camYaw = 0;
+    this.isGrounded = true;
+    this.wasGrounded = true;
+    this.player.root.position.copy(this.playerPos);
+    this.playerQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
+    this.player.root.quaternion.copy(this.playerQuat);
+    this.player.root.visible = true;
+    this.player.setHelmVisible(true);
+    this.skyRig.setAtmosphereMood('village', 0);
+    this.currentMood = 'village';
+    this.audio.setMusicZone('village');
+    this.persistAutoSave();
+    this.requestPointerLock();
     this.emitHUD();
   }
 
@@ -902,12 +1024,16 @@ export class SchattenritterEngine {
 
   private readRecruitmentPoster(): void {
     this.audio.playUiClick();
+    this.dismissVillageTutorial();
     if (!this.world.recruitmentPoster.collected) {
       this.world.recruitmentPoster.collected = true;
       this.addInventoryItem('recruitment_poster', 1);
       this.prologueStats.itemsCollected += 1;
     }
-    if (this.storyStep === 'prologue_read_poster') {
+    if (!this.riverFlashbackSeen && this.storyStep === 'prologue_read_poster') {
+      this.pendingRiverFlashback = true;
+      this.audio.speak(t('voice_poster_line'), 'kael', 'voice_poster');
+    } else if (this.storyStep === 'prologue_read_poster') {
       this.storyStep = 'prologue_forest_journey';
       this.persistAutoSave();
       this.grantXP(35);
@@ -1186,6 +1312,7 @@ export class SchattenritterEngine {
         this.playerVel.y = this.isSprintingNow ? 9.65 : 9.1;
         this.isGrounded = false;
         this.audio.playJump();
+        this.markVillageTutorialCheck('jumped');
       }
     }
 
@@ -1378,6 +1505,7 @@ export class SchattenritterEngine {
 
     this.audio.playSwordSwing(step === 1 ? 1 : step === 2 ? 2 : 3);
     this.audio.playCombatGrunt('kael', step === 3 ? 'heavy' : 'attack');
+    this.markVillageTutorialCheck('attacked');
 
     const autoTarget = this.combat.findAutoAimTarget(this.playerPos, 5.6);
     if (autoTarget) {
@@ -2275,6 +2403,11 @@ export class SchattenritterEngine {
     if (!this.activeDialogue) return;
     const action = this.activeDialogue.actionType;
 
+    if (action === 'start_river_flashback') {
+      this.enterRiverFlashback();
+      return;
+    }
+
     if (action === 'advance_story') {
       switch (this.storyStep) {
         case 'ch1_talk_aldric':
@@ -2332,7 +2465,15 @@ export class SchattenritterEngine {
   }
 
   public closeDialogue(): void {
+    const shouldStartRiver =
+      this.pendingRiverFlashback &&
+      !this.riverFlashbackSeen &&
+      this.activeDialogue?.actionType === 'start_river_flashback';
     this.activeDialogue = null;
+    if (shouldStartRiver) {
+      this.enterRiverFlashback();
+      return;
+    }
     this.emitHUD();
   }
 
@@ -2423,6 +2564,23 @@ export class SchattenritterEngine {
       this.camera.updateMatrixWorld();
       if (res.done) {
         this.enterHutAfterIntro();
+        return;
+      }
+      this.hudEmitAccumulator += rawDt;
+      if (this.hudEmitAccumulator >= 0.045) {
+        this.hudEmitAccumulator = 0;
+        this.emitHUD();
+      }
+      return;
+    }
+
+    if (this.gamePhase === 'river_flashback') {
+      const res = this.cutscene.updateRiverFlashback(rawDt, this.camera);
+      this.cutsceneHUD = res.hud;
+      this.skyRig.updateSky(this.worldElapsed, this.camera.position);
+      this.camera.updateMatrixWorld();
+      if (res.done) {
+        this.finishRiverFlashback();
         return;
       }
       this.hudEmitAccumulator += rawDt;
@@ -2599,12 +2757,14 @@ export class SchattenritterEngine {
     if (this.storyStep === 'prologue_leave_hut' && leftHut) {
       this.storyStep = 'prologue_read_poster';
       this.persistAutoSave();
-      this.showTutorial(
-        'village_poster',
-        t('tut_poster_title'),
-        t('tut_poster_keys'),
-        t('tut_poster_desc')
-      );
+      if (!this.villageTutActive) {
+        this.showTutorial(
+          'village_poster',
+          t('tut_poster_title'),
+          t('tut_poster_keys'),
+          t('tut_poster_desc')
+        );
+      }
       this.emitHUD();
     }
 
@@ -3025,6 +3185,13 @@ export class SchattenritterEngine {
     this.targetQuat.setFromAxisAngle(this.upAxis, this.playerYaw);
     this.playerQuat.slerp(this.targetQuat, Math.min(1, actionDt * (isAttacking || this.activeSkill ? 20 : 12)));
     this.player.root.quaternion.copy(this.playerQuat);
+
+    if (this.villageTutActive && !this.villageTutChecks.moved && actualGroundSpeed > 0.5) {
+      this.villageTutMovedDist += actualGroundSpeed * dt;
+      if (this.villageTutMovedDist >= 1.2) {
+        this.markVillageTutorialCheck('moved');
+      }
+    }
 
     if (this.isGrounded && !this.isHoverMode && actualGroundSpeed > 0.65 && !isAttacking && !this.activeSkill) {
       this.footstepDist += actualGroundSpeed * dt;
@@ -3948,7 +4115,12 @@ export class SchattenritterEngine {
       gamePhase: this.gamePhase,
       saveSummary: this.saveSummary,
       cutscene: this.cutsceneHUD ? { ...this.cutsceneHUD } : null,
-      tutorialBanner: this.tutorialBanner ? { ...this.tutorialBanner } : null,
+      tutorialBanner: this.tutorialBanner
+        ? {
+            ...this.tutorialBanner,
+            checklist: this.tutorialBanner.checklist?.map((c) => ({ ...c })),
+          }
+        : null,
       playerName: 'Kael',
       playerTitle,
       level: this.level,

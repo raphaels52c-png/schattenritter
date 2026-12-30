@@ -30,6 +30,7 @@ export interface SaveGameData {
   upgrades: PlayerUpgrades;
   inventory: SavedInventorySlot[];
   posterCollected: boolean;
+  riverFlashbackSeen?: boolean;
   barricadeDestroyed: boolean;
   prologueStats: {
     banditsDefeated: number;
@@ -193,6 +194,7 @@ export function loadGameState(validStorySteps: readonly StoryStepId[]): SaveGame
       upgrades: { ...up },
       inventory,
       posterCollected: Boolean(d.posterCollected),
+      riverFlashbackSeen: Boolean(d.riverFlashbackSeen),
       barricadeDestroyed: Boolean(d.barricadeDestroyed),
       prologueStats,
     };

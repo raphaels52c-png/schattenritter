@@ -6,11 +6,11 @@ export type AnimationMode = 'vrm' | 'clips' | 'bones' | 'procedural';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
-export type GamePhase = 'title' | 'intro_cutscene' | 'playing' | 'finale_cutscene' | 'prologue_complete';
+export type GamePhase = 'title' | 'intro_cutscene' | 'river_flashback' | 'playing' | 'finale_cutscene' | 'prologue_complete';
 
 export type SurfaceType = 'grass' | 'earth' | 'wood' | 'stone';
 
-export type AtmosphereMood = 'title' | 'daylight' | 'storm' | 'village' | 'forest' | 'city';
+export type AtmosphereMood = 'title' | 'daylight' | 'storm' | 'village' | 'forest' | 'city' | 'nightmare_calm' | 'river_mist';
 
 export type CharacterActionState =
   | 'idle'
@@ -223,16 +223,20 @@ export interface DestructibleBarricade {
 }
 
 export interface CutsceneHUDState {
-  kind: 'intro' | 'finale';
+  kind: 'intro' | 'river' | 'finale';
   subtitleSpeaker: string;
   subtitleText: string;
   showCabinetSlit: boolean;
-  showTimeSkipCard: boolean;
-  timeSkipTitle: string;
-  timeSkipSubtitle?: string;
   blackoutAlpha: number;
   lightningFlash: number;
   progress: number;
+}
+
+export interface TutorialChecklistItem {
+  id: string;
+  key: string;
+  label: string;
+  done: boolean;
 }
 
 export interface TutorialBannerState {
@@ -240,25 +244,20 @@ export interface TutorialBannerState {
   title: string;
   keys: string;
   description: string;
+  checklist?: TutorialChecklistItem[];
 }
 
 export interface KaelHutData {
   center: THREE.Vector3;
   interiorSpawn: THREE.Vector3;
   doorPivot: THREE.Group;
-  cabinetDoorPivot: THREE.Group;
-  cabinetRightDoorPivot: THREE.Group;
-  cabinetPos: THREE.Vector3;
   tableHelmProp: THREE.Group;
   tableHelmHomePos: THREE.Vector3;
   tableHelmHomeRotY: number;
-  hearthPos: THREE.Vector3;
   lanternPos: THREE.Vector3;
   doorOpen: boolean;
   setDoorOpen: (open: boolean) => void;
   setDoorAngle: (radians: number) => void;
-  setCabinetOpen: (leftRad: number, rightRad: number) => void;
-  setEra: (era: 'parents' | 'kael') => void;
 }
 
 export interface RecruitmentPosterData {
@@ -404,7 +403,7 @@ export interface ActiveDialogue {
   lines: NPCDialogueLine[];
   lineIndex: number;
   actionButtonLabel?: string;
-  actionType?: 'advance_story' | 'upgrade_smith' | 'upgrade_guild' | 'none';
+  actionType?: 'advance_story' | 'upgrade_smith' | 'upgrade_guild' | 'start_river_flashback' | 'none';
 }
 
 export interface NearbyInteractInfo {

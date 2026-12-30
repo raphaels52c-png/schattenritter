@@ -2734,15 +2734,12 @@ export function buildWorld(): WorldData {
     let kaelHutInteriorRef: THREE.Group | null = null;
     let kaelHutBarrelPos: THREE.Vector3 | null = null;
     let kaelHutChestPos: THREE.Vector3 | null = null;
-    let parentsInteriorRef: THREE.Group | null = null;
-    let parentsTablePlaceholderGroup: THREE.Group | null = null;
-    let parentsTablePos: THREE.Vector3 | null = null;
     let kaelTablePlaceholderGroup: THREE.Group | null = null;
     let kaelTablePos: THREE.Vector3 | null = null;
     let kaelLanternPlaceholderGroup: THREE.Group | null = null;
     let kaelLanternPos: THREE.Vector3 | null = null;
 
-    // 6B. BEGEHBARE HERUNTERGEKOMMENE RANDHÜTTE AM SÜDWESTRAND VON ASCHENBACH (Eltern-Ära & Kaels Ära)
+    // 6B. BEGEHBARE HERUNTERGEKOMMENE RANDHÜTTE AM SÜDWESTRAND VON ASCHENBACH (Kaels eigene Hütte)
     {
       const hutX = KAEL_HUT_X;
       const hutZ = KAEL_HUT_Z;
@@ -2891,108 +2888,7 @@ export function buildWorld(): WorldData {
       }
 
       // -----------------------------------------------------------------------
-      // ÄRA A: ELTERN-HÜTTE (für Intro Akte 1-3: Schrank an Südwand, Kamin an Ostwand!)
-      // -----------------------------------------------------------------------
-      const parentsInteriorGroup = new THREE.Group();
-      parentsInteriorGroup.userData.noMerge = true;
-      hutGroup.add(parentsInteriorGroup);
-
-      // Großer Doppeltür-Holzkasten mittig an der Südwand -> direkte, freie Sichtlinie auf Raummitte & Haustür!
-      const wardrobePos = new THREE.Vector3(hutX - 0.2, 0.08, hutZ + 2.74);
-      const cabW = 1.48;
-      const cabH = 2.1;
-      const cabD = 0.9;
-      const cabBack = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.1), darkTimberMat);
-      cabBack.position.set(wardrobePos.x, wardrobePos.y + cabH / 2, wardrobePos.z + cabD / 2 - 0.04);
-      parentsInteriorGroup.add(cabBack);
-      const cabTop = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.08, 0.12, cabD + 0.06), darkTimberMat);
-      cabTop.position.set(wardrobePos.x, wardrobePos.y + cabH, wardrobePos.z);
-      parentsInteriorGroup.add(cabTop);
-      const cabBase = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.08, cabD), darkTimberMat);
-      cabBase.position.set(wardrobePos.x, wardrobePos.y + 0.04, wardrobePos.z);
-      parentsInteriorGroup.add(cabBase);
-      for (const s of [-1, 1]) {
-        const cabSide = new THREE.Mesh(new THREE.BoxGeometry(0.1, cabH, cabD), darkTimberMat);
-        cabSide.position.set(wardrobePos.x + s * (cabW / 2 - 0.05), wardrobePos.y + cabH / 2, wardrobePos.z);
-        parentsInteriorGroup.add(cabSide);
-      }
-
-      const cabinetDoorPivot = new THREE.Group();
-      cabinetDoorPivot.userData.noMerge = true;
-      cabinetDoorPivot.position.set(wardrobePos.x - 0.66, wardrobePos.y, wardrobePos.z - cabD / 2 + 0.04);
-      const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
-      cabDoorL.position.set(0.325, cabH / 2, 0);
-      cabinetDoorPivot.add(cabDoorL);
-      const cabHandleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-      cabHandleL.position.set(0.58, 1.05, -0.02);
-      cabinetDoorPivot.add(cabHandleL);
-      parentsInteriorGroup.add(cabinetDoorPivot);
-
-      const cabinetRightDoorPivot = new THREE.Group();
-      cabinetRightDoorPivot.userData.noMerge = true;
-      cabinetRightDoorPivot.position.set(wardrobePos.x + 0.66, wardrobePos.y, wardrobePos.z - cabD / 2 + 0.04);
-      const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.65, cabH - 0.14, 0.08), woodMat);
-      cabDoorR.position.set(-0.325, cabH / 2, 0);
-      cabinetRightDoorPivot.add(cabDoorR);
-      const cabHandleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), ironMat);
-      cabHandleR.position.set(-0.58, 1.05, -0.02);
-      cabinetRightDoorPivot.add(cabHandleR);
-      parentsInteriorGroup.add(cabinetRightDoorPivot);
-
-      // Gemauerter Steinkamin an der Ostwand für klares warmes Licht in Raummitte
-      const hearthPos = new THREE.Vector3(hutX + 2.95, 1.15, hutZ - 0.35);
-      const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.24, 1.95), castleRockMat);
-      hearthBase.position.set(hutX + 3.48, 0.2, hutZ - 0.35);
-      const hearthHood = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.5, 1.65), castleMossyMat);
-      hearthHood.position.set(hutX + 3.58, 2.45, hutZ - 0.35);
-      for (const zSide of [-0.68, 0.68]) {
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.36), castleRockMat);
-        pillar.position.set(hutX + 3.55, 0.82, hutZ - 0.35 + zSide);
-        parentsInteriorGroup.add(pillar);
-      }
-      const fireOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.65, 6), flameOuterMat);
-      fireOuter.position.set(hutX + 3.38, 0.62, hutZ - 0.35);
-      const fireInner = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.42, 6), flameInnerMat);
-      fireInner.position.set(hutX + 3.36, 0.56, hutZ - 0.35);
-      parentsInteriorGroup.add(hearthBase, hearthHood, fireOuter, fireInner);
-
-      // Gewebter Teppich in der Raummitte
-      const rugMat = createAnimeToonMaterial({ color: 0x6b2c2a, roughness: 0.94 });
-      const centerRug = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.025, 2.6), rugMat);
-      centerRug.position.set(hutX, 0.095, hutZ - 0.25);
-      parentsInteriorGroup.add(centerRug);
-
-      // Elterntisch + Kerze an der Westwand (komplett aus der Tür- & Kastensichtlinie)
-      const pTableGroup = new THREE.Group();
-      const pTable = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.1, 1.75), woodMat);
-      pTable.position.set(hutX - 2.95, 0.86, hutZ - 0.45);
-      pTableGroup.add(pTable);
-      for (const lx of [-0.4, 0.4]) {
-        for (const lz of [-0.72, 0.72]) {
-          const pLeg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.76, 0.09), darkTimberMat);
-          pLeg.position.set(hutX - 2.95 + lx, 0.46, hutZ - 0.45 + lz);
-          pTableGroup.add(pLeg);
-        }
-      }
-      parentsInteriorGroup.add(pTableGroup);
-      parentsInteriorRef = parentsInteriorGroup;
-      parentsTablePlaceholderGroup = pTableGroup;
-      parentsTablePos = new THREE.Vector3(hutX - 2.95, 0.08, hutZ - 0.45);
-      const pCandle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.18, 7), plasterCreamMat);
-      pCandle.position.set(hutX - 2.85, 1.0, hutZ - 0.4);
-      const pFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), flameInnerMat);
-      pFlame.position.set(hutX - 2.85, 1.13, hutZ - 0.4);
-      parentsInteriorGroup.add(pCandle, pFlame);
-
-      // Elternbett in der Südost-Ecke
-      const pBed = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.36, 2.1), darkTimberMat);
-      pBed.position.set(hutX + 2.65, 0.26, hutZ + 2.2);
-      const pQuilt = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.14, 1.9), rugMat);
-      pQuilt.position.set(hutX + 2.65, 0.48, hutZ + 2.2);
-      parentsInteriorGroup.add(pBed, pQuilt);
-
-      // -----------------------------------------------------------------------
-      // ÄRA B: KAELS EIGENE KARGE WANDERER-HÜTTE (10.000 Jahre später, eigener Grundriss!)
+      // KAELS EIGENE KARGE WANDERER-HÜTTE (dauerhaft sichtbar, kein setEra!)
       // -----------------------------------------------------------------------
       const kaelInteriorGroup = new THREE.Group();
       kaelInteriorGroup.userData.noMerge = true;
@@ -3075,12 +2971,6 @@ export function buildWorld(): WorldData {
       kMat.position.set(hutX + 0.2, 0.092, hutZ + 0.45);
       kaelInteriorGroup.add(kMat);
 
-      const setEra = (era: 'parents' | 'kael') => {
-        parentsInteriorGroup.visible = era === 'parents';
-        kaelInteriorGroup.visible = era === 'kael';
-      };
-      setEra('kael');
-
       const kaelDoorCollider: OrientedBoxCollider = {
         cx: hutX,
         cz: hutZ - 3.55,
@@ -3134,13 +3024,9 @@ export function buildWorld(): WorldData {
         center: new THREE.Vector3(hutX, 0.08, hutZ),
         interiorSpawn: new THREE.Vector3(hutX + 0.35, 0.08, hutZ + 0.45),
         doorPivot,
-        cabinetDoorPivot,
-        cabinetRightDoorPivot,
-        cabinetPos: wardrobePos,
         tableHelmProp: tableHelmetProp,
         tableHelmHomePos,
         tableHelmHomeRotY,
-        hearthPos,
         lanternPos,
         doorOpen: true,
         setDoorAngle: (radians: number) => {
@@ -3154,11 +3040,6 @@ export function buildWorld(): WorldData {
         setDoorOpen: (open: boolean) => {
           kaelHut.setDoorAngle(open ? -1.48 : 0);
         },
-        setCabinetOpen: (leftRad: number, rightRad: number) => {
-          cabinetDoorPivot.rotation.y = leftRad;
-          cabinetRightDoorPivot.rotation.y = rightRad;
-        },
-        setEra,
       };
     }
 
@@ -3861,7 +3742,7 @@ export function buildWorld(): WorldData {
       });
     };
 
-    if (parentsTablePlaceholderGroup !== null || kaelTablePlaceholderGroup !== null) {
+    if (kaelTablePlaceholderGroup !== null) {
       loadPropGlb('assets/models/medieval_table.glb', woodMat, (tableGeo, tableMat) => {
         if (kaelHutInteriorRef && kaelTablePlaceholderGroup && kaelTablePos) {
           const hiKaelTable = new THREE.Mesh(tableGeo, tableMat);
@@ -3873,19 +3754,6 @@ export function buildWorld(): WorldData {
           kaelHutInteriorRef.remove(kaelTablePlaceholderGroup);
           disposeGroupGeometries(kaelTablePlaceholderGroup);
           kaelHutInteriorRef.add(hiKaelTable);
-        }
-
-        if (parentsInteriorRef && parentsTablePlaceholderGroup && parentsTablePos) {
-          const hiParentsTable = new THREE.Mesh(tableGeo, tableMat);
-          hiParentsTable.position.copy(parentsTablePos);
-          hiParentsTable.scale.set(1.75, 2.822, 2.745);
-          hiParentsTable.rotation.y = Math.PI / 2;
-          hiParentsTable.castShadow = false;
-          hiParentsTable.receiveShadow = true;
-          hiParentsTable.userData.noMerge = true;
-          parentsInteriorRef.remove(parentsTablePlaceholderGroup);
-          disposeGroupGeometries(parentsTablePlaceholderGroup);
-          parentsInteriorRef.add(hiParentsTable);
         }
       });
     }

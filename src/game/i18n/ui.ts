@@ -26,7 +26,7 @@ export const UI_EN = {
   title_genre_badge: '3D Anime Action-RPG',
   title_chronicle_badge: 'Chronicles of the Fire Dynasty · Prologue',
   title_tagline:
-    'From the ashes of a cursed night, ten thousand years later a lone squire awakens — torn between shadow magic and the throne of Sunhold.',
+    'Haunted by fragments of a forgotten night, a lone youth from the edge of Duskwood steps into the light of Sunhold — carrying shadow magic he barely understands.',
   title_continue: 'Continue',
   title_new_game: 'New Game',
   title_overwrite_save: 'Overwrite saved game',
@@ -43,8 +43,6 @@ export const UI_EN = {
   title_ctrl_hover: 'Hover',
 
   // Cutscene Overlay
-  cutscene_timeskip_title: '10,000 Years Later...',
-  cutscene_timeskip_subtitle: 'A distant era · Another village at the edge of Duskwood',
   cutscene_skip: 'Skip ⏭',
 
   // Cutscene Speakers & Lines
@@ -53,21 +51,26 @@ export const UI_EN = {
   speaker_father: 'Father',
   speaker_kael: 'Kael',
   speaker_kael_whisper: 'Kael (Whisper)',
-  speaker_intruder: 'Masked Assassin',
+  speaker_intruder: 'Raider',
 
-  cs_intro_boot: 'Ten thousand years ago, in the quiet village of Ashenbrook...',
+  cs_intro_boot: 'A forgotten valley... swallowed by mist and memory.',
   cs_intro_1:
-    'Ten thousand years ago, five-year-old Kael grew up sheltered by his parents in a peaceful valley.',
-  cs_intro_2:
-    'A dark storm is coming! Quickly inside, Kael — shadowed figures are prowling through the night!',
-  cs_intro_3: 'Hide inside this wooden chest, my boy, and stay completely silent!',
-  cs_intro_4: 'Footsteps on the porch... Mother, Father — they are right outside the door!',
-  cs_intro_5: 'No survivors. The bloodline of this family ends tonight!',
-  cs_intro_6: 'No one else here... We vanish before the village watch wakes.',
-  cs_intro_7:
-    'Ten thousand years passed. In a distant age and a new village at the edge of Duskwood, an oath that never died awakens.',
-  cs_intro_8: 'The old smithcraft... My helm is still waiting on the table.',
-  cs_intro_9: 'It is time. I will uncover the truth in the royal city.',
+    'A quiet valley. Voices you have no right to remember... yet the dream always starts here.',
+  cs_intro_2: 'Raiders at the treeline! Inside, Kael — run!',
+  cs_intro_3: 'Into the cabinet, boy. Not a sound — no matter what you hear.',
+  cs_intro_4: 'Mother... Father... they are right outside the door...',
+  cs_intro_5: 'Ransack the place. Leave no one breathing.',
+  cs_intro_6: 'Nothing left worth taking. Move — before the storm eats our tracks.',
+  cs_intro_7: 'What the hell was that...? I have never seen that valley in my life.',
+  cs_intro_8: 'Just a nightmare. Shake it off... The village square is waiting.',
+  cs_river_boot: 'Two years ago, at a misty riverbank...',
+  cs_river_1:
+    'By the gods — the current washed him ashore! He is barely breathing... carry him back to Ashenbrook!',
+  cs_river_2:
+    'Two years ago, they pulled me out of that river with nothing. Time to put Ashenbrook on the map.',
+  village_nomination_line:
+    'You are the strongest we have, Kael. Go to Sunhold and show those nobles what someone from Ashenbrook can do!',
+  village_nomination_btn: "Answer Ashenbrook's Call [F]",
   cs_finale_1: 'At the end of the misty pine avenue rise the towering fortress walls of Sunhold.',
   cs_finale_2: 'Beyond the great South Gate waits the royal city — and the next chapter of your fate.',
 
@@ -75,7 +78,7 @@ export const UI_EN = {
   prologue_complete_eyebrow: 'Chronicles of Sunhold · Chapter 0',
   prologue_complete_title: 'Prologue Complete',
   prologue_complete_body:
-    'After surviving a long-forgotten night, awakening in a distant era, marching through the mist-shrouded pine forest, and defeating lurking bandits, Kael finally stands before the great South Gate of Sunhold.',
+    "After shaking off a haunting nightmare, answering Ashenbrook's call, marching through the mist-shrouded pine forest, and defeating lurking bandits, Kael finally stands before the great South Gate of Sunhold.",
   prologue_stat_bandits: 'Bandits Defeated',
   prologue_stat_items: 'Items Collected',
   prologue_stat_gold: 'Gold Earned',
@@ -204,7 +207,7 @@ export const UI_DE: Record<I18nKey, string> = {
   title_genre_badge: '3D Anime Action-RPG',
   title_chronicle_badge: 'Chroniken der Feuer-Dynastie · Prolog',
   title_tagline:
-    'Aus der Asche einer verfluchten Nacht erwacht zehntausend Jahre später ein einsamer Knappe — berufen zwischen Schattenmagie und dem Thron von Sonnenfeste.',
+    'Heimgesucht von Fetzen einer vergessenen Nacht tritt ein junger Außenseiter vom Rand des Düsterwaldes ins Licht von Sonnenfeste — mit einer Schattenmagie, die er selbst kaum begreift.',
   title_continue: 'Fortsetzen',
   title_new_game: 'Neues Spiel',
   title_overwrite_save: 'Speicherstand überschreiben',
@@ -221,8 +224,6 @@ export const UI_DE: Record<I18nKey, string> = {
   title_ctrl_hover: 'Schweben',
 
   // Cutscene Overlay
-  cutscene_timeskip_title: '10.000 Jahre später...',
-  cutscene_timeskip_subtitle: 'Eine ferne Ära · Ein anderes Dorf am Rand des Düsterwaldes',
   cutscene_skip: 'Überspringen ⏭',
 
   // Cutscene Speakers & Lines
@@ -231,21 +232,26 @@ export const UI_DE: Record<I18nKey, string> = {
   speaker_father: 'Vater',
   speaker_kael: 'Kael',
   speaker_kael_whisper: 'Kael (Flüstern)',
-  speaker_intruder: 'Fremder Assassine',
+  speaker_intruder: 'Plünderer',
 
-  cs_intro_boot: 'Vor zehntausend Jahren, im ruhigen Dorf Aschenbach...',
+  cs_intro_boot: 'Ein vergessenes Tal … verschluckt von Nebel und Erinnerung.',
   cs_intro_1:
-    'Vor zehntausend Jahren wuchs der fünfjährige Kael behütet bei seinen Eltern in einem stillen Tal auf.',
-  cs_intro_2:
-    'Ein finsteres Unwetter! Schnell ins Haus, Kael — dunkle Gestalten schleichen durch die Nacht!',
-  cs_intro_3: 'Versteck dich hier im Holzkasten, mein Junge, und halte dich ganz still!',
-  cs_intro_4: 'Schritte auf der Veranda... Mutter, Vater — sie stehen direkt vor der Tür!',
-  cs_intro_5: 'Keine Überlebenden. Das Blut dieser Familie endet in dieser Nacht!',
-  cs_intro_6: 'Niemand sonst hier... Wir verschwinden, bevor die Dorfwache erwacht.',
-  cs_intro_7:
-    'Zehntausend Jahre gingen ins Land. In einer fernen Zeit und einem neuen Dorf am Rande des Düsterwaldes erwacht ein Schwur, der niemals starb.',
-  cs_intro_8: 'Die alte Schmiedekunst... Mein Helm wartet noch immer auf dem Tisch.',
-  cs_intro_9: 'Es ist Zeit. Ich werde die Wahrheit in der Königsstadt finden.',
+    'Ein stilles Tal. Stimmen, an die du dich nicht erinnern dürftest … und doch beginnt der Traum immer hier.',
+  cs_intro_2: 'Plünderer am Waldrand! Rein ins Haus, Kael — lauf!',
+  cs_intro_3: 'In den Schrank, Junge. Kein Laut — egal, was du hörst.',
+  cs_intro_4: 'Mutter … Vater … sie stehen direkt vor der Tür …',
+  cs_intro_5: 'Durchsucht die Hütte. Lasst niemanden am Leben.',
+  cs_intro_6: 'Nichts von Wert mehr hier. Los — bevor der Sturm unsere Spuren frisst.',
+  cs_intro_7: 'Was zur Hölle war das …? Ich habe dieses Tal noch nie gesehen.',
+  cs_intro_8: 'Nur ein Albtraum. Reiß dich zusammen … Der Dorfplatz wartet.',
+  cs_river_boot: 'Vor zwei Jahren, an einem nebligen Flussufer …',
+  cs_river_1:
+    'Bei den Göttern — die Strömung hat ihn ans Ufer gespült! Er atmet kaum … bringt ihn sofort nach Aschenbach!',
+  cs_river_2:
+    'Vor zwei Jahren haben sie mich ohne alles aus diesem Fluss gezogen. Zeit, Aschenbach einen Namen zu machen.',
+  village_nomination_line:
+    'Du bist der Stärkste, den wir haben, Kael. Geh nach Sonnenfeste und zeig diesen Adeligen, was einer aus Aschenbach draufhat!',
+  village_nomination_btn: 'Dem Ruf Aschenbachs folgen [F]',
   cs_finale_1:
     'Am Ende der nebligen Tannen-Allee ragen die gewaltigen Festungsmauern von Sonnenfeste empor.',
   cs_finale_2:
@@ -255,7 +261,7 @@ export const UI_DE: Record<I18nKey, string> = {
   prologue_complete_eyebrow: 'Chroniken von Sonnenfeste · Kapitel 0',
   prologue_complete_title: 'PROLOG ABGESCHLOSSEN',
   prologue_complete_body:
-    'Nach dem Überleben einer längst vergangenen Nacht, dem Erwachen in einer fernen Ära, dem Marsch durch den nebelverhangenen Tannenwald und dem Sieg über lauernde Banditen steht Kael endlich vor dem großen Südtor von Sonnenfeste.',
+    'Nach einem verstörenden Albtraum, dem Ruf von Aschenbach, dem Marsch durch den nebelverhangenen Tannenwald und dem Sieg über lauernde Banditen steht Kael endlich vor dem großen Südtor von Sonnenfeste.',
   prologue_stat_bandits: 'Banditen besiegt',
   prologue_stat_items: 'Items gesammelt',
   prologue_stat_gold: 'Gold erbeutet',

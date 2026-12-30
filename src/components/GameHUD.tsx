@@ -382,9 +382,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   }
 
   // =========================================================================
-  // 2. INTRO- & FINALE-CUTSCENE OVERLAY (LETTERBOX, KASTEN-SPALT, 10.000 JAHRE)
+  // 2. INTRO-, RIVER-FLASHBACK- & FINALE-CUTSCENE OVERLAY (LETTERBOX & KASTEN-SPALT)
   // =========================================================================
-  if (hud.gamePhase === 'intro_cutscene' || hud.gamePhase === 'finale_cutscene') {
+  if (
+    hud.gamePhase === 'intro_cutscene' ||
+    hud.gamePhase === 'river_flashback' ||
+    hud.gamePhase === 'finale_cutscene'
+  ) {
     const cs = hud.cutscene;
     return (
       <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-amber-50">
@@ -405,29 +409,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="pointer-events-none fixed inset-0 z-30 bg-black transition-opacity duration-100"
             style={{ opacity: cs?.blackoutAlpha ?? 0 }}
           />
-        )}
-
-        {cs?.showTimeSkipCard && (
-          <div className="pointer-events-none fixed inset-0 z-40 flex flex-col items-center justify-center px-6 text-center">
-            <div className="mb-3 flex items-center gap-3">
-              <span className="h-px w-14 bg-gradient-to-r from-transparent to-amber-300/80" />
-              <span className="text-amber-300">✦</span>
-              <span className="h-px w-14 bg-gradient-to-l from-transparent to-amber-300/80" />
-            </div>
-            <div className="font-display title-shimmer text-3xl font-extrabold tracking-[0.24em] text-amber-100 sm:text-5xl">
-              {cs.timeSkipTitle || t('cutscene_timeskip_title')}
-            </div>
-            {cs.timeSkipSubtitle && (
-              <p className="font-medieval mt-3 max-w-xl text-base tracking-[0.14em] text-amber-200/85 uppercase sm:text-lg">
-                {cs.timeSkipSubtitle}
-              </p>
-            )}
-            <div className="mt-3 flex items-center gap-3">
-              <span className="h-px w-14 bg-gradient-to-r from-transparent to-amber-300/80" />
-              <span className="text-amber-300">✦</span>
-              <span className="h-px w-14 bg-gradient-to-l from-transparent to-amber-300/80" />
-            </div>
-          </div>
         )}
 
         {/* Obere & Untere Kino-Letterbox */}
@@ -768,11 +749,35 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="font-display text-xs font-bold tracking-[0.18em] text-amber-200 uppercase">
                 {hud.tutorialBanner.title}
               </span>
-              <span className="border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-extrabold text-amber-200">
-                {hud.tutorialBanner.keys}
-              </span>
+              {!(hud.tutorialBanner.checklist && hud.tutorialBanner.checklist.length > 0) && (
+                <span className="border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-extrabold text-amber-200">
+                  {hud.tutorialBanner.keys}
+                </span>
+              )}
             </div>
-            <p className="font-medieval mt-1 text-base leading-snug text-amber-50/90">
+            {hud.tutorialBanner.checklist && hud.tutorialBanner.checklist.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                {hud.tutorialBanner.checklist.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`flex items-center gap-1.5 border px-2.5 py-1 text-xs transition ${
+                      item.done
+                        ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                        : 'border-amber-400/45 bg-black/45 text-amber-100/90'
+                    }`}
+                  >
+                    <span className={item.done ? 'font-bold text-emerald-300' : 'text-amber-300/80'}>
+                      {item.done ? '✓' : '○'}
+                    </span>
+                    <span className="font-mono text-[10px] font-extrabold tracking-wide text-amber-200">
+                      [{item.key}]
+                    </span>
+                    <span className={item.done ? 'line-through opacity-80' : ''}>{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="font-medieval mt-1.5 text-base leading-snug text-amber-50/90">
               {hud.tutorialBanner.description}
             </p>
           </div>

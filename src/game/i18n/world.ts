@@ -72,9 +72,9 @@ export const WORLD_EN = {
   npc_elder_bram_name: 'Village Elder Bram',
   npc_elder_bram_role: 'Elder of Ashenbrook',
   npc_elder_bram_l1:
-    'Your journey begins today, Kael! Follow the Old King’s Road north to the great city of Sunhold — or use the blue wayshrine [T] right over there to fast-travel!',
+    'Two years ago we pulled you half-drowned from the river, Kael — and now you are the strongest fighter in Ashenbrook!',
   npc_elder_bram_l2:
-    'Guildmaster Aldric awaits you at the Grand Market Square. And remember: press [V] to soar into the skies and behold the entire kingdom!',
+    'Take the Old King’s Road north to Sunhold for the Royal Guard trials — or use the blue wayshrine [T] over there. Show those nobles what Ashenbrook is made of!',
 
   npc_fisher_marta_name: 'Fisherwoman Marta',
   npc_fisher_marta_role: 'Forest Lake Resident',
@@ -89,7 +89,7 @@ export const WORLD_EN = {
   npc_baker_greta_name: 'Baker Greta',
   npc_baker_greta_role: 'Villager',
   npc_baker_greta_l1:
-    "Take some warm bread for the long walk up the King's Road, Kael!",
+    'Take some warm bread for the road to Sunhold, Kael! The whole village is rooting for you at the Royal Guard trials!',
 
   npc_trader_matz_name: 'Village Trader Matz',
   npc_trader_matz_role: 'Traveling Merchant by the Campfire',
@@ -110,7 +110,7 @@ export const WORLD_EN = {
   npc_herbalist_lin_name: 'Herbalist Lin',
   npc_herbalist_lin_role: 'Lakeside Healer',
   npc_herbalist_lin_l1:
-    'Healing herbs grow along the shore of the forest lake in the soft afternoon light.',
+    'I still remember tending your wounds the night Bram carried you up from the river, Kael. Even here by the calm forest lake, I gather herbs in case you ever need them again.',
 
   npc_watch_kuno_name: 'Village Watch Kuno',
   npc_watch_kuno_role: 'North Path Sentry',
@@ -328,9 +328,9 @@ export const WORLD_DE: Record<keyof typeof WORLD_EN, string> = {
   npc_elder_bram_name: 'Dorfältester Bram',
   npc_elder_bram_role: 'Ältester von Aschenbach',
   npc_elder_bram_l1:
-    'Deine Reise beginnt heute, Kael! Folge der Alten Königsstraße nach Norden bis zur Riesenstadt Sonnenfeste — oder nutze den blauen Wegschrein [T] direkt drüben für die Schnellreise!',
+    'Vor zwei Jahren haben wir dich halb ertrunken aus dem Fluss gezogen, Kael — und heute bist du der stärkste Kämpfer in Aschenbach!',
   npc_elder_bram_l2:
-    'Am Großen Marktplatz wartet Gildenführer Aldric auf dich. Und vergiss nicht: Mit [V] kannst du dich in die Lüfte erheben und das ganze Königreich überblicken!',
+    'Nimm die Alte Königsstraße nach Norden zum Auswahlkampf in Sonnenfeste — oder nutze den blauen Wegschrein [T] drüben. Zeig den Adeligen, was Aschenbach draufhat!',
 
   npc_fisher_marta_name: 'Fischerin Marta',
   npc_fisher_marta_role: 'Waldsee-Bewohnerin',
@@ -345,7 +345,7 @@ export const WORLD_DE: Record<keyof typeof WORLD_EN, string> = {
   npc_baker_greta_name: 'Bäckerin Greta',
   npc_baker_greta_role: 'Dorfbewohnerin',
   npc_baker_greta_l1:
-    'Nimm dir warmes Brot mit auf die lange Wanderung die Königsstraße hinauf, Kael!',
+    'Nimm dir warmes Brot mit auf den Weg nach Sonnenfeste, Kael! Das ganze Dorf drückt dir beim Auswahlkampf die Daumen!',
 
   npc_trader_matz_name: 'Dorfhändler Matz',
   npc_trader_matz_role: 'Fahrender Händler am Lagerfeuer',
@@ -366,7 +366,7 @@ export const WORLD_DE: Record<keyof typeof WORLD_EN, string> = {
   npc_herbalist_lin_name: 'Kräuterkundige Lin',
   npc_herbalist_lin_role: 'Heilerin am See',
   npc_herbalist_lin_l1:
-    'Am Ufer des Waldsees wachsen heilende Kräuter im sanften Nachmittagslicht.',
+    'Ich weiß noch genau, wie ich deine Wunden versorgt habe, als Bram dich damals vom Fluss herauftrug, Kael. Auch hier am stillen Waldsee sammle ich Kräuter, falls du sie je wieder brauchst.',
 
   npc_watch_kuno_name: 'Dorfwächter Kuno',
   npc_watch_kuno_role: 'Wachtposten Nordpfad',

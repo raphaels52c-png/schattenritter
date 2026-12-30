@@ -14,7 +14,8 @@ export type CutsceneActorPose =
   | 'kick_door'
   | 'lunge_slash'
   | 'look_around'
-  | 'equip_helm';
+  | 'equip_helm'
+  | 'kneel_tend';
 
 export type MedievalOutfitStyle =
   | 'none'
@@ -1293,6 +1294,22 @@ export class VRMHumanoidAnimator {
         rightArmYaw = -leftArmYaw;
         leftElbowBend = 0.26 * (1 - reach) + 0.52 * wReach + 1.05 * wLift + 1.42 * wSeat + 0.28 * wRest;
         rightElbowBend = leftElbowBend;
+      } else if (cutscenePose === 'kneel_tend') {
+        const k = THREE.MathUtils.smoothstep(p, 0.0, 1.0);
+        hipsOffsetY = -0.46 * k;
+        spineLean = 0.42 * k;
+        chestLean = 0.16 * k;
+        leftThighFwd = 0.85 * k;
+        leftKneeBack = 1.45 * k;
+        rightThighFwd = 0.35 * k;
+        rightKneeBack = 1.25 * k;
+        leftArmDown = THREE.MathUtils.lerp(1.24, 0.62, k);
+        leftArmFwd = 0.82 * k;
+        leftElbowBend = 0.65 * k;
+        rightArmDown = THREE.MathUtils.lerp(1.24, 0.68, k);
+        rightArmFwd = 0.76 * k;
+        rightElbowBend = 0.72 * k;
+        headPitch = 0.34 * k;
       }
     }
 

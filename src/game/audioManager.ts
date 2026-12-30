@@ -5,6 +5,9 @@ export type BgmZone =
   | 'title'
   | 'intro_village'
   | 'intro_storm'
+  | 'nightmare_calm'
+  | 'nightmare_storm'
+  | 'river_flashback'
   | 'village'
   | 'forest'
   | 'city'
@@ -81,6 +84,57 @@ const ZONE_SPECS: Record<BgmZone | 'combat', ZoneAmbientSpec> = {
       [82.41, 123.47, 155.56, 174.61],
     ],
     bellScale: [220.0, 246.94, 261.63, 329.63],
+  },
+  nightmare_calm: {
+    chordDurationMs: 7400,
+    filterHz: 560,
+    padGain: 0.11,
+    subGain: 0.11,
+    windLevel: 0.025,
+    rainLevel: 0,
+    // Em9 -> Cmaj7 -> Bm7 -> F#m7b5
+    subRoots: [82.41, 65.41, 61.74, 46.25],
+    chords: [
+      [164.81, 196.0, 246.94, 369.99],
+      [130.81, 196.0, 246.94, 329.63],
+      [123.47, 146.83, 185.0, 220.0],
+      [92.5, 130.81, 164.81, 220.0],
+    ],
+    bellScale: [246.94, 293.66, 329.63, 369.99],
+  },
+  nightmare_storm: {
+    chordDurationMs: 6200,
+    filterHz: 420,
+    padGain: 0.13,
+    subGain: 0.17,
+    windLevel: 0.12,
+    rainLevel: 0.18,
+    // Am -> F -> Dm -> E7b9
+    subRoots: [55.0, 43.65, 73.42, 41.2],
+    chords: [
+      [110.0, 164.81, 220.0, 261.63],
+      [87.31, 130.81, 174.61, 220.0],
+      [146.83, 174.61, 220.0, 293.66],
+      [82.41, 123.47, 155.56, 174.61],
+    ],
+    bellScale: [220.0, 246.94, 261.63, 329.63],
+  },
+  river_flashback: {
+    chordDurationMs: 7800,
+    filterHz: 500,
+    padGain: 0.12,
+    subGain: 0.13,
+    windLevel: 0.06,
+    rainLevel: 0.045,
+    // Dm9 -> Bbmaj7 -> Gm9 -> Asus4
+    subRoots: [73.42, 58.27, 49.0, 55.0],
+    chords: [
+      [146.83, 174.61, 220.0, 329.63],
+      [116.54, 174.61, 220.0, 293.66],
+      [98.0, 146.83, 174.61, 220.0],
+      [110.0, 146.83, 164.81, 220.0],
+    ],
+    bellScale: [220.0, 261.63, 293.66, 349.23],
   },
   village: {
     chordDurationMs: 8800,
@@ -176,6 +230,9 @@ const BGM_FILE_CANDIDATES: Record<BgmZone | 'combat', string[]> = {
   title: ['bgm_menu'],
   intro_village: ['bgm_intro_village', 'bgm_village'],
   intro_storm: ['bgm_storm', 'bgm_forest'],
+  nightmare_calm: ['music_nightmare_calm', 'bgm_intro_village', 'bgm_village'],
+  nightmare_storm: ['music_nightmare_storm', 'bgm_storm', 'bgm_forest'],
+  river_flashback: ['music_river_flashback', 'bgm_forest', 'bgm_village'],
   village: ['bgm_village'],
   forest: ['bgm_forest'],
   combat: ['bgm_combat'],
@@ -1071,6 +1128,16 @@ export class AudioManager {
     this.playTone(293.66, 293.66, 1.5, 'sine', 0.085, 0.35, 620);
   }
 
+  public playShockWakeBoom(): void {
+    this.unlock();
+    if (this.muted) return;
+    // Deep sub shock drop + rapid two-beat heartbeat thump
+    this.playTone(88, 24, 1.6, 'sine', 0.5, 0, 240);
+    this.playTone(150, 48, 0.9, 'triangle', 0.18, 0.03, 360);
+    this.playTone(62, 32, 0.18, 'sine', 0.32, 0.18, 180);
+    this.playTone(58, 30, 0.22, 'sine', 0.28, 0.42, 180);
+  }
+
   public playHelmetEquip(): void {
     this.unlock();
     if (this.muted) return;
@@ -1207,6 +1274,13 @@ export class AudioManager {
     options?.onEnd?.('fallback');
   }
 
+  private setVoiceDucking(active: boolean): void {
+    if (!this.ctx || !this.bgmGain) return;
+    const target = active ? 0.17 : 0.48;
+    const tau = active ? 0.08 : 0.35;
+    this.bgmGain.gain.setTargetAtTime(target, this.ctx.currentTime, tau);
+  }
+
   private async playDropInVoiceOrCue(
     voiceId: string,
     persona: VoicePersona,
@@ -1268,12 +1342,14 @@ export class AudioManager {
       src.onended = () => {
         if (this.activeVoiceSource === src) {
           this.activeVoiceSource = null;
+          this.setVoiceDucking(false);
         }
         if (token === this.voiceLoadToken && !this.disposed) {
           options?.onEnd?.('ended');
         }
       };
       this.activeVoiceSource = src;
+      this.setVoiceDucking(true);
       options?.onStart?.(buffer.duration);
       src.start(this.ctx.currentTime);
     } catch {
@@ -1286,6 +1362,7 @@ export class AudioManager {
 
   public stopSpeech(): void {
     this.voiceLoadToken += 1;
+    this.setVoiceDucking(false);
     if (this.activeVoiceSource) {
       try {
         this.activeVoiceSource.stop();

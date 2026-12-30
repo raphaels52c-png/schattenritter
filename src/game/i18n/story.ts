@@ -33,7 +33,7 @@ export const STORY_EN = {
   item_poster_effect: 'Can be read again at any time.',
   toast_gold_received: '+{amount} Gold Coins received',
   toast_item_received: 'Item received: {name} [I]',
-  voice_poster_line: 'Royal Guard qualification! My journey begins in Duskwood.',
+  voice_poster_line: 'Royal Guard trials in Sunhold... Everyone here thinks I should go.',
 
   // Hover & Skills / Combat
   toast_hover_off: 'Hover mode ended — Kael returns to the ground.',
@@ -80,6 +80,12 @@ export const STORY_EN = {
   tut_hut_title: "Awakening in Kael's Hut",
   tut_hut_keys: 'WASD Move · Mouse Look · [I] Inventory',
   tut_hut_desc: 'Step through the open door out onto the village square of Ashenbrook!',
+  tut_village_title: 'First Steps in Ashenbrook',
+  tut_village_keys: 'WASD · Space · LMB',
+  tut_village_desc: 'Warm up before heading out — or walk straight to the glowing notice board [F].',
+  tut_village_move: 'Move',
+  tut_village_jump: 'Jump',
+  tut_village_attack: 'Test Strike',
   tut_poster_title: 'Ashenbrook Village',
   tut_poster_keys: '[F] Interact · [I] Inventory',
   tut_poster_desc: 'Approach the glowing notice board on the village square and press [F]!',
@@ -99,7 +105,7 @@ export const STORY_EN = {
   // Quest Log Chapters
   ch0_title: 'Prologue · Shadows of the Past',
   ch0_sub: 'Ashenbrook Village, Recruitment Notice & Duskwood',
-  ch0_obj1: "Leave Kael's family hut toward the village square",
+  ch0_obj1: 'Leave your hut toward the village square',
   ch0_obj2: 'Read the Royal Recruitment Notice [F]',
   ch0_obj3: 'Cross Duskwood past obstacles & bandits to the South Gate',
   ch0_reward: '+35 XP · Royal Notice · Access to Sunhold',
@@ -289,7 +295,8 @@ export const STORY_DE: Record<keyof typeof STORY_EN, string> = {
   item_poster_effect: 'Kann jederzeit erneut gelesen werden.',
   toast_gold_received: '+{amount} Goldmünzen erhalten',
   toast_item_received: 'Item erhalten: {name} [I]',
-  voice_poster_line: 'Qualifikation für die Königliche Leibwache! Meine Reise beginnt im Düsterwald.',
+  voice_poster_line:
+    'Auswahlkampf der Königlichen Garde in Sonnenfeste … Alle hier meinen, ich sollte antreten.',
 
   // Hover & Skills / Combat
   toast_hover_off: 'Schwebemodus beendet — Kael kehrt zu Boden zurück.',
@@ -336,6 +343,12 @@ export const STORY_DE: Record<keyof typeof STORY_EN, string> = {
   tut_hut_title: 'Erwachen in Kaels Hütte',
   tut_hut_keys: 'WASD Bewegen · Maus Umschauen · [I] Inventar',
   tut_hut_desc: 'Tritt durch die offene Tür nach draußen auf den Dorfplatz von Aschenbach!',
+  tut_village_title: 'Erste Schritte in Aschenbach',
+  tut_village_keys: 'WASD · Leertaste · LMB',
+  tut_village_desc: 'Mach dich kurz warm — oder geh direkt zum leuchtenden Aushang [F].',
+  tut_village_move: 'Bewegen',
+  tut_village_jump: 'Springen',
+  tut_village_attack: 'Test-Schlag',
   tut_poster_title: 'Dorf Aschenbach',
   tut_poster_keys: '[F] Interagieren · [I] Inventar',
   tut_poster_desc: 'Nähere dich dem leuchtenden Aushang auf dem Dorfplatz und drücke [F]!',
@@ -355,7 +368,7 @@ export const STORY_DE: Record<keyof typeof STORY_EN, string> = {
   // Quest Log Chapters
   ch0_title: 'Prolog · Schatten der Vergangenheit',
   ch0_sub: 'Dorf Aschenbach, Rekrutierungs-Aushang & Düsterwald',
-  ch0_obj1: 'Verlasse Kaels Elternhütte in Richtung Dorfplatz',
+  ch0_obj1: 'Verlasse deine Hütte in Richtung Dorfplatz',
   ch0_obj2: 'Lies den Königlichen Rekrutierungs-Aushang [F]',
   ch0_obj3: 'Durchquere den Düsterwald samt Hindernissen & Banditen bis zum Südtor',
   ch0_reward: '+35 EP · Königlicher Aushang · Zugang zu Sonnenfeste',

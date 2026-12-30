@@ -3,3 +3,21 @@ dist
 .DS_Store
 *.local
 *.tsbuildinfo
+
+# Python / venvs / caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Model weights, caches & raw local pipeline outputs
+checkpoints/
+models_cache/
+*.wav
+*.fbx
+*_mixamo.zip
+tools/_tex_cache/
+tools/_renders/
+tools/char_pipeline/_work/
+tools/audio_pipeline/_work/
